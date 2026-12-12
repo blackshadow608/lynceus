@@ -1,0 +1,54 @@
+# Repo profiles
+
+The profile of a repo: its own rules as settings (base branch, worktree, checks, review, deliver, monitor, done). Describes `src/profile.mjs`, `profile-loader/`, `docs/agents/delivery.toml`, `profiles/`. How the pages and the queue use it: `docs/worktrees.md`.
+
+- **One clone is enough.** The loader is in this repo: `profile-loader/delivery_config.py` (Python standard library only, `tomllib`). Node has no TOML parser (zero dependencies), so `src/profile.mjs` runs `python <loader> --json <dir>` and reads `{ source, warnings, config }`.
+- **Which file:** the repo's own `docs/agents/delivery.toml` first, else `profiles/<repo>.toml` of this repo (`profile.dir`, gitignored: the user's own profiles for repos that keep none; `<repo>` is the folder name of the main checkout, so a worktree finds it). No file: the defaults (`worktreeSetup` in `config.local.json`, `checks` in `workflow.json`, `branchPrefix` of the settings); this answer never fails, also on a machine with no `git config user.name` (the loader's own default prefix is then empty). `profile.loader`, `profile.dir` and `profile.python` can be set in `config.local.json` (`docs/settings.md`).
+- **The tool's own profile** is `docs/agents/delivery.toml` of this repo: it is read from a fresh clone with no `config.local.json`, and it is the example below.
+- **Python 3.11 or newer.** The loader raises on an older Python (no `tomllib`). With no `profile.python` the tool uses the first of `python3.14`, `python3.13`, `python3.12`, `python3.11`, `python3` on the PATH that is new enough. An older Python (set by hand, or only the system `python3` 3.9 is there) gives the warning "needs Python 3.11 or newer" and the defaults; the loader is not called, nothing is blocked.
+- **A stale profile warns.** A `# source: <file>:<line> "<words>"` comment names the repo rule a value was copied from; the loader warns when that file is gone or the line no longer holds the words. The page shows the warnings in an amber box, it never blocks (`docs/worktrees.md`).
+- **The tool's own profile cites `CLAUDE.md` by line.** A change that moves those lines makes the own-profile tests fail (`test/profile-loader.test.mjs`, `profile-loader/tests`) with "the words are now at line N": fix the line number in `docs/agents/delivery.toml` in the same commit.
+- **Unknown key:** the loader raises `ConfigError` naming it (`git.bogus`); the page shows "profile failed" and the defaults hold.
+
+## Keys the tool reads
+
+The loader knows more sections (`ticket`, `adr`, `notes`, `prune`, `pr`: inputs of other tools); a key it does not know is an error. A missing key has a default.
+
+| Section | Keys | Used for |
+| --- | --- | --- |
+| `[git]` | `base` (default `origin/main`), `branch_prefix` (default `initials`: derived from `git config user.name`, or `WORKTREE_BRANCH_PREFIX`; any other value is the prefix itself, no trailing dash) | the branch a feature worktree is made from, its branch name `<prefix>-<slug>`, the review base |
+| `[worktree]` | `parent` (`..`), `name` (`{repo}-{slug}`), `link` (list; absent = the defaults), `setup` (list of commands; absent = the defaults) | where the worktree is, which ignored files it links from the main checkout, how it is set up |
+| `[checks]` | `run` (list of shell commands, run in the worktree, first failure stops) | the check after each queue item; an empty list is no check |
+| `[review]` | `pr` (a skill or command that pushes and opens the PR; absent = no remote, no PR) | the "Open PR ›" step |
+| `[deliver]` | `merge` (`me` or `agent`), `method` (`squash`, `merge`, `local`), `doc` | who merges and how; the tool itself never merges |
+| `[monitor]` | `success` (text), `tools` (list), `doc` | the monitor step |
+| `[done]` | `steps` (list) | the cleanup list after the merge |
+
+Example: the profile of this repo.
+
+```toml
+[git]
+base = "main"                     # no remote: the branch the main checkout is on
+
+[checks]
+# source: CLAUDE.md:96 "`node --check` passes on every changed file, `npm test` passes"
+run = [
+  "{ git diff --name-only --diff-filter=d \"$(git merge-base main HEAD)\" -- '*.mjs' '*.js'; git ls-files --others --exclude-standard -- '*.mjs' '*.js'; } | xargs -n1 node --check",
+  "npm test",
+]
+
+[deliver]
+# source: CLAUDE.md:29 "The user merges the feature branch into the main checkout's branch."
+merge = "me"
+method = "local"
+
+[monitor]
+success = "the feature note has a `**Monitored:** YYYY-MM-DD ok` line"
+```
+
+(`git.branch_prefix` is left out on purpose: the default `initials` gives each user their own prefix.)
+
+## Tests
+
+- **The loader's Python tests:** `profile-loader/tests/`, with `pytest`. They are not part of `npm test` (the repo has no Python dependency). Run from the repo root: `uv run --no-project --python 3.14 --with pytest python -m pytest profile-loader/tests` (any Python 3.11 or newer; without `uv`, `python3.14 -m pip install pytest` first, then `python3.14 -m pytest profile-loader/tests`).
+- **The real loader in `npm test`:** `test/profile-loader.test.mjs` makes temp git repos with a small `docs/agents/delivery.toml` and reads them back through the loader of this repo, and reads this repo's own profile and file it cites as a fresh clone has them (Rules page row: its own file, no warning). The Python is `LYNCEUS_TEST_PYTHON` if set, else the first of `python3.14` … `python3` on the PATH that is 3.11 or newer; with none the tests are skipped with "real loader test skipped: no Python 3.11 or newer (set LYNCEUS_TEST_PYTHON)". The other profile tests use the stub loader (`test/stub-profile.mjs`, `docs/testing.md`); `test/profile-python.test.mjs` checks, with a stub Python 3.9 and the real loader path, that an old Python gives the warning and the loader is not run.

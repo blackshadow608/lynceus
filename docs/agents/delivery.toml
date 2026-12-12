@@ -1,0 +1,24 @@
+# Profile of Lynceus itself. Lynceus reads this file first for its own repo, so a fresh clone needs nothing else.
+# `# source:` = the repo rule a value was copied from. No source = a decision of the repo's owner.
+# It is also the example for the profile keys: docs/profiles.md.
+
+[git]
+base = "main"                     # no remote: the branch the main checkout is on
+
+[checks]
+# source: CLAUDE.md:96 "`node --check` passes on every changed file, `npm test` passes"
+# Changed = against the merge base with main (deleted files skipped), plus new files not yet committed.
+run = [
+  "{ git diff --name-only --diff-filter=d \"$(git merge-base main HEAD)\" -- '*.mjs' '*.js'; git ls-files --others --exclude-standard -- '*.mjs' '*.js'; } | xargs -n1 node --check",
+  "npm test",
+]
+
+# [review] pr is absent on purpose: no remote, no PR.
+
+[deliver]
+# source: CLAUDE.md:29 "The user merges the feature branch into the main checkout's branch."
+merge = "me"
+method = "local"
+
+[monitor]
+success = "the feature note has a `**Monitored:** YYYY-MM-DD ok` line"

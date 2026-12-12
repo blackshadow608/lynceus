@@ -1,0 +1,25 @@
+{
+  "reviewThreads": {
+    "nodes": [
+      { "isResolved": false, "isOutdated": false, "path": "src/a.mjs", "line": 12, "originalLine": 10,
+        "comments": { "nodes": [{ "body": "This drops the error.\n\nReturn it to the caller instead.", "url": "https://github.com/acme/app/pull/7#discussion_r101" }] } },
+      { "isResolved": true, "isOutdated": false, "path": "src/b.mjs", "line": 3, "originalLine": 3,
+        "comments": { "nodes": [{ "body": "Resolved already.", "url": "https://github.com/acme/app/pull/7#discussion_r102" }] } },
+      { "isResolved": false, "isOutdated": true, "path": "src/c.mjs", "line": null, "originalLine": 8,
+        "comments": { "nodes": [{ "body": "On old code.", "url": "https://github.com/acme/app/pull/7#discussion_r103" }] } },
+      { "isResolved": false, "isOutdated": false, "path": "README.md", "line": null, "originalLine": 4,
+        "comments": { "nodes": [{ "body": "- [ ] #ai Typo here <!-- bot marker -->", "url": "https://github.com/acme/app/pull/7#discussion_r104" }] } },
+      { "isResolved": false, "isOutdated": false, "path": "src/d.mjs", "line": 5, "originalLine": 5,
+        "comments": { "nodes": [{ "body": "   ", "url": "https://github.com/acme/app/pull/7#discussion_r105" }] } }
+    ]
+  },
+  "reviews": {
+    "nodes": [
+      { "state": "CHANGES_REQUESTED", "body": "Please add a test for the error path.", "url": "https://github.com/acme/app/pull/7#pullrequestreview-201" },
+      { "state": "COMMENTED", "body": "", "url": "https://github.com/acme/app/pull/7#pullrequestreview-202" },
+      { "state": "APPROVED", "body": "Looks good.", "url": "https://github.com/acme/app/pull/7#pullrequestreview-203" },
+      { "state": "COMMENTED", "body": "One more thing: name the flag.", "url": "https://github.com/acme/app/pull/7#pullrequestreview-204" },
+      { "state": "DISMISSED", "body": "Old.", "url": "https://github.com/acme/app/pull/7#pullrequestreview-205" }
+    ]
+  }
+}

@@ -1,0 +1,212 @@
+// A repo's profile (`docs/profiles.md`): the `delivery.toml` of the repo (`docs/agents/delivery.toml`),
+// else `<repo>.toml` in the profiles folder (`profile.dir`). Lynceus has no TOML parser (zero dependencies):
+// the loader of this repo (`profile-loader/delivery_config.py`) reads it and prints JSON, run with a Python >= 3.11
+// (`profile.python` in config.local.json, else the first one on the PATH; an old system python3 has no `tomllib`).
+// `LYNCEUS_PROFILE_CMD` replaces the command in tests.
+// A repo with no profile, or a loader that fails, gets the old settings: `worktreeSetup` in config.local.json
+// and `checks` in workflow.json. The loader's error is shown; it never blocks.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { config, workflow } from './config.mjs';
+
+const OWN = path.join('docs', 'agents', 'delivery.toml');
+const TIMEOUT = 15_000;
+
+// The folder of `<repo>.toml` for repos that keep no profile of their own: `profile.dir`.
+export const profilesDir = () => config.profile.dir;
+
+// No `file` in the answer: the Python is picked by `pythonFile` (`profile.python`, else the PATH).
+function command(dir) {
+  const env = { ...process.env };
+  delete env.DELIVERY_CONFIG;
+  if (config.profile.dir) env.DELIVERY_PROFILES = config.profile.dir;
+  if (config.profile.cmd) return { file: config.profile.cmd, args: ['--json', dir], env };
+  if (!config.profile.loader) return { error: 'config.local.json has no profile.loader' };
+  return { args: [config.profile.loader, '--json', dir], env };
+}
+
+// The loader needs `tomllib` (Python 3.11). The version is asked once per Python (and per file time of it).
+export const MIN_PYTHON = [3, 11];
+export const PYTHON_OLD = `needs Python ${MIN_PYTHON.join('.')} or newer`;
+// With no `profile.python`: the first of these on the PATH that is new enough, else `python3` (its version warning shows).
+export const PYTHON_CANDIDATES = ['python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3'];
+export const isOld = ([major, minor]) => major < MIN_PYTHON[0] || (major === MIN_PYTHON[0] && minor < MIN_PYTHON[1]);
+const versions = new Map();
+// `[major, minor]`, or null when the file is not found or does not run (the loader call then shows that error itself).
+function pythonVersion(file) {
+  const key = `${file}|${mtime(file)}`;
+  if (!versions.has(key)) {
+    versions.set(key, new Promise((resolve) => execFile(file, ['-c', 'import sys; print(sys.version_info[0], sys.version_info[1])'], { encoding: 'utf8', timeout: 5000 }, (e, out) => {
+      const v = e ? [] : String(out).trim().split(/\s+/).map(Number);
+      resolve(v.length === 2 && v.every(Number.isInteger) ? v : null);
+    })));
+  }
+  return versions.get(key);
+}
+const pythonTooOld = async (file) => { const v = await pythonVersion(file); return !!v && isOld(v); };
+const PICK_TTL = 60_000;
+let picked = null; // { at, file }: the Python picked from the PATH, looked at again after PICK_TTL
+async function pythonFile() {
+  if (config.profile.python) return config.profile.python;
+  if (!picked || Date.now() - picked.at > PICK_TTL) {
+    let file = 'python3';
+    for (const name of PYTHON_CANDIDATES) {
+      const v = await pythonVersion(name);
+      if (v && !isOld(v)) { file = name; break; }
+    }
+    picked = { at: Date.now(), file };
+  }
+  return picked.file;
+}
+
+const mtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
+// The newest file time in the profiles folder (a few files): a new, removed or changed profile there.
+const newest = (dir) => { try { return Math.max(mtime(dir), ...fs.readdirSync(dir).map((n) => mtime(path.join(dir, n)))); } catch { return 0; } };
+// The repo files a profile cites (`# source: <file>:<line> "<words>"`, the loader's check of a stale profile). Their
+// times are part of the stamp: a repo rule that moves after the start shows its warning, and a fixed one loses it.
+const SOURCE_RE = /^\s*#\s*source:\s*(\S+?):\d+(?:-\d+)?\s+".*"\s*$/;
+const citedLists = new Map(); // profile file -> { at: its file time, files }
+function citedFiles(source) {
+  const at = mtime(source);
+  const hit = citedLists.get(source);
+  if (hit && hit.at === at) return hit.files;
+  let files = [];
+  try { files = fs.readFileSync(source, 'utf8').split('\n').map((l) => SOURCE_RE.exec(l)?.[1]).filter(Boolean); } catch { /* not a text file */ }
+  citedLists.set(source, { at, files });
+  return files;
+}
+// The folder the loader reads the cited files from: the first folder up from `dir` that has `.git`, else `dir`.
+function repoRoot(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return d;
+    if (path.dirname(d) === d) return path.resolve(dir);
+  }
+}
+// What can change the answer: the loader, the profile file it named, the repo files that file cites, the repo's
+// own file, and the profiles folder.
+const stampOf = (dir, source) => [
+  ...[config.profile.cmd || config.profile.loader, config.profile.cmd ? null : config.profile.python, source, path.join(dir, OWN)].map((p) => (p ? mtime(p) : 0)),
+  newest(profilesDir()),
+  ...(source ? citedFiles(source).map((f) => mtime(path.join(repoRoot(dir), f))) : []),
+].join('|');
+
+function parse(out) {
+  let j;
+  try { j = JSON.parse(out); } catch { return { source: null, warnings: [], config: null, error: 'the profile loader printed no JSON' }; }
+  if (!j || typeof j !== 'object' || !('config' in j)) return { source: null, warnings: [], config: null, error: 'the profile loader printed JSON without "config"' };
+  return { source: j.source || null, warnings: Array.isArray(j.warnings) ? j.warnings.map(String) : [], config: j.config || null, error: null };
+}
+
+const failed = (e, file) => {
+  const err = String(e.stderr || '').trim().split('\n').filter(Boolean).pop();
+  const why = err || (e.code === 'ENOENT' ? `${file} not found` : e.killed ? 'time limit' : e.message);
+  return { source: null, warnings: [], config: null, error: `the profile loader failed: ${String(why).slice(0, 300)}` };
+};
+
+// One answer per folder, kept until a file it depends on changes.
+const cache = new Map();
+const inflight = new Map(); // dir -> the read that runs now (one per folder)
+const followers = [];
+// What a page gets while the loader has not answered yet.
+const READING = { source: null, warnings: [], config: null, error: null, reading: true };
+
+// A page asks `onProfile` to be told when an answer is new or changed (the server tells the pages).
+export const onProfile = (fn) => followers.push(fn);
+
+// Run the loader once for `dir`, in the background, never blocking the server. Resolves with the answer.
+function read(dir) {
+  const was = inflight.get(dir);
+  if (was) return was;
+  const cmd = command(dir);
+  const job = new Promise((resolve) => {
+    if (cmd.error) return resolve({ source: null, warnings: [], config: null, error: cmd.error });
+    (async () => {
+      const file = cmd.file || await pythonFile();
+      if (!cmd.file && await pythonTooOld(file)) return resolve({ source: null, warnings: [PYTHON_OLD], config: null, error: null });
+      execFile(file, cmd.args, { env: cmd.env, timeout: TIMEOUT, encoding: 'utf8', maxBuffer: 4e6 },
+        (e, out, err) => resolve(e ? failed({ ...e, stderr: err }, file) : parse(String(out))));
+    })();
+  }).then((value) => {
+    const before = cache.get(dir)?.value;
+    cache.set(dir, { stamp: stampOf(dir, value.source), value });
+    if (!before || JSON.stringify(before) !== JSON.stringify(value)) for (const fn of followers) { try { fn(); } catch (e) { console.error(e.message); } }
+    return value;
+  }).finally(() => inflight.delete(dir));
+  inflight.set(dir, job);
+  return job;
+}
+
+const fresh = (dir) => { const hit = cache.get(dir); return hit && hit.stamp === stampOf(dir, hit.value.source) ? hit.value : null; };
+
+// The profile of the repo of `dir` for a page: `{ source, warnings, config, error }`. Never waits. A missing or
+// changed answer starts one background read (the pages are told when it ends) and the page gets the old answer,
+// or `{ reading: true }` when there is none yet. `source` is null for "no profile: defaults" and for a failed loader
+// (`error` then says why).
+export function profileOf(dir) {
+  const hit = fresh(dir);
+  if (hit) return hit;
+  read(dir);
+  return cache.get(dir)?.value || READING;
+}
+
+// The same answer, but waiting for the loader when it is not known: for a click ("Make worktree") and the queue's check.
+export async function profileNow(dir) {
+  return fresh(dir) || read(dir);
+}
+
+// Fill the cache in the background at start, so the first page load has the answers.
+export async function warmProfiles(dirs) {
+  await Promise.all(dirs.filter((dir) => !cache.has(dir)).map((dir) => read(dir)));
+}
+
+// For a test: wait for the reads that run now.
+export const settleProfiles = () => Promise.all([...inflight.values()]);
+
+// A profile that applies: a file was found and read.
+const used = (p) => !!(p.source && p.config && !p.error);
+
+// What a page says about the profile of a repo.
+export const profileLabel = (p, short = (x) => x) => ({
+  reading: !!p.reading,
+  source: p.source ? short(p.source) : null,
+  error: p.error,
+  warnings: p.warnings.length,
+  warningList: p.warnings,
+  text: p.reading ? 'profile: reading…' : p.error ? `profile failed: defaults (${p.error})` : p.source ? `profile ${short(p.source)}` : 'no profile: defaults',
+});
+
+// The branch: `<branch_prefix>-<slug>`, as the workflow skills name it (plant, sprout), or `<slug>` with an empty
+// prefix. A prefix that already ends with a dash gets no second one.
+export const branchName = (prefix, slug) => (prefix ? `${String(prefix).replace(/-+$/, '')}-${slug}` : slug);
+
+// How the worktree of `repo` for `slug` is made. With a profile: `git.base`, `git.branch_prefix`,
+// `worktree.parent` + `worktree.name`, `worktree.link` and `worktree.setup` (null = the workflow
+// helper's defaults, filled in by `makeTree`). Without one: the old way, the branch the main checkout
+// is on, `<branchPrefix>-<slug>` of the settings, `<projects>/<repo>-<slug>`, and `worktreeSetup` of config.local.json.
+export function treeSettings({ projects = config.projectsDir, repo, slug, profile = profileOf(path.join(projects, repo)) }) {
+  const main = path.join(projects, repo);
+  if (!used(profile)) {
+    return { from: profile.reading ? 'reading' : 'defaults', profile, main, folder: path.join(projects, `${repo}-${slug}`), branch: branchName(config.branchPrefix, slug), base: null, link: null, setup: config.worktreeSetup[repo] ? [config.worktreeSetup[repo]] : [] };
+  }
+  const c = profile.config;
+  const name = String(c.worktree?.name || '{repo}-{slug}').replaceAll('{repo}', repo).replaceAll('{slug}', slug);
+  return {
+    from: 'profile', profile, main,
+    // `resolve`, as the helper's `root / parent / name`: an absolute `parent` stays absolute.
+    folder: path.resolve(main, c.worktree?.parent ?? '..', name),
+    branch: branchName(c.git?.branch_prefix ?? config.branchPrefix, slug),
+    base: c.git?.base || null,
+    link: Array.isArray(c.worktree?.link) ? c.worktree.link.map(String) : null,
+    setup: Array.isArray(c.worktree?.setup) ? c.worktree.setup.map(String) : null,
+  };
+}
+
+// The checks after a queue item in folder `dir` of repo `name`: `[checks] run` of the profile (an empty
+// list = no check), else `checks.<name>` of workflow.json.
+// `profile` is the answer to use: `await profileNow(dir)` where a wrong one matters (the queue's gate); a page passes none.
+export function checksOf(dir, name, profile = profileOf(dir), fallback = workflow().checks) {
+  if (used(profile)) return { from: 'profile', profile, run: (profile.config.checks?.run || []).map(String) };
+  const one = fallback?.[name];
+  return { from: 'defaults', profile, run: one ? [one] : [] };
+}

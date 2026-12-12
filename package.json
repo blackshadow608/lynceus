@@ -1,0 +1,19 @@
+{
+  "name": "lynceus",
+  "version": "0.1.0",
+  "description": "A local board for agent work: shows each feature (stage, plan, tickets, sessions), writes small edits to your Markdown notes, and starts Claude Code sessions.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --watch src/server.mjs",
+    "setup": "node src/setup.mjs",
+    "doctor": "node src/doctor.mjs",
+    "brief": "node src/brief.mjs",
+    "picks": "node src/picks.mjs",
+    "tickets": "node src/tickets.mjs",
+    "test": "node --test 'test/*.test.mjs'"
+  }
+}

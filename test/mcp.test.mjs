@@ -1,0 +1,791 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+// `POST /mcp`: the one seam. A scratch server (the env of CLAUDE.md "Testing": scratch vault, data, projects, stub `claude`)
+// runs as a child process, because model.mjs and queue.mjs start timers on import. Called with plain http, so the
+// `Host` and `Origin` headers are ours.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-mcp-'));
+const vault = path.join(root, 'vault');
+const projects = path.join(root, 'projects');
+const tree = path.join(projects, 'app-board');
+const put = (rel, text) => {
+  fs.mkdirSync(path.dirname(path.join(vault, rel)), { recursive: true });
+  fs.writeFileSync(path.join(vault, rel), text);
+};
+fs.cpSync(path.join(here, 'fixtures/vault'), vault, { recursive: true });
+fs.mkdirSync(path.join(root, 'usage'), { recursive: true });
+for (const d of ['sessions', 'profiles', 'codex', path.join('projects', 'app')]) fs.mkdirSync(path.join(root, d), { recursive: true });
+const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
+git(path.join(projects, 'app'), 'init', '-q', '-b', 'main');
+git(path.join(projects, 'app'), 'commit', '-q', '--allow-empty', '-m', 'first');
+git(path.join(projects, 'app'), 'worktree', 'add', '-q', '-b', 'me-board', tree);
+
+// The board feature gets a worktree and Now / Next lines; a second feature has so many decisions that its brief is too long.
+const board = fs.readFileSync(path.join(vault, 'Plans/app/board.md'), 'utf8');
+put('Plans/app/board.md', board.replace('**Stage:** Build\n', `**Stage:** Build\n**Now:** wire the board\n**Next:** 01 First ticket\n\n## Worktrees\n\n- app: ${tree} — branch me-board\n`));
+put('Plans/app/big.md', `# Big\n\n**Stage:** Plan\n\n## Decisions\n\n${Array.from({ length: 600 }, (_, i) => `- 2026-12-01 decision number ${i} with some more words to fill the line — why: reason ${i}`).join('\n')}\n`);
+// Three more features for `next`: in stage Tickets (an open ticket), Build and review (a ready ticket) and Deliver.
+put('Plans/app/tix.md', '# Tix\n\n**Stage:** Tickets\n');
+put('Plans/app/tix/issues/01-one.md', '# 01 — One\n\n**Status:** ready-for-agent\n**Model:** sonnet\n**Effort:** low\n');
+put('Plans/app/bld.md', '# Bld\n\n**Stage:** Build\n**Approach:** build it\n');
+put('Plans/app/bld/issues/01-one.md', '# 01 — One\n\n**Status:** ready-for-agent\n**Model:** haiku\n**Effort:** low\n');
+put('Plans/app/ship.md', '# Ship\n\n**Stage:** Deliver\n**Approach:** ship it\n');
+put('Workflow/README.md', '# Workflow — index\n\n| File | Holds | IDs |\n| --- | --- | --- |\n| [[01 Places]] | where things live | P1… |\n');
+put('Workflow/01 Places.md', '# Places\n\n| ID | Place | Holds |\n| --- | --- | --- |\n| P1 | Inbox | loose tasks |\n| P7 | Plans | one folder per feature |\n| ~~P9~~ | removed | gone |\n');
+put('Workflow/04 Flows.md', '# Flows\n\n## W1 Daily\n\nread the inbox\n\n## W8 Feature work\n\nplan, tickets, build\n\n### step\n\nmore of W8\n\n## W9 Weekly\n\nother\n');
+put('Workflow/07 Gaps.md', '# Gaps\n\n- [ ] G5 the gap line\n  - detail of G5\n- [ ] G6 another\n');
+
+let port, child, log = '';
+const call = (body, { headers = {}, method = 'POST', pathname = '/mcp' } = {}) => new Promise((resolve, reject) => {
+  const data = body === undefined ? null : typeof body === 'string' ? body : JSON.stringify(body);
+  const req = http.request({ host: '127.0.0.1', port, path: pathname, method, headers: { 'content-type': 'application/json', ...headers } }, (res) => {
+    let text = '';
+    res.setEncoding('utf8');
+    res.on('data', (c) => { text += c; });
+    res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text, json: text ? (() => { try { return JSON.parse(text); } catch { return null; } })() : null }));
+  });
+  req.on('error', reject);
+  req.end(data);
+});
+let nextId = 1;
+const rpc = (method, params) => call({ jsonrpc: '2.0', id: nextId++, method, params });
+const tool = async (name, args) => (await rpc('tools/call', { name, arguments: args })).json;
+const textOf = (r) => r.result.content[0].text;
+
+before(async () => {
+  port = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  child = spawn(process.execPath, [path.resolve(here, '../src/server.mjs')], {
+    cwd: path.resolve(here, '..'),
+    env: {
+      ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects,
+      LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(root, 'codex-archived'),
+      LYNCEUS_TODAY: '2026-12-09', LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state.json'), STUB_FAIL: '2', LYNCEUS_USAGE_DIR: path.join(root, 'usage'),
+      LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'), LYNCEUS_GH: path.join(here, 'stub-gh.mjs'), STUB_GH_STATE: path.join(root, 'gh.json'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stderr.on('data', (c) => { log += c; });
+  await new Promise((resolve, reject) => {
+    child.stdout.on('data', (c) => { log += c; if (log.includes('Lynceus →')) resolve(); });
+    child.on('exit', (code) => reject(new Error(`server exited (${code}): ${log}`)));
+    setTimeout(() => reject(new Error(`server did not start: ${log}`)), 20_000);
+  });
+});
+after(async () => {
+  child?.removeAllListeners('exit');
+  // Wait for the server to end, so no file is written into the folder while it is removed.
+  if (child && child.exitCode === null) await new Promise((r) => { child.once('exit', r); child.kill(); });
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('initialize answers the protocol version, tools capability, server info and instructions', async () => {
+  const r = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.result.protocolVersion, '2025-11-25');
+  assert.deepEqual(r.json.result.capabilities, { tools: {} });
+  assert.equal(r.json.result.serverInfo.name, 'lynceus');
+  const text = r.json.result.instructions;
+  assert.ok(text.length > 100 && text.length <= 4096, `instructions are ${text.length} characters`);
+  assert.match(text, /Workflow\/README\.md/);
+});
+
+test('instructions: under 4,096 characters, every tool named in double quotes exists, every tool is named, the driver loop and its stops are there', async () => {
+  const { tools } = (await rpc('tools/list')).json.result;
+  const names = tools.map((t) => t.name);
+  const text = (await rpc('initialize', {})).json.result.instructions;
+  assert.ok(text.length <= 4096, `instructions are ${text.length} characters`);
+  const named = [...text.matchAll(/"([a-z][a-z_]*)(?: [^"]*)?"/g)].map((m) => m[1]);
+  for (const n of named) assert.ok(names.includes(n), `the instructions name "${n}", which is no tool`);
+  for (const n of names) assert.ok(named.includes(n), `the instructions do not name the tool "${n}"`);
+  assert.match(text, /"next <key>"[\s\S]*"do <key> <step>"[\s\S]*"wait <key>"/, 'the driver loop next → do → wait');
+  assert.match(text, /rule <id>/);
+  assert.match(text, /Before step close, and before any merge/);
+  assert.match(text, /usage limit is spent/);
+  assert.match(text, /plan has no answer/);
+  assert.match(text, /does not call "do", "feature_new", "job", "wait", "queue_op", "agent_reply" or "agent_stop"/);
+  // The jobs the instructions name are the jobs "job" runs.
+  const jobs = /"job" runs ([a-z_, ]+?) or ([a-z_]+)\./.exec(text);
+  assert.ok(jobs, 'the instructions name the jobs of "job"');
+  const real = /^The job: (.*)\.$/.exec(tools.find((t) => t.name === 'job').inputSchema.properties.name.description)[1].split(', ');
+  assert.deepEqual([...jobs[1].split(', '), jobs[2]], real);
+});
+
+test('notifications get 202 with no body; ping answers {}', async () => {
+  const n = await call({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  assert.equal(n.status, 202);
+  assert.equal(n.text, '');
+  const p = await rpc('ping');
+  assert.equal(p.status, 200);
+  assert.deepEqual(p.json.result, {});
+});
+
+const READ = ['features', 'feature', 'tickets', 'next', 'tasks', 'agents', 'rule'];
+const WRITES = ['task_add', 'task_set', 'task_move', 'ticket_status', 'decision_add', 'comment_drop', 'research_answer', 'note_act'];
+const ACTS = ['do', 'feature_new', 'job'];
+const SUPERVISE = ['wait', 'queue_op', 'agent_reply', 'agent_stop'];
+
+test('tools/list: seven read tools, eight note-write tools, three that act and four that supervise (wait reads only), each with a description and an input schema that names every field', async () => {
+  const { tools } = (await rpc('tools/list')).json.result;
+  assert.deepEqual(tools.map((t) => t.name), [...READ, ...WRITES, ...ACTS, ...SUPERVISE]);
+  for (const t of tools) {
+    assert.equal(t.inputSchema.type, 'object');
+    assert.ok(t.description.length > 40 && t.description.length < 700, t.name);
+    assert.match(t.description, /\bUse\b|\bwhen\b/, `${t.name}: the description does not say when to use it`);
+    assert.equal(t.annotations.readOnlyHint, READ.includes(t.name) || t.name === 'wait', t.name);
+    for (const [name, p] of Object.entries(t.inputSchema.properties || {})) assert.ok(p.description?.length >= 5, `${t.name}.${name} has no description`);
+  }
+  assert.equal(tools.find((t) => t.name === 'note_act').annotations.destructiveHint, true);
+  assert.deepEqual(tools.find((t) => t.name === 'ticket_status').inputSchema.required, ['file', 'status']);
+  assert.deepEqual(tools.find((t) => t.name === 'feature').inputSchema.required, ['key']);
+});
+
+test('server/discover and an unknown method give -32601; GET /mcp gives 405', async () => {
+  for (const m of ['server/discover', 'resources/list', 'nothing/here']) {
+    const r = await rpc(m);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.error.code, -32601, m);
+    assert.equal(r.json.id, nextId - 1);
+  }
+  const g = await call(undefined, { method: 'GET' });
+  assert.equal(g.status, 405);
+  assert.equal(g.headers.allow, 'POST');
+});
+
+test('a body with a multibyte character split between two chunks is read whole', async () => {
+  const id = 'ü€😀 ok';
+  const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 77, method: 'tools/call', params: { name: 'rule', arguments: { id } } }));
+  // Cut inside the euro sign (3 bytes): the second byte of it.
+  const cut = body.indexOf(Buffer.from('€')) + 1;
+  const text = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '/mcp', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': body.length } }, (res) => {
+      let out = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { out += c; });
+      res.on('end', () => resolve(out));
+    });
+    req.on('error', reject);
+    req.write(body.subarray(0, cut));
+    setTimeout(() => req.end(body.subarray(cut)), 100);
+  });
+  assert.ok(JSON.parse(text).result.content[0].text.startsWith(`No rule or file "${id}"`));
+});
+
+test('a bad body: not JSON → -32700, a batch or no method → -32600', async () => {
+  assert.equal((await call('{not json')).json.error.code, -32700);
+  assert.equal((await call([{ jsonrpc: '2.0', id: 1, method: 'ping' }])).json.error.code, -32600);
+  assert.equal((await call({ jsonrpc: '2.0', id: 1 })).json.error.code, -32600);
+});
+
+test('request check: an Origin header, a wrong Host or another content type gets 403', async () => {
+  const msg = { jsonrpc: '2.0', id: 1, method: 'ping' };
+  for (const origin of [`http://127.0.0.1:${port}`, `http://localhost:${port}`, 'https://evil.example']) {
+    assert.equal((await call(msg, { headers: { origin } })).status, 403, origin);
+  }
+  assert.equal((await call(msg, { headers: { host: 'evil.example' } })).status, 403);
+  assert.equal((await call(msg, { headers: { host: `localhost:${port}` } })).status, 200);
+  assert.equal((await call(msg, { headers: { 'content-type': 'text/plain' } })).status, 403);
+  assert.equal((await call(msg, { headers: { 'content-type': 'application/jsonx' } })).status, 403);
+  assert.equal((await call(msg, { headers: { 'content-type': 'application/json; charset=utf-8' } })).status, 200);
+  assert.equal((await call(msg, { headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status, 403);
+});
+
+test('the page routes still work as before', async () => {
+  const get = await call(undefined, { method: 'GET', pathname: '/api/board' });
+  assert.equal(get.status, 200);
+  assert.ok(get.json.features.some((f) => f.key === 'app/board'));
+  assert.equal((await call({ action: 'x' }, { pathname: '/api/act' })).status, 403, 'a POST without Origin is still refused');
+  assert.equal((await call({ action: 'x' }, { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } })).status, 400);
+});
+
+test('features: open features with stage, Now, Next and what waits for me', async () => {
+  const t = textOf(await tool('features', {}));
+  assert.match(t, /^\d+ open features?/);
+  assert.match(t, /^- app\/board · Build and review · Now: wire the board · Next: 01 First ticket/m);
+  assert.match(t, /^- app\/big · Plan/m);
+  assert.ok(t.length < 40_000);
+  assert.doesNotMatch(t, /^\s*[{[]/);
+});
+
+test('features folder: the worktree of a feature, and the repo main checkout', async () => {
+  const wt = textOf(await tool('features', { folder: tree }));
+  assert.match(wt, new RegExp(`is the worktree of feature app/board \\(repo app, branch me-board\\)`));
+  assert.match(wt, /No session works in this folder now\./);
+  const sub = textOf(await tool('features', { folder: path.join(tree, 'src', 'gone') }));
+  assert.match(sub, /worktree of feature app\/board/);
+  const main = textOf(await tool('features', { folder: path.join(projects, 'app') }));
+  assert.match(main, /main checkout of repo app/);
+  const none = await tool('features', { folder: os.tmpdir() });
+  assert.equal(none.result.isError, true);
+  assert.match(textOf(none), /No feature has/);
+});
+
+test('features folder: the item a working session in that folder works on', async () => {
+  const start = await call({ key: 'app/board', cwd: tree, prompt: 'x', name: 'mcp slow test', item: '01 First ticket' }, { pathname: '/api/start', headers: { origin: `http://127.0.0.1:${port}` } });
+  assert.equal(start.status, 200, start.text);
+  // The tool reads the list of `claude agents` that the server polls every second.
+  let t = '';
+  for (let i = 0; i < 20 && !/works on/.test(t); i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    t = textOf(await tool('features', { folder: tree }));
+  }
+  assert.match(t, /\(working\) works on: 01 First ticket — feature app\/board/);
+});
+
+test('feature: the resume brief, by the full key or the end of it', async () => {
+  const r = await tool('feature', { key: 'app/board' });
+  assert.ok(!r.result.isError);
+  const t = textOf(r);
+  assert.match(t, /^# Resume brief: /);
+  assert.match(t, /Stage: Build/);
+  assert.match(t, /Which week starts the board\?/);
+  assert.match(textOf(await tool('feature', { key: 'board' })), /^# Resume brief: /);
+});
+
+test('feature: the last-visit time is not written (the page route does write it)', async () => {
+  const unseen = async (key) => (await call(undefined, { method: 'GET', pathname: '/api/board' })).json.features.find((f) => f.key === key).unseen;
+  assert.equal(await unseen('app/big'), true);
+  await tool('feature', { key: 'app/big' });
+  assert.equal(await unseen('app/big'), true, 'the tool is no visit');
+  await call(undefined, { method: 'GET', pathname: '/api/feature?key=app/big' });
+  assert.equal(await unseen('app/big'), false, 'the page route is a visit: the check can fail');
+});
+
+test('feature: an unknown key is a refusal that lists the keys', async () => {
+  const r = await tool('feature', { key: 'app/nothing' });
+  assert.equal(r.result.isError, true);
+  const t = textOf(r);
+  assert.match(t, /No feature "app\/nothing"/);
+  assert.match(t, /^ {2}app\/board$/m);
+  assert.match(t, /^ {2}app\/big$/m);
+});
+
+test('a missing key argument is a refusal, not a protocol error', async () => {
+  const r = await tool('feature', {});
+  assert.equal(r.result.isError, true);
+  assert.match(textOf(r), /Argument "key" is required/);
+});
+
+test('feature: an answer over 40,000 characters is cut with "… N more lines" and how to narrow it', async () => {
+  const t = textOf(await tool('feature', { key: 'app/big' }));
+  assert.ok(t.length <= 40_000, `${t.length} characters`);
+  assert.match(t, /\n… \d+ more lines: .+$/);
+});
+
+test('tickets: the queue items of a feature as text; an unknown key is a refusal', async () => {
+  const t = textOf(await tool('tickets', { key: 'app/board' }));
+  assert.match(t, /^feature: /);
+  assert.match(t, /^ticket: 01 First ticket/m);
+  assert.match(t, /file: Plans\/app\/board\/issues\/01-first\.md/);
+  const bad = await tool('tickets', { key: 'nothing' });
+  assert.equal(bad.result.isError, true);
+  assert.match(textOf(bad), /No feature "nothing"/);
+});
+
+test('rule: a table row, a heading section, a gap line, a whole file; the file name is named', async () => {
+  const row = textOf(await tool('rule', { id: 'P7' }));
+  assert.match(row, /^Workflow\/01 Places\.md \(table row\):/);
+  assert.match(row, /\| ID \| Place \| Holds \|\n\| P7 \| Plans \| one folder per feature \|/);
+  assert.doesNotMatch(row, /P1 \|/);
+  const lower = textOf(await tool('rule', { id: 'p7' }));
+  assert.equal(lower, row);
+  const sec = textOf(await tool('rule', { id: 'W8' }));
+  assert.match(sec, /^Workflow\/04 Flows\.md \(section\):\n## W8 Feature work/);
+  assert.match(sec, /### step\n\nmore of W8/);
+  assert.doesNotMatch(sec, /W9|other/);
+  const gap = textOf(await tool('rule', { id: 'G5' }));
+  assert.match(gap, /Workflow\/07 Gaps\.md \(gap line\):\n- \[ \] G5 the gap line\n  - detail of G5$/);
+  const file = textOf(await tool('rule', { id: '01 Places' }));
+  assert.match(file, /^Workflow\/01 Places\.md \(file\):\n# Places/);
+  assert.match(file, /P1 \| Inbox/);
+  assert.match(textOf(await tool('rule', { id: 'README' })), /^Workflow\/README\.md \(file\):\n# Workflow — index/);
+});
+
+test('rule: an unknown ID or a removed one is a refusal that lists the files and their IDs', async () => {
+  for (const id of ['P99', '~~P9~~', 'nonsense']) {
+    const r = await tool('rule', { id });
+    assert.equal(r.result.isError, true, id);
+    const t = textOf(r);
+    assert.match(t, new RegExp(`No rule or file "${id}"`));
+    assert.match(t, /^ {2}01 Places: P1 P7$/m);
+    assert.match(t, /^ {2}04 Flows: W1 W8 W9$/m);
+    assert.match(t, /^ {2}README: /m);
+  }
+});
+
+test('an unknown tool is -32602', async () => {
+  const r = (await rpc('tools/call', { name: 'nothing', arguments: {} })).json;
+  assert.equal(r.error.code, -32602);
+  assert.match(r.error.message, /Unknown tool: nothing/);
+  assert.equal((await rpc('tools/call', { name: 'features', arguments: [] })).json.error.code, -32602);
+});
+
+test('fit: a short list is whole; a long one is cut under the limit with a last line', async () => {
+  // Importing the module starts the timers of model.mjs: point them all at the scratch folder and the stub.
+  Object.assign(process.env, {
+    LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data-unit'), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_PROJECTS: projects,
+    LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state-unit.json'),
+  });
+  const { fit, MAX_CHARS } = await import('../src/mcp-tools.mjs');
+  assert.equal(fit(['a', 'b'], 'x'), 'a\nb');
+  const lines = Array.from({ length: 2000 }, (_, i) => `line ${i} ${'.'.repeat(60)}`);
+  const out = fit(lines, 'narrow with folder');
+  assert.ok(out.length <= MAX_CHARS);
+  assert.match(out, /^line 0 /);
+  assert.match(out, /\n… \d+ more lines: narrow with folder$/);
+  const kept = out.split('\n').length - 1;
+  assert.equal(Number(out.match(/… (\d+) more/)[1]), 2000 - kept);
+  const huge = fit(['x'.repeat(100_000), 'y'], 'n');
+  assert.ok(huge.length <= MAX_CHARS);
+  assert.match(huge, /… 1 more line \(the first line is cut too\): n$/);
+});
+
+// ---- ticket 02: next, tasks, agents ----------------------------------------------------------------------------
+const pLog = () => (fs.existsSync(`${path.join(root, 'state.json')}.p.log`) ? fs.readFileSync(`${path.join(root, 'state.json')}.p.log`, 'utf8') : '');
+const page = (pathname) => call(undefined, { method: 'GET', pathname }).then((r) => r.json);
+const startSession = (body) => call(body, { pathname: '/api/start', headers: { origin: `http://127.0.0.1:${port}` } });
+const until = async (fn, tries = 30) => { let v; for (let i = 0; i < tries && !(v = await fn()); i++) await new Promise((r) => setTimeout(r, 300)); return v; };
+
+test('next: stage, what is missing, queue, agents, what waits, usage and the Do now line', async () => {
+  const r = await tool('next', { key: 'board' });
+  assert.ok(!r.result.isError, textOf(r));
+  const t = textOf(r);
+  assert.match(t, /^app\/board · stage Build and review/);
+  assert.match(t, /^Now: wire the board$/m);
+  assert.match(t, /^To leave Build and review: every ticket and task is done and the last review round/m);
+  assert.match(t, /^Queue: no run for this feature\.$/m);
+  assert.match(t, /^Agents: \d+ working, \d+ waiting/m);
+  assert.match(t, /^Waits for the user: \d+/m);
+  // The stub's meters are all under 100% (STUB_MODEL_WEEK_PCT not set): nothing is full.
+  assert.match(t, /^Usage: Session \d+%.*Week \d+%.*Fable week 40%[^\n]*$/m);
+  assert.doesNotMatch(t, /FULL/);
+  const last = t.trim().split('\n').at(-1);
+  assert.match(last, /^Do now: /);
+  assert.ok(t.length < 6000, `${t.length} characters`);
+  const bad = await tool('next', { key: 'app/nothing' });
+  assert.equal(bad.result.isError, true);
+  assert.match(textOf(bad), /No feature "app\/nothing"/);
+  assert.equal((await tool('next', {})).result.isError, true);
+});
+
+test('next: no step fits: the count of open items by hand, the Next line of the note, and a Do now line that names no do call', async () => {
+  // One ticket done, one Codex ticket (it starts only from its ticket panel): the queue takes none, and a done ticket is not open work.
+  put('Plans/app/hold.md', '# Hold\n\n**Stage:** Build\n**Approach:** hold it\n**Next:** Resume when the vendor answers.\n');
+  put('Plans/app/hold/issues/01-one.md', '# 01 — One\n\n**Status:** done\n');
+  put('Plans/app/hold/issues/02-two.md', '# 02 — Two\n\n**Status:** ready-for-agent\n**Provider:** codex\n');
+  let t;
+  try { t = textOf(await tool('next', { key: 'app/hold' })); } finally {
+    fs.rmSync(path.join(vault, 'Plans/app/hold'), { recursive: true });
+    fs.rmSync(path.join(vault, 'Plans/app/hold.md'));
+  }
+  assert.match(t, /^Progress: 1 of 2 tickets done$/m);
+  assert.match(t, /^ {2}- start_item by hand: 1 open ticket or task the queue does not take now \("tickets app\/hold" says why\)$/m);
+  assert.match(t, /^Next \(a line of the home note, not a step\): Resume when the vendor answers\.$/m);
+  const now = t.split('\n').filter((l) => l.startsWith('Do now: '));
+  assert.equal(now.length, 1);
+  assert.match(now[0], /^Do now: No "do" step fits now: no item is ready \(Start this Codex ticket from its ticket panel\)\. Read "tickets app\/hold": .* tell the user and stop\.$/);
+  assert.doesNotMatch(now[0], /\bdo \{/);
+});
+
+test('next: a plan feature names its page button; a running queue shows with its state', async () => {
+  assert.match(textOf(await tool('next', { key: 'app/big' })), /Do now: .*(New planning session|Make worktree)/);
+});
+
+test('next: the steps offered now, the ones that are not with their reason, and Do now lines that name the do call', async () => {
+  // Tickets: the ticket review.
+  const tix = textOf(await tool('next', { key: 'app/tix' }));
+  assert.match(tix, /^Steps offered now/m);
+  assert.match(tix, /^ {2}- ticket_review · "Review tickets ›" · in \S+/m);
+  assert.match(tix, /^ {2}- start_item · item Plans\/app\/tix\/issues\/01-one\.md · 01 One · ready for the queue · sonnet\/low$/m);
+  assert.match(tix, /^Not offered:$/m);
+  assert.match(tix, /^ {2}- deliver: the stage is Tickets, not Deliver$/m);
+  assert.match(tix, /^Do now: do \{"key":"app\/tix","step":"ticket_review"\} \(on the page: "Review tickets ›"\)$/m);
+  // Build and review with tickets that had no review yet: the ticket review first (W8 step 3), or the build without it.
+  const unreviewed = textOf(await tool('next', { key: 'app/bld' }));
+  assert.match(unreviewed, /^Do now: do \{"key":"app\/bld","step":"ticket_review"\} \(on the page: "Review tickets ›"\): the tickets get their review before the build\.$/m);
+  assert.match(unreviewed, /^Do now: or build without it: do \{"key":"app\/bld","step":"build","count":1\} \(on the page: "Run all"\)$/m);
+  // A tickets round exists: the queue ("Run all") with its count, or the one item. The round is removed after: later tests count rounds.
+  const round = 'Plans/app/bld/reviews/round-1.md';
+  put(round, '# Review round 1 — tickets of Bld\n\n**Round:** 1\n**Date:** 2026-12-09\n**Kind:** tickets\n**Repo:** app\n\n## Comments\n\nNothing found.\n');
+  let board;
+  try { board = textOf(await tool('next', { key: 'app/bld' })); } finally { fs.rmSync(path.join(vault, round)); }
+  assert.match(board, /^ {2}- build · "Run all" · count 1 \(1 ready now\) · in \S+$/m);
+  assert.match(board, /^ {2}- open_pr: /m);
+  assert.match(board, /^Do now: do \{"key":"app\/bld","step":"build","count":1\} \(on the page: "Run all"\)$/m);
+  assert.match(board, /^Do now: or one item: do \{"key":"app\/bld","step":"start_item","item":"Plans\/app\/bld\/issues\/01-one\.md"\} \(on the page: "Start session"\)$/m);
+  // Deliver: the deliver step, and the rule to ask before a merge.
+  const ship = textOf(await tool('next', { key: 'app/ship' }));
+  assert.match(ship, /^ {2}- deliver · "Deliver ›" · in \S+/m);
+  assert.match(ship, /^ {2}- monitor: the stage is Deliver, not Monitor$/m);
+  assert.match(ship, /^Do now: do \{"key":"app\/ship","step":"deliver"\} \(on the page: "Deliver ›"\)\. It merges only when the profile says so; ask the user before any merge\.$/m);
+  for (const t of [tix, board, ship]) assert.ok(t.length < 6000, `${t.length} characters`);
+  // The page reads the same list: GET /api/feature has the steps, and the close step has the open work.
+  const f = await page('/api/feature?key=app/tix');
+  const st = f.steps.find((s) => s.step === 'ticket_review');
+  assert.equal(st.offered, true);
+  assert.deepEqual(f.steps.find((s) => s.step === 'close').open.tickets, [{ file: 'Plans/app/tix/issues/01-one.md', was: 'ready-for-agent' }]);
+});
+
+// What the page lists for a filter, worked out here from the page data (`/api/board-tasks`), not by the tool's code.
+const pageRows = async () => {
+  const p = await page('/api/board-tasks');
+  return [...p.state.doing, ...p.state.blocked, ...p.state.needsMe, ...p.state.review, ...p.state.todo, ...p.noOwner, ...p.comments.flatMap((c) => c.rows)];
+};
+const rowCount = (t) => Number(t.match(/^(\d+) open rows?/)[1]);
+const labels = (t) => [...t.matchAll(/^- \S+ · [^·\n]+ · (.+?) · note: /gm)].map((m) => m[1]).sort();
+
+test('tasks: no filter gives every open row of the Tasks page, each with its note, file and full raw line', async () => {
+  const rows = await pageRows();
+  const t = textOf(await tool('tasks', {}));
+  assert.equal(rowCount(t), rows.length);
+  assert.deepEqual(labels(t), rows.map((r) => r.label.replace(/\s+/g, ' ').trim()).sort());
+  assert.match(t, /^- todo · ai · .*Fix the label of #5658.* · note: board · feature: app\/board/m);
+  assert.match(t, /^ {4}line: - \[ \] #ai \[FIX\] Fix the label of #5658 see https:\/\/docs\.google\.com\/document\/d\/x\/edit#heading=h\.abc 🔺 📅 2026-12-20$/m);
+  assert.match(t, /^ {4}file: Plans\/app\/board\.md$/m);
+  assert.doesNotMatch(t, /Example inside a fence/);
+});
+
+test('tasks: owner, week, repo and key give the rows of the page for that filter', async () => {
+  const rows = await pageRows();
+  const none = (r) => r.owner || 'none';
+  const cases = [
+    [{ owner: 'me' }, (r) => none(r) === 'me'],
+    [{ owner: 'ai' }, (r) => none(r) === 'ai'],
+    [{ owner: 'none' }, (r) => none(r) === 'none'],
+    [{ repo: 'app' }, (r) => (r.group?.repo ?? r.feature?.key.split('/')[0]) === 'app'],
+    [{ repo: 'nothing' }, () => false],
+    [{ key: 'board' }, (r) => r.group?.key === 'app/board' || r.feature?.key === 'app/board'],
+    [{ owner: 'ai', key: 'app/board' }, (r) => none(r) === 'ai' && (r.group?.key === 'app/board' || r.feature?.key === 'app/board')],
+  ];
+  for (const [args, keep] of cases) {
+    const want = rows.filter(keep);
+    const t = textOf(await tool('tasks', args));
+    assert.equal(rowCount(t), want.length, JSON.stringify(args));
+    assert.deepEqual(labels(t), want.map((r) => r.label.replace(/\s+/g, ' ').trim()).sort(), JSON.stringify(args));
+  }
+  // The week lists are the page's own (`week` of the data), which leave out the rows with no owner.
+  const wk = (await page('/api/board-tasks')).week;
+  for (const w of ['now', 'next', 'backlog']) {
+    const t = textOf(await tool('tasks', { week: w }));
+    assert.equal(rowCount(t), wk[w].length, w);
+    assert.deepEqual(labels(t), wk[w].map((r) => r.label.replace(/\s+/g, ' ').trim()).sort(), w);
+  }
+  assert.ok(wk.now.length > 0 && wk.next.length > 0, 'the fixture has tasks in both weeks');
+  assert.ok(rowCount(textOf(await tool('tasks', { owner: 'ai' }))) > 0, 'the filter is not empty by accident');
+  assert.ok(rows.some((r) => r.kind === 'ticket'), 'the fixture has a ticket row');
+});
+
+test('tasks: a ticket row shows its file; refusals name the values', async () => {
+  assert.match(textOf(await tool('tasks', { key: 'app/board' })), /^- \S+ · .* · 01 First ticket · note: .*\n {4}file: Plans\/app\/board\/issues\/01-first\.md$/m);
+  const o = await tool('tasks', { owner: 'bob' });
+  assert.equal(o.result.isError, true);
+  assert.match(textOf(o), /Unknown owner "bob"\. Use one of: me, ai, none\./);
+  assert.match(textOf(await tool('tasks', { week: 'soon' })), /Use one of: now, next, backlog\./);
+  const k = await tool('tasks', { key: 'app/nothing' });
+  assert.equal(k.result.isError, true);
+  assert.match(textOf(k), /^ {2}app\/board$/m);
+  assert.equal((await tool('tasks', { owner: 5 })).result.isError, true);
+});
+
+test('agents: a working session with its step, a waiting one with its question, screen and fingerprint', async () => {
+  const none = textOf(await tool('agents', {}));
+  assert.match(none, /^\d+ working, \d+ waiting/);
+  // Session 1 is the slow one of the folder test above (it works for an hour). Session 2 stops with a question (STUB_FAIL=2).
+  const ask = await startSession({ key: 'app/board', cwd: tree, prompt: 'x', name: 'mcp ask test', item: 'Medium one' });
+  assert.equal(ask.status, 200, ask.text);
+  const t = await until(async () => { const x = textOf(await tool('agents', { key: 'app/board' })); return /fingerprint:/.test(x) && /step: (?!none yet)/.test(x) && x; });
+  assert.ok(t, 'a waiting session with a screen and a working one with a step');
+  assert.match(t, /^\d+ working, 1 waiting in app\/board\./);
+  assert.match(t, /^- \S{8,} · mcp slow test · item: 01 First ticket · working since \d{4}-\d\d-\d\d \d\d:\d\dZ · step: \S/m);
+  assert.match(t, /^- \S{8,} · mcp ask test · item: Medium one · waiting since /m);
+  assert.match(t, /^ {6}\| .*Which file should the stub change\?$/m);
+  assert.match(t, /^ {4}choices: 1\. src\/queue\.mjs \| 2\. src\/model\.mjs \| 3\. Type something\. \| can type text$/m);
+  const fp = t.match(/^ {4}fingerprint: (.+)$/m)[1];
+  assert.deepEqual(JSON.parse(fp), ['Which file should the stub change?', [{ key: '1', label: 'src/queue.mjs' }, { key: '2', label: 'src/model.mjs' }, { key: '3', label: 'Type something.' }]]);
+  // Without a key: the same two sessions; the working one has no screen.
+  const all = textOf(await tool('agents', {}));
+  assert.match(all, /^\d+ working, \d+ waiting \(all features\)\./);
+  assert.match(all, /mcp ask test/);
+  // `next` lists them too and its Do now line says to answer.
+  const nx = textOf(await tool('next', { key: 'app/board' }));
+  assert.match(nx, /^Agents: 1 working, 1 waiting/m);
+  assert.match(nx, /^Do now: Answer the 1 waiting agent: "agents app\/board"/m);
+});
+
+test('agents: a waiting session with no screen gives a reason, not an error', async () => {
+  fs.writeFileSync(`${path.join(root, 'state.json')}.nologs`, '');
+  const r = await tool('agents', { key: 'app/board' });
+  assert.ok(!r.result.isError, textOf(r));
+  assert.match(textOf(r), /^ {4}screen: not available \(/m);
+  fs.rmSync(`${path.join(root, 'state.json')}.nologs`);
+  assert.equal((await tool('agents', { key: 'app/nothing' })).result.isError, true);
+  assert.match(textOf(await tool('agents', { key: 'app/nothing' })), /No feature "app\/nothing"/);
+});
+
+test('none of the three tools starts a `claude -p` call', async () => {
+  const before = pLog();
+  for (const [name, args] of [['next', { key: 'app/board' }], ['next', { key: 'app/big' }], ['tasks', {}], ['tasks', { owner: 'ai' }], ['agents', {}], ['agents', { key: 'app/board' }]]) {
+    assert.ok(!(await tool(name, args)).result.isError, name);
+  }
+  assert.equal(pLog(), before, 'the stub state file has a new -p call');
+});
+
+// ---- the tools that write a note ----------------------------------------------------------------------------------
+// They run last: they change the scratch vault the read tests above count on.
+
+const note = (rel) => fs.readFileSync(path.join(vault, rel), 'utf8');
+const diff = (a, b) => { const x = a.split('\n'), y = b.split('\n'); return { added: y.filter((l) => !x.includes(l)), removed: x.filter((l) => !y.includes(l)) }; };
+// The file and the full raw line of the first row of `tasks` whose text has `words`, as an agent copies them.
+async function rowOf(words, args = {}) {
+  const lines = textOf(await tool('tasks', args)).split('\n');
+  const i = lines.findIndex((l) => l.startsWith('- ') && l.includes(words));
+  assert.ok(i >= 0, `no row "${words}"`);
+  return { file: lines[i + 1].replace(/^ {4}file: /, ''), line: lines[i + 2].replace(/^ {4}line: /, '') };
+}
+const lineIn = (text) => text.match(/^line: (.*)$/m)[1];
+const BOARD = 'Plans/app/board.md';
+const okText = async (name, args) => { const r = await tool(name, args); assert.ok(!r.result.isError, textOf(r)); return textOf(r); };
+const refusal = async (name, args, re) => {
+  const before = Object.fromEntries(['Plans/app/board.md', 'Tasks/Inbox.md', 'Tasks/Dashboard.md', 'Workflow/01 Places.md', 'Plans/app/board/issues/01-first.md'].map((f) => [f, note(f)]));
+  const r = await tool(name, args);
+  assert.equal(r.result.isError, true, `${name} ${JSON.stringify(args)} was not refused: ${textOf(r)}`);
+  assert.match(textOf(r), re);
+  for (const [f, text] of Object.entries(before)) assert.equal(note(f), text, `${f} changed`);
+  return textOf(r);
+};
+
+test('task_add: one new line at the end of ## Tasks, the answer holds it, the note is otherwise unchanged', async () => {
+  const before = note(BOARD);
+  const t = await okText('task_add', { file: BOARD, text: 'Write the docs', owner: 'me', week: 'now', priority: 'high', due: '2026-12-31' });
+  assert.equal(lineIn(t), '- [ ] #me #now Write the docs ⏫ 📅 2026-12-31');
+  assert.match(t, /^Written to Plans\/app\/board\.md\./);
+  assert.deepEqual(diff(before, note(BOARD)), { added: ['- [ ] #me #now Write the docs ⏫ 📅 2026-12-31'], removed: [] });
+  const ai = await okText('task_add', { file: BOARD, text: 'Agent job', owner: 'ai', key: 'DEV', done_when: 'it runs', repo: 'app' });
+  assert.equal(lineIn(ai), '- [ ] #ai [DEV] Agent job');
+  assert.ok(note(BOARD).includes('- [ ] #ai [DEV] Agent job\n  - repo: app\n  - done when: it runs'));
+  assert.match(textOf(await tool('tasks', { key: 'app/board' })), /Write the docs/);
+});
+
+test('task_add: no done when for an agent, a marker in the words, a refused note and a missing owner are refused', async () => {
+  await refusal('task_add', { file: BOARD, text: 'x', owner: 'ai', repo: 'app' }, /needs "done when"/);
+  await refusal('task_add', { file: BOARD, text: 'Do #ai thing', owner: 'me' }, /marker|tag/i);
+  await refusal('task_add', { file: 'Workflow/01 Places.md', text: 'x', owner: 'me' }, /does not write to Workflow\/01 Places\.md/);
+  await refusal('task_add', { file: 'Tasks/Dashboard.md', text: 'x', owner: 'me' }, /does not write to Tasks\/Dashboard\.md/);
+  await refusal('task_add', { file: BOARD, text: 'x' }, /"owner" is required/);
+  await refusal('task_add', { file: BOARD, text: 'Write the docs', owner: 'me', week: 'now', priority: 'high', due: '2026-12-31' }, /has this exact line already/);
+});
+
+test('task_set: each field writes its line, answers the new raw line, and the next call finds the task with it', async () => {
+  let { file, line } = await rowOf('Medium one');
+  for (const [args, expect] of [
+    [{ field: 'week', value: 'next' }, /^- \[ \] #ai #next Medium one/],
+    [{ field: 'priority', value: 'high' }, /Medium one.* ⏫/],
+    [{ field: 'due', value: '2026-12-15' }, /📅 2026-12-15/],
+    [{ field: 'state', value: 'doing' }, /^- \[\/\] /],
+    [{ field: 'state', value: 'todo' }, /^- \[ \] /],
+    [{ field: 'due', value: '' }, /^(?!.*📅)/],
+    [{ field: 'week', value: 'none' }, /^- \[ \] #ai Medium one/],
+    [{ field: 'priority', value: 'none' }, /^(?!.*⏫)/],
+  ]) {
+    const t = await okText('task_set', { file, line, ...args });
+    line = lineIn(t);
+    assert.match(line, expect, JSON.stringify(args));
+    assert.ok(note(file).split('\n').includes(line), `the new line is in the note: ${line}`);
+  }
+  assert.equal((await rowOf('Medium one')).line, line, 'tasks shows the line the answer gave');
+});
+
+test('task_set: block writes the reason as a sub-line; a sub-line is set and removed; the answer names it', async () => {
+  let { file, line } = await rowOf('Medium one');
+  const b = await okText('task_set', { file, line, field: 'block', value: 'waits for the vendor' });
+  assert.match(b, /^line: /m);
+  assert.ok(note(file).includes(`${lineIn(b)}\n  - blocked: waits for the vendor\n`));
+  line = lineIn(b);
+  const s = await okText('task_set', { file, line, field: 'context', value: 'see the note' });
+  assert.match(s, /^sub-line: {3}- context: see the note$/m);
+  assert.equal(lineIn(s), line);
+  const d = await okText('task_set', { file, line, field: 'done when', value: 'tests pass' });
+  assert.match(d, /sub-line: {3}- done when: tests pass/);
+  const gone = await okText('task_set', { file, line, field: 'context', value: '' });
+  assert.match(gone, /^sub-line context: removed$/m);
+  assert.ok(!note(file).includes('see the note'));
+  await okText('task_set', { file, line, field: 'state', value: 'todo' });
+  assert.ok(!note(file).includes('waits for the vendor'), 'a new state removes the blocked: line');
+});
+
+test('task_set: state done with a result is one edit: [x], the ✅ date and the result: sub-line', async () => {
+  const { file, line } = await rowOf('Same words twice', {});
+  assert.ok(file && line);
+  const add = await okText('task_add', { file: BOARD, text: 'Finish me', owner: 'ai', repo: 'app', done_when: 'it is done' });
+  const before = note(BOARD);
+  const t = await okText('task_set', { file: BOARD, line: lineIn(add), field: 'state', value: 'done', result: ' shipped   in abc123 ' });
+  assert.match(lineIn(t), /^- \[x\] #ai Finish me ✅ 2026-12-09$/);
+  assert.match(t, /^sub-line: {3}- result: shipped in abc123$/m);
+  assert.deepEqual(diff(before, note(BOARD)), { added: ['- [x] #ai Finish me ✅ 2026-12-09', '  - result: shipped in abc123'], removed: [add.match(/^line: (.*)$/m)[1]] });
+  assert.ok(note(BOARD).includes('- [x] #ai Finish me ✅ 2026-12-09\n  - repo: app\n  - done when: it is done\n  - result: shipped in abc123\n'));
+  await refusal('task_set', { file: BOARD, line: lineIn(t), field: 'state', value: 'done', result: 'again' }, /done already/);
+  await refusal('task_set', { file: BOARD, line: lineIn(t), field: 'week', value: 'now', result: 'x' }, /result goes with field state and value done/);
+});
+
+test('task_set: wrong field or value, a done task, a missing value are refused with the values', async () => {
+  const { file, line } = await rowOf('Medium one');
+  await refusal('task_set', { file, line, field: 'colour', value: 'red' }, /Unknown field "colour"\. Use one of: state, block, week, priority, due, owner, done when, repo, context\./);
+  await refusal('task_set', { file, line, field: 'state', value: 'paused' }, /Unknown state "paused"\. Use one of: todo, doing, done, cancelled\./);
+  await refusal('task_set', { file, line, field: 'week', value: 'soon' }, /Week must be now, next or none/);
+  await refusal('task_set', { file, line, field: 'priority', value: 'urgent' }, /Priority must be high, medium or none/);
+  await refusal('task_set', { file, line, field: 'due', value: '2026-13-40' }, /YYYY-MM-DD/);
+  await refusal('task_set', { file, line, field: 'week' }, /"value" is required/);
+  await refusal('task_set', { file, line, field: 'result', value: 'x' }, /Unknown field "result"/);
+  await refusal('task_set', { file, line, field: 'repo', value: 'no-such-folder' }, /not a folder under the projects folder/);
+  await refusal('task_set', { file, line, field: 'owner', value: 'ai' }, /agent task needs/);
+  await refusal('task_set', { file, line: '- [ ] a line that is not a task', field: 'week', value: 'now' }, /Read the line again with "tasks"/);
+  await refusal('task_set', { file, line: '- [x] #ai Finish me ✅ 2026-12-09', field: 'sub', value: 'x' }, /Unknown field/);
+  await refusal('task_set', { file, line: '- [x] #ai Finish me ✅ 2026-12-09', field: 'context', value: 'x' }, /done task keeps its context line/);
+});
+
+test('a changed line is a Conflict that says to read the line again; a line twice in a note is refused too; nothing is written', async () => {
+  const { file, line } = await rowOf('Medium one');
+  const msg = await refusal('task_set', { file, line: line.replace('Medium', 'Medum'), field: 'week', value: 'now' }, /This line changed since you read it: "- \[ \] #ai Medum one/);
+  assert.match(msg, /Read the line again with "tasks" \(the full raw line\), then call again\.$/);
+  assert.doesNotMatch(msg, /Reload|page/);
+  const twice = await refusal('task_set', { file, line: '- [ ] #me Same words twice', field: 'week', value: 'now' }, /is 2 times in the note/);
+  assert.match(twice, /Read the line again with "tasks"/);
+});
+
+test('refused notes: Workflow/, Tasks/Dashboard.md, Backlog, Done, Activity log and generated write nothing', async () => {
+  for (const f of ['Workflow/01 Places.md', 'workflow/01 places.md', 'Tasks/Dashboard.md', 'Tasks/Backlog.md', 'Tasks/Done.md', 'Tasks/Activity log.md', 'Tasks/generated/mirror.md']) {
+    await refusal('task_set', { file: f, line: '- [ ] #me view line', field: 'week', value: 'now' }, /does not write to/);
+    await refusal('decision_add', { file: f, text: 'x' }, /does not write to/);
+    await refusal('note_act', { action: 'deleteTask', args: { file: f, line: '- [ ] #me view line' } }, /does not write to/);
+  }
+  await refusal('task_set', { file: '../outside.md', line: '- [ ] a', field: 'week', value: 'now' }, /Not a note in the vault/);
+});
+
+test('task_move: the task and its sub-lines go to another note; the answer holds the new file and line', async () => {
+  const add = await okText('task_add', { file: BOARD, text: 'Move me', owner: 'ai', repo: 'app', done_when: 'moved' });
+  const to = 'Tasks/Inbox.md';
+  const [a, b] = [note(BOARD), note(to)];
+  const t = await okText('task_move', { file: BOARD, line: lineIn(add), to });
+  assert.match(t, /^Written to Tasks\/Inbox\.md\./);
+  assert.equal(lineIn(t), '- [ ] #ai Move me');
+  assert.equal(note(BOARD), a.replace('- [ ] #ai Move me\n  - repo: app\n  - done when: moved\n', ''));
+  assert.equal(note(to), `${b.replace(/\n*$/, '')}\n- [ ] #ai Move me\n  - repo: app\n  - done when: moved\n`.replace(/\n$/, b.endsWith('\n') ? '\n' : ''));
+  await refusal('task_move', { file: to, line: '- [ ] #ai Move me', to: 'Tasks/Backlog.md' }, /does not read Tasks\/Backlog\.md|does not write to/);
+  await refusal('task_move', { file: to, line: '- [ ] #ai Move me', to }, /in this note already/);
+});
+
+test('the busy check is one function: text and move through the tools and through /api/act give the same refusal while an agent works', async () => {
+  await okText('task_add', { file: BOARD, text: 'Busy target', owner: 'me' });
+  const started = await startSession({ key: 'app/board', cwd: tree, prompt: `Look at the note ${vault}/Plans/app/board.md.`, name: 'mcp slow busy test', item: 'Busy target' });
+  assert.equal(started.status, 200, started.text);
+  // The tool reads the sessions the server polls every second.
+  assert.ok(await until(async () => /Busy target.*agent working/.test(textOf(await tool('tasks', {})))), 'the task shows its working agent');
+  const { file, line } = await rowOf('Busy target');
+  const move = await refusal('task_move', { file, line, to: 'Tasks/Inbox.md' }, /An agent session works on this task \(working\): move it after it stops\./);
+  const text = await refusal('note_act', { action: 'text', args: { file, line, text: 'New words' } }, /An agent session works on this task \(working\): change its text after it stops\./);
+  assert.ok(move && text);
+  const page = await call({ action: 'text', file, line, text: 'New words' }, { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  assert.equal(page.status, 400);
+  assert.equal(page.json.error, text);
+  assert.equal(note(file).includes('New words'), false);
+  // Other changes of the same task are not busy.
+  await okText('task_set', { file, line, field: 'priority', value: 'medium' });
+});
+
+test('ticket_status: expect is required; a changed status is a Conflict; the right expect writes the line and answers it', async () => {
+  const f = 'Plans/app/board/issues/01-first.md';
+  await refusal('ticket_status', { file: f, status: 'done' }, /"expect" is required/);
+  const stale = await refusal('ticket_status', { file: f, status: 'done', expect: 'needs-human' }, /changed since you read it/);
+  assert.match(stale, /Read the status again with "tickets", then call again\.$/);
+  await refusal('ticket_status', { file: 'Workflow/01 Places.md', status: 'done', expect: '' }, /does not write to Workflow\/01 Places\.md/);
+  await refusal('ticket_status', { file: f, status: 'finished', expect: 'ready-for-agent' }, /Unknown ticket status/);
+  const before = note(f);
+  const t = await okText('ticket_status', { file: f, status: 'done', expect: '**Status:** ready-for-agent' });
+  assert.equal(lineIn(t), '**Status:** done');
+  assert.deepEqual(diff(before, note(f)), { added: ['**Status:** done'], removed: ['**Status:** ready-for-agent'] });
+  assert.equal(lineIn(await okText('ticket_status', { file: f, status: 'cancelled (not needed)', expect: 'done' })), '**Status:** cancelled (not needed)');
+});
+
+test('decision_add: one line under ## Decisions, answered', async () => {
+  const before = note(BOARD);
+  const t = await okText('decision_add', { file: BOARD, text: 'Use SQLite', why: 'it is built in' });
+  assert.match(lineIn(t), /^- 2026-12-09 Use SQLite — why: it is built in$/);
+  assert.deepEqual(diff(before, note(BOARD)), { added: [lineIn(t)], removed: [] });
+  await refusal('decision_add', { file: BOARD, text: ' ' }, /"text" is required/);
+});
+
+test('research_answer: the answer goes under its question; a question that is twice, or has an answer, is refused', async () => {
+  const f = 'Plans/app/board/issues/01-first.md';
+  await refusal('research_answer', { file: f, question: 'Which API?', answer: 'REST' }, /2 times in the note/);
+  put('Plans/app/board/issues/02-second.md', '# 02 — Second\n\n**Status:** ready-for-agent\n\n## Research\n\n- question: Which store?\n');
+  const g = 'Plans/app/board/issues/02-second.md';
+  const t = await okText('research_answer', { file: g, question: 'Which store?', answer: 'SQLite' });
+  assert.equal(lineIn(t), '  - answer: SQLite');
+  assert.match(note(g), /- question: Which store\?\n  - answer: SQLite\n$/);
+  await refusal('research_answer', { file: g, question: 'Which store?', answer: 'again' }, /already has an answer/);
+  // A question under a task is found among that task's sub-lines, by the task's raw line.
+  const task = await okText('task_add', { file: BOARD, text: 'Task with a question', owner: 'me' });
+  fs.writeFileSync(path.join(vault, BOARD), note(BOARD).replace(`${lineIn(task)}\n`, `${lineIn(task)}\n  - question: Which color?\n`));
+  const under = await okText('research_answer', { file: BOARD, line: lineIn(task), question: 'Which color?', answer: 'blue' });
+  assert.equal(lineIn(under), '    - answer: blue');
+  assert.ok(note(BOARD).includes(`${lineIn(task)}\n  - question: Which color?\n    - answer: blue\n`));
+  await refusal('research_answer', { file: BOARD, line: '- [ ] #me Not there', question: 'Which color?', answer: 'x' }, /Read the line again with "tasks"/);
+});
+
+test('comment_drop: [-] with its reason in one edit; "Open again" on the page still works', async () => {
+  const round = 'Plans/app/board/reviews/round-1.md';
+  put(round, '# Review round 1 — board\n\n**Round:** 1\n\n## Comments\n\n- [ ] Rename the helper\n- [x] Fixed one\n');
+  const before = note(round);
+  const t = await okText('comment_drop', { file: round, line: '- [ ] Rename the helper', reason: ' not   needed here ' });
+  assert.equal(lineIn(t), '- [-] Rename the helper');
+  assert.equal(note(round), before.replace('- [ ] Rename the helper\n', '- [-] Rename the helper\n  - blocked: not needed here\n'));
+  const open = await call({ action: 'task', file: round, line: '- [-] Rename the helper', to: 'todo' }, { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  assert.equal(open.status, 200, open.text);
+  assert.equal(note(round), before);
+  await refusal('comment_drop', { file: round, line: '- [x] Fixed one', reason: 'why' }, /fixed comment is the record of a fix/);
+  await refusal('comment_drop', { file: round, line: '- [ ] Rename the helper', reason: 'x'.repeat(301) }, /300 characters/);
+  await refusal('comment_drop', { file: BOARD, line: '- [ ] #me Same words twice', reason: 'why' }, /not a review comment/);
+  await refusal('comment_drop', { file: round, line: '- [ ] Not there', reason: 'why' }, /Read the line again with "tasks"/);
+});
+
+test('note_act: other page edits work; close, the internal actions and an unknown action are refused and write nothing', async () => {
+  const add = await okText('task_add', { file: BOARD, text: 'Delete me', owner: 'me' });
+  const t = await okText('note_act', { action: 'deleteTask', args: { file: BOARD, line: lineIn(add) } });
+  assert.match(t, /^Written to Plans\/app\/board\.md\./);
+  assert.ok(!note(BOARD).includes('Delete me'));
+  const key = await okText('note_act', { action: 'key', args: { file: BOARD, key: 'Now', value: 'tools done' } });
+  assert.match(note(BOARD), /\n\*\*Now:\*\* tools done\n/);
+  assert.match(key, /^Written to Plans\/app\/board\.md\./);
+  const f = 'Plans/app/board/issues/01-first.md';
+  await refusal('note_act', { action: 'close', args: { file: BOARD, tasks: 'cancel' } }, /"do close".*user says yes first/);
+  assert.doesNotMatch(note(BOARD), /\*\*Closed:\*\*/);
+  // `key` writes the Closed and Stage lines too: the same two rules hold, and the note stays byte for byte as it was.
+  const before = note(BOARD);
+  await refusal('note_act', { action: 'key', args: { file: BOARD, key: 'Closed', value: '2026-12-10' } }, /"do close".*user says yes first/);
+  await refusal('note_act', { action: 'key', args: { file: BOARD, key: 'Stage', value: 'Done' } }, /stage is computed.*never sets it/);
+  await refusal('note_act', { action: 'key', args: { file: BOARD, key: 'Stage', value: '' } }, /stage is computed/);
+  assert.equal(note(BOARD), before);
+  assert.doesNotMatch(note(BOARD), /\*\*Closed:\*\*/);
+  await refusal('note_act', { action: 'worktree', args: { file: BOARD, repo: 'app', folder: '/tmp/x', branch: 'me-x' } }, /Unknown action "worktree"\. Use one of: /);
+  await refusal('note_act', { action: 'newFeature', args: { repo: 'app', title: 'Nope' } }, /Unknown action "newFeature"/);
+  await refusal('note_act', { action: 'unworktree', args: { file: BOARD, line: 'x' } }, /Unknown action/);
+  assert.equal(fs.existsSync(path.join(vault, 'Plans/app/nope.md')), false);
+  await refusal('note_act', { action: 'nothing' }, /Unknown action "nothing"/);
+  await refusal('note_act', { action: 'week', args: 'x' }, /"args" must be an object/);
+  await refusal('note_act', { args: {} }, /"action" is required/);
+  assert.ok(note(f).length);
+});
+
+test('none of the write tools starts a `claude -p` call', async () => {
+  const before = pLog();
+  await okText('task_add', { file: BOARD, text: 'One more', owner: 'me' });
+  await okText('decision_add', { file: BOARD, text: 'Another decision' });
+  assert.equal(pLog(), before);
+});

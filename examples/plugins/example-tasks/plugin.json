@@ -1,0 +1,10 @@
+{
+  "title": "Example tasks",
+  "command": ["node", "{dir}/example.mjs", "--note", "{note}", "--out", "{out}"],
+  "cwd": "{dir}",
+  "schedule": "09:00",
+  "retry": { "everyMin": 5, "forMin": 60 },
+  "timeoutMs": 60000,
+  "note": "Tasks/plugins/example-tasks.md",
+  "page": "page.js"
+}

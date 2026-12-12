@@ -1,0 +1,15 @@
+{
+  "source": "https://github.com/mattpocock/skills",
+  "commit": "26fa27ad68141638ee4bc87a99b37dbca79a13da",
+  "skills": {
+    "to-spec": "skills/engineering/to-spec",
+    "to-tickets": "skills/engineering/to-tickets",
+    "implement": "skills/engineering/implement",
+    "code-review": "skills/engineering/code-review",
+    "tdd": "skills/engineering/tdd",
+    "codebase-design": "skills/engineering/codebase-design",
+    "setup-matt-pocock-skills": "skills/engineering/setup-matt-pocock-skills",
+    "grilling": "skills/productivity/grilling",
+    "handoff": "skills/productivity/handoff"
+  }
+}

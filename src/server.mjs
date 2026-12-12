@@ -1,0 +1,177 @@
+import { codexRequest, codexRespond } from './codex-runtime.mjs';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { config, ROOT } from './config.mjs';
+import { ingest, archive } from './store.mjs';
+import { board, feature, agents, steps, session, sessions, openPath, startSession, taskGroups, writeMovedStages, skillsFor, tasksPage, taskStart } from './model.mjs';
+import { readDoc } from './vault.mjs';
+import { Conflict } from './write.mjs';
+import { actOnNote } from './actnote.mjs';
+import { queueView, queueOp, runInfo, plansOf, planFor, folderUsers } from './queue.mjs';
+import { subscribe, takeStale, notify, onNotesChanged } from './events.mjs';
+import { onFacts } from './stagegit.mjs';
+import { planPrompt } from './brief.mjs';
+import { openInHerdr } from './herdr.mjs';
+import { screenOf, reply } from './reply.mjs';
+import { rebuild, whenBuilt } from './summary.mjs';
+import { stopSession } from './live.mjs';
+import { whatDoing } from './doing.mjs';
+import { usageView, usageOp, startUsagePolling } from './usage.mjs';
+import { worktreeOp, newFeatureOp, gitRepos, treeFolders } from './worktree.mjs';
+import { warmProfiles, onProfile } from './profile.mjs';
+import { checkWithAi } from './wording.mjs';
+import { pendingCalls } from './claude.mjs';
+import { pluginsView, pluginView, pluginFile, runPlugin, markSeen, startSchedule } from './plugins.mjs';
+import { rulesView } from './rules.mjs';
+import { readPrComments } from './prcomments.mjs';
+import { serveMcp } from './mcp.mjs';
+import { featureSteps } from './steps.mjs';
+
+const PUBLIC = path.join(ROOT, 'public');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+
+const routes = {
+  '/api/board': () => board(),
+  '/api/settings': () => ({ branchPrefix: config.branchPrefix, ticketKey: config.ticketKey, ticketKeyExample: config.ticketKeyExample }),
+  // `steps`: what the feature offers now (`src/steps.mjs`); the page draws its step buttons and start form from it.
+  '/api/feature': (q) => { const f = feature(q.get('key')); return f && { ...f, plan: planFor(f.key || q.get('key')), steps: featureSteps(f) }; },
+  '/api/sessions': () => sessions(),
+  '/api/steps': () => steps(),
+  '/api/agents': (q) => agents(q.get('key'), q.get('state')),
+  '/api/queue': (q) => queueView(q.get('scope')),
+  '/api/usage': () => usageView(),
+  '/api/tasks': () => ({ ...taskGroups(), runs: runInfo(), plans: plansOf() }),
+  '/api/board-tasks': () => tasksPage(),
+  '/api/rules': () => rulesView(),
+  '/api/plugins': () => pluginsView(),
+  '/api/plugin': (q) => pluginView(q.get('name')),
+  '/api/ai-queue': () => ({ pending: pendingCalls() }),
+  '/api/skills': (q) => skillsFor(q.get('dir')),
+  '/api/session': (q) => session(q.get('id')),
+  '/api/brief': (q) => planPrompt(q.get('key')),
+  '/api/screen': (q) => (q.get('id')?.startsWith('codex:') ? codexRequest : screenOf)({ id: q.get('id') }),
+  '/api/doc': (q) => {
+    const text = readDoc(q.get('path') || '');
+    return text === null ? null : { path: q.get('path'), text, vault: config.vaultName };
+  },
+};
+
+// Requests that change something: edit a note, open a file, start a session.
+const posts = {
+  '/api/act': (body) => ({ ok: true, ...(actOnNote(body) || {}) }),
+  '/api/open': openPath,
+  '/api/start': startSession,
+  '/api/queue': queueOp,
+  '/api/herdr': openInHerdr,
+  '/api/reply': (body) => (String(body.id).startsWith('codex:') ? codexRespond : reply)(body),
+  '/api/stop': stopSession,
+  '/api/summary': rebuild,
+  '/api/doing': whatDoing,
+  '/api/usage': usageOp,
+  '/api/worktree': (body) => worktreeOp(body, { users: folderUsers }),
+  '/api/newfeature': newFeatureOp,
+  // "Check with AI": one `claude -p` call, so a POST (it costs money); it writes nothing.
+  '/api/check': checkWithAi,
+  // "Start ›" of a Tasks page row: the model pick is one `claude -p` call, so a POST from the tool's own page, like
+  // /api/check (as a GET any open web page could make the tool pay for it). Read the logs first, as the GET routes do.
+  '/api/task-start': async (body) => {
+    await ingest({ maxAgeMs: takeStale() ? 0 : 5000 });
+    return taskStart(body?.file, body?.line);
+  },
+  // "Read PR comments ›": `gh api graphql` reads the open review comments of the feature's PRs; new ones become the next round.
+  '/api/pr-comments': (body) => readPrComments(body),
+  // "Run again" of a plugin: starts its command in the background and returns at once; a good run puts the new note in place.
+  '/api/plugin-run': (body) => { const { started, startedAt } = runPlugin(body?.name); return { started, startedAt }; },
+  // The page of a plugin was opened: its change counts as seen (`seenAt` in the state file). Writes no note.
+  '/api/plugin-seen': (body) => markSeen(body?.name),
+};
+const HOSTS = [`localhost:${config.port}`, `127.0.0.1:${config.port}`];
+
+// A summary that is built tells the open pages to reload.
+whenBuilt(notify);
+
+async function readJson(req) {
+  let text = '';
+  for await (const chunk of req) {
+    text += chunk;
+    if (text.length > 200_000) throw new Error('Request too large.');
+  }
+  return JSON.parse(text || '{}');
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const json = (code, body) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
+  // Only this machine's own page may talk to the tool: no other site, no rebound host name.
+  if (!HOSTS.includes(req.headers.host)) return json(403, { error: 'forbidden' });
+  // The MCP endpoint has its own request check (no Origin header), see src/mcp.mjs.
+  if (url.pathname === '/mcp') return serveMcp(req, res);
+  if (req.method === 'POST') {
+    const fn = posts[url.pathname];
+    const own = HOSTS.some((h) => req.headers.origin === `http://${h}`) && (req.headers['content-type'] || '').startsWith('application/json');
+    if (!own) return json(403, { error: 'forbidden' });
+    if (!fn) return json(404, { error: 'not found' });
+    try {
+      return json(200, await fn(await readJson(req)));
+    } catch (e) {
+      return json(e instanceof Conflict ? 409 : 400, { error: e.message });
+    }
+  }
+  if (url.pathname === '/api/events') return subscribe(req, res);
+  // The page module and the css of a plugin: only .js and .css of its own folder (`pluginFile`). Every refusal is "not found".
+  if (url.pathname.startsWith('/plugin-files/')) {
+    let hit = null;
+    try {
+      const [name, ...rest] = url.pathname.slice('/plugin-files/'.length).split('/').map(decodeURIComponent);
+      hit = pluginFile(name, rest.join('/'));
+    } catch { /* a bad %-escape is a refusal */ }
+    if (!hit) { res.writeHead(404).end('not found'); return; }
+    res.writeHead(200, { 'content-type': hit.type, 'cache-control': 'no-store' });
+    fs.createReadStream(hit.file).on('error', () => res.destroy()).pipe(res);
+    return;
+  }
+  try {
+    const route = routes[url.pathname];
+    if (route) {
+      // After a file change the logs are read again at once; otherwise at most every 5 s.
+      await ingest({ maxAgeMs: takeStale() ? 0 : 5000 });
+      const body = await route(url.searchParams);
+      res.writeHead(body ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(body || { error: 'not found' }));
+      return;
+    }
+    const file = path.join(PUBLIC, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname));
+    if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file)) { res.writeHead(404).end('not found'); return; }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    fs.createReadStream(file).pipe(res);
+  } catch (e) {
+    console.error(e);
+    res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: e.message }));
+  }
+});
+
+onFacts(notify);
+onProfile(notify);
+onNotesChanged(writeMovedStages);
+writeMovedStages();
+
+const t0 = Date.now();
+const { parsed } = await ingest();
+console.log(`indexed ${parsed} changed session logs in ${Date.now() - t0} ms`);
+
+// Local only: the transcripts hold private work.
+// The background work starts only once the port is ours: a second start whose port is taken dies (EADDRINUSE) and must not
+// start a plugin run first (it would end as "lost").
+server.listen(config.port, '127.0.0.1', () => {
+  console.log(`Lynceus → http://localhost:${config.port}`);
+  startUsagePolling();
+  // Plugins run on their schedule inside the server: a look now (a catch-up) and on every poll tick (`docs/plugins.md`).
+  startSchedule();
+  // Read each repo's profile once in the background, so the first page runs no loader.
+  // The worktree folders of the features too: a start form or a queue item in one must not find "reading" after a restart.
+  warmProfiles([...gitRepos().map((r) => path.join(config.projectsDir, r)), ...treeFolders()]).catch((e) => console.error(`profiles: ${e.message}`));
+  const runArchive = () => archive().then((r) => r.archived && console.log(`archived ${r.archived} session logs`));
+  runArchive();
+  setInterval(runArchive, 3_600_000);
+});

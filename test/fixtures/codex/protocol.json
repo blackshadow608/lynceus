@@ -1,0 +1,252 @@
+{
+  "ownerActive": {
+    "id": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+    "cwd": "/scratch/projects/demo",
+    "status": {
+      "type": "active",
+      "activeFlags": []
+    },
+    "turns": [
+      {
+        "id": "01a23740-3c51-7070-a7f5-37b28f2a1b6f",
+        "status": "inProgress"
+      }
+    ]
+  },
+  "externalReaderWhileOwnerActive": {
+    "id": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+    "cwd": "/scratch/projects/demo",
+    "status": {
+      "type": "notLoaded"
+    },
+    "turns": [
+      {
+        "id": "01a23740-3c51-7070-a7f5-37b28f2a1b6f",
+        "status": "interrupted"
+      }
+    ]
+  },
+  "externalInterruptError": {
+    "code": -32600,
+    "message": "thread not found: 01a23740-3c10-77f2-ab08-4375ec784ebd"
+  },
+  "ownerIdleAfterInterrupt": {
+    "id": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+    "cwd": "/scratch/projects/demo",
+    "status": {
+      "type": "idle"
+    },
+    "turns": [
+      {
+        "id": "01a23740-3c51-7070-a7f5-37b28f2a1b6f",
+        "status": "interrupted"
+      }
+    ]
+  },
+  "ownerBeforeCrash": {
+    "id": "01a23740-3d6e-7bb0-8933-08a14185a450",
+    "cwd": "/scratch/projects/demo",
+    "status": {
+      "type": "active",
+      "activeFlags": []
+    },
+    "turns": [
+      {
+        "id": "01a23740-3d70-77e2-ae90-81987ebf6bb2",
+        "status": "inProgress"
+      }
+    ]
+  },
+  "newReaderAfterCrash": {
+    "id": "01a23740-3d6e-7bb0-8933-08a14185a450",
+    "cwd": "/scratch/projects/demo",
+    "status": {
+      "type": "notLoaded"
+    },
+    "turns": [
+      {
+        "id": "01a23740-3d70-77e2-ae90-81987ebf6bb2",
+        "status": "interrupted"
+      }
+    ]
+  },
+  "commandApproval": {
+    "method": "item/commandExecution/requestApproval",
+    "id": 0,
+    "params": {
+      "kind": "command",
+      "threadId": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+      "turnId": "01a23740-3d34-7c73-942a-32c1433a747c",
+      "itemId": "call_scratch",
+      "startedAtMs": 1796223286598,
+      "environmentId": "local",
+      "reason": "Allow the scratch directory check?",
+      "command": "/bin/zsh -lc pwd",
+      "cwd": "/scratch/projects/demo",
+      "commandActions": [
+        {
+          "type": "unknown",
+          "command": "pwd"
+        }
+      ],
+      "proposedExecpolicyAmendment": [
+        "pwd"
+      ],
+      "availableDecisions": [
+        "accept",
+        {
+          "acceptWithExecpolicyAmendment": {
+            "execpolicy_amendment": [
+              "pwd"
+            ]
+          }
+        },
+        "cancel"
+      ]
+    }
+  },
+  "userInput": {
+    "method": "item/tool/requestUserInput",
+    "id": 1,
+    "params": {
+      "threadId": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+      "turnId": "01a23740-3d57-7651-a9e9-6f3f8d9e1af0",
+      "itemId": "call_scratch",
+      "questions": [
+        {
+          "id": "choice",
+          "header": "Color",
+          "question": "Which color?",
+          "isOther": true,
+          "isSecret": false,
+          "options": [
+            {
+              "label": "Blue",
+              "description": "Choose blue."
+            },
+            {
+              "label": "Green",
+              "description": "Choose green."
+            }
+          ]
+        }
+      ],
+      "isBlocking": true,
+      "autoResolutionMs": null
+    }
+  },
+  "requestResolved": {
+    "method": "serverRequest/resolved",
+    "params": {
+      "threadId": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+      "requestId": 0
+    },
+    "emittedAtMs": 1796223286606
+  },
+  "interrupted": {
+    "method": "turn/completed",
+    "params": {
+      "threadId": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+      "turn": {
+        "id": "01a23740-3c51-7070-a7f5-37b28f2a1b6f",
+        "rootTurnId": "01a23740-3c51-7070-a7f5-37b28f2a1b6f",
+        "items": [],
+        "itemsView": "notLoaded",
+        "status": "interrupted",
+        "error": null,
+        "startedAt": 1796223286,
+        "completedAt": 1796223286,
+        "durationMs": 69
+      }
+    },
+    "emittedAtMs": 1796223286428
+  },
+  "completed": {
+    "method": "turn/completed",
+    "params": {
+      "threadId": "01a23740-3c10-77f2-ab08-4375ec784ebd",
+      "turn": {
+        "id": "01a23740-3d1c-7432-80f4-80da6c70067e",
+        "rootTurnId": "01a23740-3d1c-7432-80f4-80da6c70067e",
+        "items": [
+          {
+            "type": "agentMessage",
+            "moderation": null,
+            "id": "msg_scratch",
+            "text": "Scratch reply.",
+            "phase": null,
+            "memoryCitation": null,
+            "delivery": null,
+            "questions": null,
+            "startedAtMs": 1796223286569,
+            "completedAtMs": 1796223286569
+          }
+        ],
+        "itemsView": "summary",
+        "status": "completed",
+        "error": null,
+        "startedAt": 1796223286,
+        "completedAt": 1796223286,
+        "durationMs": 15
+      }
+    },
+    "emittedAtMs": 1796223286576
+  },
+  "failed": {
+    "method": "turn/completed",
+    "params": {
+      "threadId": "01a23743-438e-7fd2-adef-b70659efdff7",
+      "turn": {
+        "id": "01a23743-4395-7a81-9895-d62eb145fc02",
+        "rootTurnId": "01a23743-4395-7a81-9895-d62eb145fc02",
+        "items": [],
+        "itemsView": "notLoaded",
+        "status": "failed",
+        "error": {
+          "message": "{\"error\":{\"message\":\"Scratch failure\",\"type\":\"invalid_request_error\"}}",
+          "codexErrorInfo": "other",
+          "additionalDetails": null,
+          "misalignment": null
+        },
+        "startedAt": 1796223484,
+        "completedAt": 1796223484,
+        "durationMs": 13
+      }
+    },
+    "emittedAtMs": 1796223484837
+  },
+  "modelListEntry": {
+    "id": "gpt-6.2-sol",
+    "model": "gpt-6.2-sol",
+    "displayName": "GPT-6.2-Sol",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "low",
+    "isDefault": true,
+    "hidden": false
+  }
+}

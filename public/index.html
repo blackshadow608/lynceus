@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lynceus</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/">Lynceus</a>
+    <nav>
+      <a href="#/" data-nav="board">Board</a>
+      <a href="#/board-tasks" data-nav="tasks">Tasks</a>
+      <a href="#/tasks" data-nav="queue">Queue</a>
+      <a href="#/plugins" data-nav="plugins" id="nav-plugins" hidden>Plugins<span class="dot" id="plugins-dot" title="A plugin changed its list" hidden></span></a>
+      <a href="#/rules" data-nav="rules">Rules</a>
+      <a href="#/sessions" data-nav="sessions">Sessions</a>
+    </nav>
+    <span id="usage" class="usage"></span>
+    <span id="status" class="meta"></span>
+  </header>
+  <main id="app"></main>
+  <aside id="drawer" hidden>
+    <div class="drawer-head">
+      <div><div id="drawer-title"></div><div id="drawer-meta" class="meta"></div></div>
+      <button id="drawer-close" class="btn small" type="button">Close ✕</button>
+    </div>
+    <div id="drawer-body" class="md"></div>
+  </aside>
+  <div id="toast" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+# Codex
+
+What Lynceus does with OpenAI Codex sessions today. Describes `src/codex-runtime.mjs`, `src/codex-history.mjs`, `src/session-id.mjs`, `src/session-files.mjs`, `public/provider.js`, `test/stub-codex.mjs`. Facts are from the code; "not clear from the code" marks a gap.
+
+## What it does
+
+- **Start:** a ticket with a `**Provider:** codex` line (read in `src/vault.mjs`, `note.provider`) is started with Codex. `launch()` in `src/model.mjs` accepts the provider `claude` (default) or `codex`; any other value is refused.
+- **Click only, no queue:** the queue never starts Codex (`callbacks.fromQueue` is refused: "Start this Codex ticket from its ticket panel"). A queue item with this provider is not ready: `manualStart`, why "Start this Codex ticket from its ticket panel". A note with a provider other than `claude` or `codex` is also not ready.
+- **Start form:** `startForm` in `public/app.js` shows "Start a Codex session". Model and effort are free text, empty = Codex's own settings; no skills list, no usage warning. The command preview is `codex --model <m> -c model_reasoning_effort="<e>" -- <prompt>`.
+- **Prompt:** `promptFor(provider, text)` in `public/provider.js` (used by the form, `launch()` and the page): for Codex it replaces a first line `/implement …` with a plain instruction (implement the acceptance criteria, work branch, do not push, update the ticket file, set Status to done, or record why blocked). Claude text is not changed.
+- **Model and effort in the start form:** `startRun(kind, run, runDefault)` in `public/provider.js`, one rule for the page's form and the step list (`src/steps.mjs`): a Codex item keeps its own model and effort (empty = Codex settings), a planning session keeps the user's own, every other start takes the item's pick, else the run default.
+- **Model check:** with a model or effort, `launch()` asks `codexModels()` (the `model/list` call, cached 60 s) and refuses a model or effort the installed Codex does not list.
+- **One session per item:** the same rule as for Claude. A saved Codex run whose outcome is `unknown` (no turn id, or the last turn of its log is not completed / failed / interrupted) blocks a new start: "A previous Codex launch for this item has an unknown outcome. Inspect its session before retrying."
+- **Run and claim:** `launch()` saves the run (`addRun`) when the thread starts and its turn id (`updateRunTurn`) when the turn starts. A task line given as `claim` is set to doing after the start.
+- **Dry run:** `launch()` with `dryRun` returns `{ cwd, command: 'codex', args }` and starts nothing.
+
+## How it talks to Codex
+
+- `startCodex` in `src/codex-runtime.mjs` runs `<codexBin> app-server --listen stdio://` in the project folder, one process per started turn, JSON lines on stdio (`connect`). Calls: `initialize`, `account/read`, `thread/start`, `turn/start`; each call has a 30 s time limit.
+- No login (`requiresOpenaiAuth` and no account): "Sign in with codex login before starting a Codex session."
+- The project folder must be an absolute path and the prompt not empty.
+- **Only the process that started the turn is listened to.** Another app-server may read the same rollout and report an active turn as interrupted; its events do not count. When the connection closes before the turn ended, the session is `lost` (agent state `unknown`).
+- `codexLive(id)` gives `agent`: `working`, `waiting` (a pending request or a waiting flag), `stopped` (an outcome: completed, failed, interrupted) or `unknown`. `canStop` and `canReply` are true only while this tool owns the open turn. A Codex session this tool did not start has `kind: 'external'` and no actions.
+- `src/live.mjs` (`liveOf`, `agentOf`, stop) and `src/server.mjs` (`/api/screen`, `/api/reply`) send ids that start with `codex:` to this module.
+
+## Stop and answer
+
+- **Stop:** `codexStop` sends `turn/interrupt` for the turn id the page showed; refused when the turn is not the open one.
+- **Answer:** `codexRequest` returns the first pending request (`GET /api/screen`); `codexRespond` answers it (`POST /api/reply`). The page shows a dialog with buttons and answer boxes (`public/app.js`, `data-codex-decision`, `data-codex-question`).
+- Request kinds handled: command approval and file change approval (decisions `accept`, `decline`, `cancel`, cut to what Codex offers; `accept` is dropped when the request names nothing to accept), permissions approval (only `accept` and `decline`) and `item/tool/requestUserInput` (questions, with options, "other", secret). Any other request is rejected with "This client cannot handle this request."
+- A reply is refused when the request changed or was answered (`token` is new for each view, also when a file patch changes), when the turn id differs, or when an answer is empty, over 8000 characters or not one of the listed options.
+
+## Session ids and history
+
+- Id of a Codex session in Lynceus: `codex:<thread id>` (`src/session-id.mjs`: `sessionKey`, `sessionIdentity`). Claude ids stay bare, so saved links, runs and queue state keep working. A short id prefix match works for Claude ids only.
+- Logs: `src/session-files.mjs` reads rollout files (`*.jsonl`, a UUID in the name) under `config.codexSessions` (dated folders) and `config.codexArchivedSessions`. `src/events.mjs` watches both folders (also when created later).
+- `parseSession` in `src/sessions.mjs` calls `parseCodexSession` (`src/codex-history.mjs`). It builds the same summary as for Claude: actions (edit, command, MCP tool, web search), files written and read (at most 500), vault notes mentioned, PR links, `::signal` lines from replies (the last 40), the reply text (at most 20000 characters) and `codexTurn` (`{ id, status }`: completed, failed, interrupted, unknown).
+- `src/store.mjs` keeps a gzip copy of a quiet session in `data/raw-codex/<thread id>.jsonl.gz`, so history outlives Codex's own cleanup.
+- Herdr: "Open in Herdr" is not offered for Codex (`src/herdr.mjs` refuses: "Open this Codex session in Lynceus."). The page shows no `claude attach` hint for it.
+- Links of a Codex session to features: it is linked by the notes it read or wrote; a file it only read counts as a reason (`src/model.mjs`, `STRONG` list).
+
+## Settings
+
+| What | Env var | `config.local.json` key | Default |
+| --- | --- | --- | --- |
+| Codex CLI | `LYNCEUS_CODEX` | `codexBin` | `codex` |
+| Codex home | `CODEX_HOME` | none | `~/.codex` |
+| Sessions folder | `LYNCEUS_CODEX_SESSIONS` | `codexSessions` | `<codex home>/sessions` |
+| Archive folder | `LYNCEUS_CODEX_ARCHIVED_SESSIONS` | `codexArchivedSessions` | `archived_sessions` beside the sessions folder |
+
+`src/config.mjs` reads them. The env var wins over the `config.local.json` key. `workflow.json` has no Codex setting.
+
+## Testing
+
+- `test/stub-codex.mjs` is a local stand-in for `codex app-server` (set `LYNCEUS_CODEX=<path to it>`). Words in the prompt choose a mode: `[stub:input]`, `[stub:approval]`, `[stub:patch]`, `[stub:slow]`, `[stub:disconnect]`, `[stub:lost-start]`, `[stub:fail-start]`; `STUB_CODEX_MODE` sets the mode too. Other env vars: `STUB_CODEX_MS` (time to finish, default 500 ms), `STUB_CODEX_MODEL_FAIL`, `STUB_CODEX_NO_LOGIN`. With `LYNCEUS_CODEX_SESSIONS` set to a scratch folder under a temp dir it writes a rollout file. A normal prompt that names a `Ticket file:` in the scratch vault completes that ticket and commits one file in the scratch projects folder (`LYNCEUS_PROJECTS`, `LYNCEUS_VAULT` must be set).
+- Fixtures: `test/fixtures/codex/` (`rollout-terminal.jsonl`, `rollout-failed.jsonl`, `protocol.json`).
+- **No `test/*.test.mjs` file uses the stub or the fixtures today** (found by grep). So `npm test` does not cover Codex. Not clear from the code how the stub was meant to be run, beyond its header comment.
+- A real Codex start costs money and acts in a repo: use the stub, and set `LYNCEUS_PROJECTS` to a scratch folder.

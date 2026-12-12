@@ -1,0 +1,10 @@
+{
+  "port": 4777,
+  "claudeProjects": "~/.claude/projects",
+  "archive": true,
+  "summaryModel": "haiku",
+  "projectsDir": "~/projects",
+  "branchPrefix": "",
+  "ticketKey": "[A-Z][A-Z0-9]+-\\d+",
+  "ticketKeyExample": "ABC-123"
+}

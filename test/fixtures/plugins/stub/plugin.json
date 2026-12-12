@@ -1,0 +1,10 @@
+{
+  "title": "Stub plugin",
+  "command": ["node", "{dir}/stub.mjs", "--note", "{note}", "--out", "{out}"],
+  "cwd": "{dir}",
+  "schedule": "23:59",
+  "retry": { "everyMin": 5, "forMin": 60 },
+  "timeoutMs": 60000,
+  "note": "Tasks/plugins/stub.md",
+  "page": "page.js"
+}

@@ -1,0 +1,95 @@
+# Lynceus
+
+A local board for agent work. For each feature it shows the stage, the plan, the tickets, what is done and what is left, the decisions and the Claude Code sessions. It writes small edits to your Markdown notes (tick a task, answer a question) and starts Claude Code sessions, one at a time or as a queue, each in its own git worktree.
+
+It runs on your machine, reads your notes and your session logs, and has no dependencies beyond Node.
+
+![A feature page: stage strip, tickets, next step and open work](docs/images/feature-page.png)
+
+## What you need
+
+- **Node 24** or newer.
+- **Claude Code** (`claude` on the PATH), logged in.
+- **git**.
+- Optional:
+  - `gh`, for the pull request steps.
+  - Python 3.11 or newer, to read repo profiles (without it the tool uses its defaults and says so).
+  - [Obsidian](https://obsidian.md) with the community plugin **Tasks**, to use the task views of the starter notes (`Tasks/Dashboard.md`, `Backlog.md`, `Done.md`). The tool itself needs only the Markdown files.
+  - Codex (experimental, see below).
+  - Herdr (a terminal workspace manager), for the "Open in Herdr" button (without it the button says "herdr is not installed.").
+
+## Install
+
+```bash
+git clone <this repo> && cd <this repo>
+npm run setup     # five questions, then the files it made and the steps left to do by hand
+npm run doctor    # one line per check, each with its fix
+npm start         # http://localhost:4777
+```
+
+`npm run setup` asks for the notes folder (the "vault"), your projects folder, a branch prefix, an editor command and a port. Enter keeps the value shown. It writes `config.local.json` (ignored by git) and copies the starter notes (`vault-template/`) into the notes folder: it never overwrites a file that exists, and it lists what it skipped. After a yes it also installs the skills the flow calls into `~/.claude/skills` (see "Skills"). It shows, and does not run, the MCP registration, the allow rules and the pointer text for your global Claude instructions. You can run it again to change an answer.
+
+Without questions: `npm run setup -- --vault ~/notes --projects ~/projects --yes` (flags in `docs/settings.md`).
+
+A setup made before the tool was called Lynceus: the steps to move it are in `docs/moving.md`.
+
+## Your first feature
+
+1. Open the board and press **New feature**. Pick the repo (a folder under your projects folder) and give a name. The tool writes one note, `Plans/<repo>/<name>.md`, and makes a git worktree for the feature beside the repo.
+2. **Plan.** On the feature page press **New planning session**. Discuss the plan with Claude. The decisions go into the feature note.
+3. **Spec.** In the planning session run `/to-spec`. It writes `spec.md` next to the feature note.
+4. **Tickets.** Run `/to-tickets`. It writes one file per ticket under `issues/`. Press **Review tickets** to have two reviewers check them before the build.
+5. **Build.** Open the queue of the feature and start it. Each ticket runs in its own session in the worktree (`/implement`); after each one the tool runs the repo's checks.
+6. **Review.** Add a review round and press **Fix all**, or let the review session write the round. Repeat until a round has no open comment.
+7. **Deliver.** **Open PR** (with `gh`) or merge the feature branch yourself. The tool never merges into your main branch.
+8. **Done.** Run the cleanup list and press **Close feature**.
+
+The notes it reads and writes follow the rules in `Workflow/` of the starter notes. The Rules page of the tool shows them.
+
+## What the tool writes, and where
+
+- **Notes:** one exact-line edit per click or per MCP call of the same button. The line is found by its full text; if it changed or is twice in the note, nothing is written. The other writes (a new feature note, a review round, close feature) and their refusals are listed in `docs/writes.md`.
+- **Refused notes:** `Workflow/`, `Tasks/Dashboard.md`, `Tasks/Backlog.md`, `Tasks/Done.md`, `Tasks/Activity log.md` and `Tasks/generated/` are never written.
+- **`data/`:** a SQLite file, the queue (`data/queue.json`), locks and caches. The notes stay the truth.
+- **Git:** a worktree is made or removed only from a click. The tool itself never pushes and never merges into your main branch; the sessions you start commit (and push, when the repo's rules say so).
+- **Outside the repo and the notes folder:** only `~/.claude/skills`, after your yes in setup.
+
+## What costs money
+
+- **Claude Code sessions** you start: planning, ticket review, each build item, review, fix, deliver. A session starts only from a click on a form that shows the folder and the full prompt (or from the MCP call of the same button).
+- **Small `claude -p` calls** (haiku, no tools): the summary of a feature, the model pick for a ticket, "What is it doing?" for a session, "Check with AI" for a task line. Two run by themselves: the feature summary and the model pick (`docs/sessions.md`).
+- **Turn the summaries off:** set `"summaryModel": null` in `config.local.json`. A `model:` and `effort:` line in a ticket skips the model pick for it; `run.picker` in `workflow.json` set to `null` turns the pick off.
+
+Reading a page never starts a session.
+
+## Skills
+
+The flow calls skills from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `to-spec`, `to-tickets`, `implement`, `code-review`, `tdd`, `grilling`, `handoff` and the skills they call. The repo holds no copy. Setup downloads them at the commit named in `skills.json` into `~/.claude/skills`, only after a yes, and asks before it replaces a skill you already have.
+
+## MCP
+
+The tool has an MCP endpoint (`POST /mcp`) so a Claude Code or Codex session can read the board and drive a feature. Setup shows the registration command; `docs/mcp.md` lists the tools.
+
+## Plugins
+
+A plugin is a folder with a `plugin.json` and a script. It runs by its schedule, writes a note into your vault and gets its own page. `examples/plugins/example-tasks` is a small working example; copy it to `plugins/` to try it. Your own plugins live in `plugins/` (ignored by git) or in the folder the `pluginsDir` setting names. Only install a plugin you trust. Contract: `docs/plugins.md`.
+
+## Repo profiles
+
+A repo can tell the tool its base branch, its worktree setup, its checks, how it opens PRs and how it merges. Put `docs/agents/delivery.toml` in the repo, or `profiles/<repo>.toml` in this folder. This repo's own `docs/agents/delivery.toml` is the example; the keys are in `docs/profiles.md`.
+
+## Codex (experimental)
+
+A ticket with `**Provider:** codex` is started from its ticket panel through `codex app-server`. Claude Code is the main path; Codex support is experimental (`docs/codex.md`).
+
+## Platforms
+
+macOS and Linux. Windows is not supported. Checked by hand: Linux (Debian 12 in a container, Node 24, Python 3.11, 2026-12-12): setup with flags, the doctor, the server on the starter vault with a stub Claude, a session started through the start form's route, the Board, Tasks, Queue, Rules, Plugins, Sessions and feature pages in Chrome with an empty console; not checked on Linux: a real `claude` or Codex session, the key presses of "Answer the agent" (a pty, tested against the stub only) and the file manager button (`xdg-open`, tested against a stub). macOS (macOS 27, Node 26, 2026-12-12): a copy of the tracked files with an empty home folder and no `claude` on the PATH (the stub Claude by `LYNCEUS_CLAUDE`): setup with typed answers (a new notes folder, a projects folder with one git repo), the doctor, setup again with the skills from a local copy of the pinned upstream, the server, and in Chrome the board with the example feature, "New feature" with its worktree, the start form and one stub session through it, the Tasks, Queue, Rules, Plugins and Sessions pages, the example plugin run once, an empty console (Python 3.14 for the profile loader; Python 3.9 only: the doctor's warning); not checked on macOS in this walk: a real `claude` or Codex session, the key presses of "Answer the agent" and the "Show in folder" button.
+
+## Develop
+
+`CLAUDE.md` holds the rules of the repo and a table of the docs file to read before you change an area. Decisions and their reasons are in `docs/decisions.md`. Tests run with `npm test` (Node's built-in runner, no network, no real `~/.claude`); `sh test/linux.sh` runs them in a Linux container, and CI runs them on macOS and Ubuntu. Test on a scratch copy, never on your own notes: the recipe is in `CLAUDE.md` under "Testing".
+
+## Licence
+
+MIT, see `LICENSE`.

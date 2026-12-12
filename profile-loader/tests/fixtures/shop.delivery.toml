@@ -1,0 +1,59 @@
+[git]
+base = "origin/master"
+branch_prefix = "initials"        # or a literal like "me-"
+
+[ticket]
+pattern = "ABC-\\d+"
+no_ticket_tags = ["DEV", "FIX"]
+
+[adr]
+dir = "docs/adr"
+template = "docs/agents/adr-template.md"
+
+[worktree]
+parent = ".."
+name = "{repo}-{slug}"
+link = [".claude", ".envrc", ".python-version"]
+setup = ["direnv allow", "uv sync --all-extras"]
+
+[notes]
+work = ".claude/work"
+ask_before_delete = [".claude/drafts", ".claude/runbooks", ".grill-context"]
+
+[prune]
+cache_dirs = [".pytest_cache", ".ruff_cache", "tasks/etl/target", "tasks/etl/logs", ".out"]
+keep_in_worktree = [".venv"]
+worktree_remove = "scripts/new-worktree.sh --remove {name}"   # {name} only; used if the script is there
+leftovers_hint = "docs/agents/delivery-lifecycle.md"          # its "## Dev database leftovers" section
+
+[pr]
+body_spec = "docs/agents/pr-body.md"      # headings parsed from it
+lint = "uv run --extra dev ruff check"
+lint_match = "^(dags|tasks|utils)/.*\\.py$"
+
+[[pr.test_rule]]
+match = "^tasks/etl[^/]*/models/.*\\.sql$"
+needs = "schema.yml or tests/*.sql"
+needs_pattern = "^tasks/etl[^/]*/(models/.*\\.ya?ml|tests/.*\\.sql)$"
+severity = "FAIL"
+doc = "docs/agents/data-quality.md"
+
+[[pr.test_rule]]
+match = "^dags/.*\\.py$"
+needs = "graph-invariant test"
+hunk_match = ">>|\\bchain\\(|trigger_rule"   # only a wiring change owes a graph test
+severity = "WARN"
+doc = "docs/agents/dag-tests.md"
+
+[[pr.test_rule]]
+match = "^(?!.*(^|/)tests/)(dags|tasks|utils|operators|plugins)/.*\\.py$"
+needs = "a pytest file in the same commit"
+needs_pattern = "(^|/)tests/.*\\.py$"
+severity = "FAIL"
+doc = "docs/agents/delivery-lifecycle.md"
+
+[[pr.test_rule]]
+match = "^(?!.*(^|/)tests/)(?!tasks/etl)(dags|tasks|utils)/.*\\.sql$"
+needs = "the Verify numbers, and a DQ check if others read the table"
+severity = "WARN"
+doc = "docs/agents/data-quality.md"

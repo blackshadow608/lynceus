@@ -1,0 +1,8 @@
+data/
+node_modules/
+__pycache__/
+.pytest_cache/
+config.local.json
+plugins/*
+!plugins/README.md
+profiles/
