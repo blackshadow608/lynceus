@@ -64,3 +64,7 @@ With the scratch board running and Playwright installed outside the application,
 Use `BROWSER_ENGINE=webkit` with the Playwright WebKit browser installed to exercise keyboard navigation on that engine. Chromium uses pointer input after the initial keyboard check. The Queue fixture changes the browser response only. Run the same script on the prior release to confirm a layout regression reproduces.
 
 The [integrity matrix](board-integrity.md) covers request conflicts, simultaneous launches, lost turns and queue recovery. For a live browser check, delay a scratch task submission, double-click Add task and verify one request and one visible task. Then block it, unblock it, start it, complete it and reload. Interrupt navigation to Rules and verify Retry returns to the requested view.
+
+## Failure triage on a narrow board
+
+Use an open feature with completed tasks and a long failed validation message. Select **Failed checks** and search for the project. Confirm the row shows the blocker alongside progress. Open the feature at 320, 360, 768 and 1280 pixels. Read the full reason without hover. The current stage should be visible before horizontal scrolling. Open **More** with Enter, dismiss with Escape and check that focus returns to its summary. Verify that planning remains available alongside review and that selecting Set stage dismisses the menu before the panel opens. Repeat in light and dark themes.

@@ -72,7 +72,7 @@ main { max-width: 980px; margin: 0 auto; padding: 26px 24px 100px; }
 section { margin-top: 30px; }
 .sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
 .sec-head h2 { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
-.bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; position: relative; }
+.bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 
 /* state: a word in a box, never colour alone */
@@ -117,7 +117,7 @@ a.row::after { content: "›"; color: var(--meta); font-size: 18px; line-height:
 a.row:hover::after { color: var(--ink); }
 .row .txt { flex: 1; min-width: 0; }
 /* A failure's own words matter more than a tidy single line: wrap instead of truncating. */
-.row .txt.wrap { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.row .txt.wrap { white-space: normal; overflow-wrap: anywhere; }
 .red .row:has(.txt.wrap) { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
 .red .row:has(.txt.wrap) .meta.num, .red .row:has(.txt.wrap)::after { align-self: center; }
 .plugin-why { padding: 0 14px 10px; font-size: 13px; color: var(--meta); overflow-wrap: anywhere; }
@@ -160,12 +160,12 @@ a.frow:hover { background: var(--wash); text-decoration: none; }
 /* feature header */
 /* The rarer toolbar actions (estimate, Obsidian, worktree, set stage, close) sit behind one "⋯ More" menu, a
    dropdown under the button, so they never push "Close feature" into an orphan line when the bar wraps. It is
-   anchored to the whole toolbar .bar (always positioned, see above), not to this <details>, so it still lands
+   anchored to the whole toolbar, not to this <details>, so it still lands
    at the bar's own right edge when the "More" button has wrapped onto its own line. */
-.bar > details.more { margin-top: 0; }
-.bar > details.more > summary { margin-top: 0; }
-.bar > details.more > .menu-body { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; flex-direction: column; align-items: stretch; gap: 4px; min-width: 190px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.18); padding: 6px; }
-.bar > details.more > .menu-body > * { justify-content: flex-start; }
+.feature-toolbar > details.more { margin-top: 0; }
+.feature-toolbar > details.more > summary { margin-top: 0; }
+.feature-toolbar > details.more > .menu-body { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; flex-direction: column; align-items: stretch; gap: 4px; min-width: 190px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.18); padding: 6px; }
+.feature-toolbar > details.more > .menu-body > * { justify-content: flex-start; }
 .stages { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 16px; }
 .stage { border: 1px solid var(--line-strong); background: var(--raised); border-radius: 8px; padding: 6px 14px; font-weight: 600; font-size: 13px; color: var(--meta); display: inline-flex; gap: 6px; align-items: center; }
 .stage:hover { border-color: var(--ink); color: var(--ink); }
@@ -404,3 +404,17 @@ pre.screen { background: var(--page); border: 1px solid var(--line); border-radi
 .health-report { margin-bottom: 20px; overflow-wrap: anywhere; }
 .health-report ul { list-style: none; padding: 0; }
 .health-report li { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); }
+
+.feature-toolbar { position: relative; }
+.frow[data-failed="1"] { box-shadow: inset 3px 0 var(--red); }
+.frow .next-word.failed { color: var(--red); }
+.frow[data-failed="1"] > :first-child { white-space: normal; overflow-wrap: anywhere; }
+[data-chip].on { background: var(--blue-bg); border-color: var(--blue); color: var(--link); }
+@media (max-width: 600px) {
+  .feature-toolbar > [data-start] { order: 2; width: 100%; justify-content: center; }
+  .feature-toolbar > .meta { max-width: 38%; overflow: hidden; text-overflow: ellipsis; }
+  .frow > :nth-child(3):not(:empty) { display: block; grid-row: 3; grid-column: 1 / 3; }
+  .frow .meter { display: inline-block; width: 45%; margin-left: 8px; }
+  .red .row:has(.txt.wrap) { flex-wrap: wrap; }
+  .red .row .txt.wrap { flex-basis: 100%; }
+}

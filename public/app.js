@@ -216,10 +216,10 @@ function boardRow(f) {
   const at = f.stages.findIndex((s) => s.state === 'current');
   const pos = at < 0 ? f.stages.length : at + 1;
   const n = f.nextStep;
-  const nextLine = f.closed ? '' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
+  const nextLine = f.closed ? '' : f.failedChecks ? '<span class="next-word failed">Review failed checks</span>' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
     : p.total && p.done === p.total ? '<span class="next-word done">All done</span>' : '';
   return `<a class="frow" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
-      data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
+      data-failed="${!f.closed && f.failedChecks ? 1 : 0}" data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
     <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks, f.passedCheck)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
       ${nextLine ? `<div class="meta one">${nextLine}</div>` : ''}${!f.closed && f.agents?.working ? stepLine(f.doing, f.doing?.id) : ''}</span>
     <span>${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.closed ? 'Closed' : f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
@@ -235,7 +235,7 @@ function boardView(b) {
   // One row per feature: its name, how many items wait, and the first one.
   const needs = b.needs.map((f) => `<a class="row" href="#/f/${enc(f.key)}?tab=work"><span class="need-name one"><b>${esc(f.title)}</b></span>${count(f.items.length)}
     <span class="txt one">${esc(plain(f.items[0].text))}${f.items.length > 1 ? ` <span class="meta">+ ${f.items.length - 1} more</span>` : ''}</span></a>`).join('');
-  const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['active', 'Active features', b.features.filter((f) => f.active).length],
+  const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['failed', 'Failed checks', b.features.filter((f) => !f.closed && f.failedChecks).length], ['active', 'Active features', b.features.filter((f) => f.active).length],
     ['new', 'Changed', b.features.filter((f) => f.unseen).length], ['stalled', 'Stalled', b.features.filter((f) => f.stalled).length]];
   const live = b.features.filter((f) => !f.closed && !f.finished), closed = b.features.filter((f) => f.closed || f.finished);
   // Only a closed feature leaves the lists. One with all tasks done still has stages to go
@@ -247,7 +247,7 @@ function boardView(b) {
   return `<div class="bar"><h1>Board</h1><span class="spacer"></span><span class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</span></div>
   ${setup}
   ${total ? `<section>${head('<span class="badge b-needs-me">!</span> Needs you', total)}<div class="card amber">${needs}</div></section>` : ''}
-  <section>${head('Features', '', `${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}<input type="search" id="filter" placeholder="Filter by name (press /)" autocomplete="off">`)}
+  <section>${head('Features', '', `${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}<input type="search" id="filter" aria-label="Filter features" placeholder="Filter by name (press /)" autocomplete="off">`)}
   ${current.addingFeature ? `<div class="card pad form" style="margin-bottom:16px"><div class="label">New feature</div>
     <div class="two"><div><div class="label">Repo it belongs to</div><select id="nf-repo">${b.repoNames.map((r) => `<option>${esc(r)}</option>`).join('')}<option value="">Another repo…</option></select>
         <input type="text" id="nf-repo-other" placeholder="Folder name under ~/projects" autocomplete="off" hidden style="margin-top:8px"></div>
@@ -258,7 +258,7 @@ function boardView(b) {
     <div class="bar"><button type="button" class="btn primary" data-newfeature="1">Create the feature</button><button type="button" class="btn" data-form="">Cancel</button></div>
     <p class="meta">This writes one plan note, <code>Plans/&lt;repo&gt;/&lt;name&gt;.md</code>, with a "Kind: feature" line; its stage is worked out from the notes and files. The feature then opens; start a planning session there. <code>/to-spec</code> and <code>/to-tickets</code> later add its spec and tickets.</p>
     <p class="meta" id="nf-wt">${newFeatureWorktreeLine(b)}</p></div>` : ''}
-  <div class="bar">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}">${label} ${count(n)}</button>`).join('')}</div>
+  <div class="bar">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}" aria-pressed="${current.chip === id}">${label} ${count(n)}</button>`).join('')}</div>
   ${noFeatures}${block('Moved in the last 2 weeks', recent)}${block('Quiet for 2 weeks or more', quiet)}
   ${closed.length ? `<div data-wrap style="margin-top:16px">${more('closed', `Done and closed ${count(closed.length)}`, `<div class="card">${closed.map(boardRow).join('')}</div>`)}</div>` : ''}
   ${b.planFiles.length ? `<div style="margin-top:16px">${more('plan-files', `${plural(b.planFiles.length, 'single plan file')}`, `<div class="card">${b.planFiles.map(boardRow).join('')}</div>`)}</div>` : ''}
@@ -759,9 +759,11 @@ function featureView(f) {
   // One prominent action (the stage's own session, deliver, monitor, or a fresh plan) stands alone in the bar;
   // everything rarer (estimate, Obsidian, worktree, set stage, close) groups behind "⋯ More" so it never wraps
   // into an orphaned "Close feature" on a narrow screen.
-  const nextAction = f.closed ? '' : (stageStartButton(f) || deliverButton(f) || monitorButton(f)
+  const suggested = f.closed ? '' : stageStartButton(f) || deliverButton(f) || monitorButton(f);
+  const nextAction = f.closed ? '' : (suggested
     || (offered(f, 'plan') ? '<button type="button" class="btn small primary" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>' : ''));
   const secondary = [
+    suggested && offered(f, 'plan') ? '<button type="button" class="btn small" data-start="plan">New planning session</button>' : '',
     !f.closed ? '<button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>' : '',
     obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : '',
     (f.worktree && (!f.closed || offered(f, 'worktree_remove'))) ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : '',
@@ -769,7 +771,7 @@ function featureView(f) {
     f.home && f.closed ? '<button type="button" class="btn small" data-act="key" data-key="Closed" data-value="" title="Removes the Closed line from the home note">Reopen</button>'
       : offered(f, 'close') ? '<button type="button" class="btn small" data-stage="_close">Close feature</button>' : '',
   ].filter(Boolean).join('');
-  return `<div class="bar"><a class="btn small" href="#/">‹ Board</a><span class="meta">${esc(f.repo)}</span><span class="spacer"></span>
+  return `<div class="bar feature-toolbar"><a class="btn small" href="#/">‹ Board</a><span class="meta">${esc(f.repo)}</span><span class="spacer"></span>
     ${nextAction}${secondary ? more(`tbmenu-${f.key}`, '⋯ More', `<div class="bar menu-body">${secondary}</div>`) : ''}</div>
   ${f.homeMissing ? `<p class="meta" style="margin-top:10px">This feature has tickets but no plan note yet. The first change you make here (stage, close, Now / Next, a decision or a task) creates <code>${esc(f.home)}</code>.</p>` : ''}
   ${f.finished && !f.closed ? `<div class="card pad" style="margin-top:12px">${badge('done')} This feature is done: its last stage is reached.${f.stageMoved ? ` It moved from ${esc(f.stageMoved.from)} to ${esc(f.stageMoved.to)} by itself, because every check of ${esc(f.stageMoved.from)} is ticked.` : ''} It is under "Done and closed" on the Board.</div>` : ''}
@@ -1684,6 +1686,13 @@ function paint(keepScroll) {
     if (keep.empties) document.getElementById('show-empty').checked = true;
   }
   applyFilter();
+  // Keep the active step and tab visible inside their own horizontal strips.
+  for (const active of app.querySelectorAll('.stages .current, .tabs .on')) {
+    const strip = active.parentElement;
+    if (strip.scrollWidth > strip.clientWidth) {
+      strip.scrollLeft = active.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - active.offsetWidth) / 2;
+    }
+  }
   if (current.pluginPage && current.data) pluginAfterPaint(current.data);
   else document.getElementById('plugin-css')?.remove();
   window.scrollTo(0, keepScroll ? y : 0);
@@ -2382,6 +2391,11 @@ async function goStart() {
 }
 
 document.addEventListener('click', (e) => {
+  const menu = app.querySelector('.feature-toolbar details[open]');
+  if (menu && !menu.querySelector('summary').contains(e.target)) {
+    menu.open = false;
+    opened.delete(menu.dataset.k);
+  }
   const hit = (sel) => e.target.closest(sel);
   if (hit('a[href="#"]')) e.preventDefault();
   let el;
@@ -2528,7 +2542,7 @@ document.addEventListener('click', (e) => {
     else if (s.files.length === 1 && current.stageOpen !== s.id) openDoc(s.files[0]);
     else { current.stageOpen = current.stageOpen === s.id ? null : s.id; paint(true); }
   } else if ((el = hit('[data-tab]'))) setTab(el.dataset.tab);
-  else if ((el = hit('[data-chip]'))) { current.chip = el.dataset.chip; paint(true); }
+  else if ((el = hit('[data-chip]'))) { current.chip = el.dataset.chip; paint(true); app.querySelector('[data-chip].on')?.focus({ preventScroll: true }); }
   else if ((el = hit('[data-view]'))) { current.workView = el.dataset.view; paint(true); }
   else if ((el = hit('[data-plandoc]'))) { current.planDoc = el.dataset.plandoc; paint(true); }
   else if ((el = hit('[data-jump]'))) document.getElementById(el.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2602,7 +2616,11 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'answer-text') { e.preventDefault(); document.querySelector('[data-send-text]')?.click(); return; }
-  if (e.key === 'Escape') drawer.hidden = true;
+  if (e.key === 'Escape') {
+    const menu = app.querySelector('.feature-toolbar details[open]');
+    if (drawer.hidden && menu) { menu.open = false; menu.querySelector('summary').focus(); }
+    else drawer.hidden = true;
+  }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.agents) { e.preventDefault(); e.target.click(); }
   // "/" jumps to the filter box, as on GitHub, unless you are typing.
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
