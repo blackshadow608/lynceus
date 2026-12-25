@@ -33,6 +33,7 @@ function fixture(t) {
     parent: 1, cwd: root, started: 'Fri Dec 25 12:34:56 2026', origin: 'https://github.com/' + repo + '.git',
     remote: sha, previous: old, local: '', ci: 'passed', runs: [], agents: idle, pending: 0,
     actions: [], probes: [], fetches: [], ancestry: [], ciCalls: [], children: [],
+    live: new Set([pid]), drains: [],
   };
   function git(a, env) {
     switch (a[0]) {
@@ -93,7 +94,7 @@ function fixture(t) {
         return ok('p' + s.listener + '\nf20\nn127.0.0.1:' + port + (s.extra || ''));
       }
       assert.equal(tool, 'ps');
-      if (a[4] === 'pid=') return s.listener === +a[2] ? ok(a[2]) : absent;
+      if (a[4] === 'pid=') return s.onPid?.(+a[2]) || (s.live.has(+a[2]) ? ok(a[2]) : absent);
       if (a[4] === 'comm=') return ok('node');
       if (a[4] === 'command=') return ok(s.command);
       if (a[4] === 'ppid=') return ok(s.parent + ' ' + process.getuid() + ' ' + s.started);
@@ -102,8 +103,15 @@ function fixture(t) {
     signal(id, signal) {
       assert.equal(signal, 'SIGTERM');
       assert.ok(id === s.pid || s.children.some(c => c.pid === id));
+      assert.equal(s.drainOwner, id, 'Every signal requires an acquired drain on that server');
       s.actions.push('stop ' + id);
-      if (!s.stuck) s.listener = null;
+      if (!s.stuck) {
+        s.live.delete(id);
+        s.listener = null;
+        delete s.drainOwner;
+        delete s.drainToken;
+      }
+      s.onSignal?.(id);
     },
     launch(node, a, options) {
       assert.equal(node, process.execPath);
@@ -116,7 +124,9 @@ function fixture(t) {
       s.children.push(child);
       s.parent = process.pid;
       s.listener = child.pid;
+      s.live.add(child.pid);
       s.onLaunch?.(child);
+      if (child.exitCode !== null) s.live.delete(child.pid);
       queueMicrotask(() => child.emit('spawn'));
       return child;
     },
@@ -132,6 +142,28 @@ function fixture(t) {
       assert.equal(u.origin, 'http://127.0.0.1:' + port);
       const route = u.pathname;
       s.probes.push(route);
+      if (route === '/api/drain') {
+        assert.equal(opts.method, 'POST');
+        assert.deepEqual(opts.headers, { origin: u.origin, 'content-type': 'application/json' });
+        const { op, token } = JSON.parse(opts.body);
+        assert.match(token, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        assert.ok(['begin', 'cancel'].includes(op));
+        s.drains.push({ op, token, pid: s.listener });
+        const special = s.response?.(route, op);
+        if (special) return special;
+        if (op === 'cancel') {
+          if (token !== s.drainToken || s.listener !== s.drainOwner) return new Response('', { status: 409 });
+          delete s.drainToken;
+          delete s.drainOwner;
+          return Response.json({});
+        }
+        if (s.drainToken || s.runs?.length || s.pending !== 0 || s.agents !== idle || s.sessions?.some(session =>
+          session.active !== false || session.agent !== 'stopped')) return new Response('', { status: 409 });
+        s.drainToken = token;
+        s.drainOwner = s.listener;
+        s.onDrain?.();
+        return Response.json({ drained: true });
+      }
       const special = s.response?.(route);
       if (special) return special;
       if (route === '/api/runtime') return Response.json({ root, vault, data: path.join(root, 'data'), commit: s.head });
@@ -165,6 +197,7 @@ test('installs only the exact published SHA, records proof and repeats without c
   assert.deepEqual(f.ciCalls, [{ repo, tag, sha }, { repo, tag, sha }]);
   assert.deepEqual(f.ancestry, [[old, sha], [sha, main]]);
   assert.deepEqual(f.actions, ['stop ' + f.pid, 'checkout ' + sha, 'start ' + sha, 'remember']);
+  assert.deepEqual(f.drains.map(d => [d.op, d.pid]), [['begin', f.pid]]);
   assert.equal(f.children[0].detached, true);
   assert.equal(r.installed, sha);
   assert.equal(r.previousSha, old);
@@ -180,6 +213,7 @@ test('installs only the exact published SHA, records proof and repeats without c
   assert.equal(again.key, key);
   assert.equal(again.smoke, true);
   assert.equal(f.actions.length, 4);
+  assert.equal(f.drains.length, 1);
 });
 
 test('dry-run verifies ancestry in temporary objects and produces no installation evidence', async t => {
@@ -190,6 +224,7 @@ test('dry-run verifies ancestry in temporary objects and produces no installatio
   assert.equal(r.smoke, false);
   assert.equal(r.installed, undefined);
   assert.deepEqual(f.actions, []);
+  assert.deepEqual(f.drains, []);
   assert.deepEqual(f.ancestry, [[old, sha], [sha, main]]);
   assert.ok(f.fetches[0].objects && !fs.existsSync(f.fetches[0].objects));
   assert.ok(f.fetches[0].args.includes('--no-write-fetch-head'));
@@ -263,7 +298,9 @@ test('a failed switch, startup or smoke check restores and verifies the pinned p
     ['early exit', f => { f.onLaunch = child => {
       if (f.head === sha) { child.exitCode = 1; f.listener = null; }
     }; }, /exited/],
-    ['startup timeout', f => { f.onLaunch = () => { if (f.head === sha) f.listener = null; }; }, /listening/],
+    ['startup timeout with exited process', f => { f.onLaunch = child => {
+      if (f.head === sha) { f.listener = null; f.live.delete(child.pid); }
+    }; }, /listening/],
     ['wrong installed SHA', f => { f.response = route =>
       f.head === sha && route === '/api/runtime' && Response.json({ commit: old }); }, /Wrong running/],
     ['missing runtime proof', f => { f.response = route =>
@@ -288,6 +325,9 @@ test('a failed switch, startup or smoke check restores and verifies the pinned p
     assert.equal(r.rollback.status, 'passed', JSON.stringify(r));
     assert.equal(r.rollback.checks.runtime, old);
     assert.deepEqual(r.rollback.after, r.before);
+    const stopped = f.actions.filter(a => a.startsWith('stop '));
+    assert.deepEqual(f.drains.map(d => 'stop ' + d.pid), stopped);
+    assert.equal(new Set(f.drains.map(d => d.token)).size, stopped.length);
   });
 });
 
@@ -310,6 +350,116 @@ test('never escalates a stop or switches code under a live process', async t => 
   assert.match(r.reason, /did not exit/);
   assert.deepEqual(f.actions, ['stop ' + f.pid]);
   assert.equal(f.head, old);
+  assert.equal(r.rollback.status, 'failed');
+  assert.match(r.rollback.reason, /still present/);
+  assert.deepEqual(f.drains.map(d => d.op), ['begin', 'cancel']);
+  assert.equal(f.drains[0].token, f.drains[1].token);
+  assert.equal(f.drainToken, undefined);
+});
+
+test('requires a fresh affirmative drain before any shutdown', async t => {
+  for (const [name, setup, reason, cancel] of [
+    ['legacy server', f => { f.response = route => route === '/api/drain' && new Response('', { status: 404 }); }, /manual upgrade/],
+    ['unknown session missed by preflight', f => { f.sessions = [{ active: false, agent: 'unknown' }]; }, /HTTP 409/],
+    ['work starts after the last idle read', f => {
+      f.response = route => {
+        if (route === '/api/drain') f.runs = [{ status: 'running' }];
+      };
+    }, /HTTP 409/],
+    ['negative acknowledgement', f => {
+      f.response = (route, op) => route === '/api/drain' && op === 'begin' && Response.json({ drained: false });
+    }, /did not confirm/, true],
+    ['lost acknowledgement', f => { f.onDrain = () => { throw Error('drain reply lost'); }; }, /reply lost/, true],
+  ]) await t.test(name, async t => {
+    const f = fixture(t);
+    setup(f);
+    const r = await f.install();
+    assert.equal(r.status, 'failed');
+    assert.match(r.reason, reason);
+    assert.equal(r.rollback, undefined);
+    assert.deepEqual(f.actions, []);
+    assert.equal(f.head, old);
+    assert.deepEqual(f.drains.map(d => d.op), cancel ? ['begin', 'cancel'] : ['begin']);
+    if (cancel) assert.equal(f.drains[0].token, f.drains[1].token);
+    assert.equal(f.drainToken, undefined);
+  });
+});
+
+test('rechecks the process and port after an error waiting for original shutdown', async t => {
+  for (const state of ['gone', 'live', 'foreign listener', 'unknown']) await t.test(state, async t => {
+    const f = fixture(t);
+    f.stuck = state === 'live';
+    f.onSignal = () => {
+      let first = true;
+      f.onPid = id => {
+        if (id === f.pid && (first || state === 'unknown')) {
+          first = false;
+          return { status: 2, stderr: 'ps failed' };
+        }
+      };
+      if (state === 'foreign listener') f.listener = f.pid + 55;
+    };
+    const r = await f.install();
+    assert.equal(r.status, 'failed');
+    assert.match(r.reason, /ps -ww failed/);
+    assert.equal(f.head, old);
+    assert.equal(r.smoke, false);
+    if (state === 'gone') {
+      assert.equal(r.rollback.status, 'passed', JSON.stringify(r));
+      assert.equal(r.rollback.checks.runtime, old);
+      assert.deepEqual(f.actions, ['stop ' + f.pid, 'start ' + old]);
+    } else {
+      assert.equal(r.rollback.status, 'failed');
+      assert.deepEqual(f.actions, ['stop ' + f.pid]);
+    }
+    if (state === 'live') {
+      assert.deepEqual(f.drains.map(d => d.op), ['begin', 'cancel']);
+      assert.equal(f.drainToken, undefined);
+    }
+  });
+});
+
+test('reconfirms identity after acquiring a drain', async t => {
+  const f = fixture(t);
+  f.onDrain = () => { f.listener = f.pid + 55; };
+  const r = await f.install();
+  assert.match(r.reason, /listener changed/);
+  assert.deepEqual(f.actions, []);
+  assert.deepEqual(f.drains.map(d => [d.op, d.pid]), [['begin', f.pid]]);
+});
+
+test('a live unbound child or legacy replacement requires manual recovery', async t => {
+  for (const bound of [false, true]) await t.test(bound ? 'legacy' : 'unbound', async t => {
+    const f = fixture(t);
+    if (bound) {
+      f.response = route => f.head === sha && (route === '/api/board' || route === '/api/drain') &&
+        new Response('', { status: route === '/api/drain' ? 404 : 500 });
+    } else {
+      f.onLaunch = () => { f.listener = null; };
+    }
+    const r = await f.install();
+    assert.equal(r.status, 'failed');
+    assert.equal(r.rollback.status, 'failed');
+    assert.match(r.rollback.reason, /manual (upgrade|recovery)/i);
+    assert.deepEqual(f.actions, ['stop ' + f.pid, 'checkout ' + sha, 'start ' + sha]);
+    assert.equal(f.head, sha);
+  });
+});
+
+test('a failed recovery stop cancels the replacement drain with its own token', async t => {
+  const f = fixture(t);
+  f.onLaunch = () => { f.stuck = true; };
+  f.response = route => f.head === sha && route === '/api/board' && new Response('', { status: 500 });
+  const r = await f.install();
+  assert.equal(r.rollback.status, 'failed');
+  assert.match(r.rollback.reason, /did not exit/);
+  assert.deepEqual(f.drains.map(d => [d.op, d.pid]), [
+    ['begin', f.pid], ['begin', f.children[0].pid], ['cancel', f.children[0].pid],
+  ]);
+  assert.notEqual(f.drains[0].token, f.drains[1].token);
+  assert.equal(f.drains[1].token, f.drains[2].token);
+  assert.equal(f.drainToken, undefined);
+  assert.equal(f.head, sha);
 });
 
 test('a foreign listener during recovery is never signalled', async t => {
@@ -321,14 +471,16 @@ test('a foreign listener during recovery is never signalled', async t => {
   assert.deepEqual(f.actions, ['stop ' + f.pid, 'checkout ' + sha, 'start ' + sha]);
 });
 
-test('a session that starts during smoke prevents a second shutdown', async t => {
-  const f = fixture(t);
-  f.onLaunch = () => { f.sessions = [{ active: false, agent: 'waiting' }]; };
-  f.response = route => f.head === sha && route === '/api/board' && new Response('', { status: 500 });
-  const r = await f.install();
-  assert.equal(r.status, 'failed');
-  assert.match(r.rollback.reason, /active sessions/);
-  assert.deepEqual(f.actions, ['stop ' + f.pid, 'checkout ' + sha, 'start ' + sha]);
+test('waiting and unknown sessions during smoke prevent a second shutdown', async t => {
+  for (const agent of ['waiting', 'unknown']) await t.test(agent, async t => {
+    const f = fixture(t);
+    f.onLaunch = () => { f.sessions = [{ active: false, agent }]; };
+    f.response = route => f.head === sha && route === '/api/board' && new Response('', { status: 500 });
+    const r = await f.install();
+    assert.equal(r.status, 'failed');
+    assert.match(r.rollback.reason, /drain begin returned HTTP 409/);
+    assert.deepEqual(f.actions, ['stop ' + f.pid, 'checkout ' + sha, 'start ' + sha]);
+  });
 });
 
 test('a second installer cannot take or remove an existing lock', async t => {

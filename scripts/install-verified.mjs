@@ -2,7 +2,7 @@
 // node scripts/install-verified.mjs owner/repo vX.Y.Z <full-sha> <port> [feature-key] [--dry-run]
 // The script itself can live outside that clone, e.g. for the first upgrade.
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -160,8 +160,9 @@ function snapshot({ configSha256, vault }) {
 }
 
 function boardClient(io, port) {
+  const origin = 'http://127.0.0.1:' + port;
   async function get(route, body, legacy = false) {
-    const response = await io.fetch('http://127.0.0.1:' + port + route, {
+    const response = await io.fetch(origin + route, {
       redirect: 'error', signal: AbortSignal.timeout(15_000),
       ...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     });
@@ -181,18 +182,17 @@ function boardClient(io, port) {
     check(content?.length === 1 && content[0].type === 'text' && typeof content[0].text === 'string', 'Invalid MCP reply');
     return content[0].text;
   }
-  async function idle({ recovery = false } = {}) {
+  async function idle() {
     const tasks = await get('/api/tasks');
     check(Array.isArray(tasks?.runs) && !tasks.runs.length, 'Queue is running, paused or unknown');
     check((await get('/api/ai-queue'))?.pending === 0, 'AI queue is busy or unknown');
-    if (recovery) {
-      // The MCP endpoint itself may be the failed probe.
-      const sessions = await get('/api/sessions');
-      check(Array.isArray(sessions) && sessions.every(s => s?.active === false &&
-        !['working', 'waiting'].includes(s.agent)), 'Cannot roll back over active sessions');
-    } else {
-      check(await read('agents') === '0 working, 0 waiting (all features).', 'Agents are busy or unknown');
-    }
+    check(await read('agents') === '0 working, 0 waiting (all features).', 'Agents are busy or unknown');
+  }
+  async function drain(op, token) {
+    return io.fetch(origin + '/api/drain', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ op, token }),
+    });
   }
   async function smoke(commit, tag, key, config, legacy = false) {
     const runtime = await get('/api/runtime', undefined, legacy);
@@ -210,7 +210,7 @@ function boardClient(io, port) {
       brief.split('\n')[2]?.includes('Home note: `' + path.join(config.vault, 'Plans') + '/'), 'Wrong feature or vault');
     return { board: true, key: feature.key, mcp: true, version: serverInfo.version, runtime: runtime?.commit ?? null };
   }
-  return { idle, smoke };
+  return { idle, drain, smoke };
 }
 
 function service(io, port) {
@@ -254,12 +254,41 @@ function service(io, port) {
     const now = identify(server.pid);
     check(now.started === server.started && now.parent === server.parent, 'Stable process changed');
   }
-  async function stop(server, bound = true) {
-    if (bound) confirm(server);
-    else check(server.parent === String(process.pid) && !listener(), 'Cannot stop an unverified child');
-    io.signal(server.pid, 'SIGTERM');
-    await until(() => !ps(server.pid, 'pid=', true), 'Server did not exit');
-    check(!listener(), 'Port is still occupied');
+  const gone = pid => ps(pid, 'pid=', true) === undefined;
+  function confirmAbsent(server) {
+    check(gone(server.pid), 'Server process is still present during recovery');
+    check(!listener(), 'Port is still occupied during recovery');
+  }
+  async function stop(server, api, onSignal = () => {}) {
+    confirm(server);
+    const token = randomUUID();
+    let mayHoldDrain = true;
+    try {
+      const response = await api.drain('begin', token);
+      if ([403, 404, 405, 409].includes(response.status)) mayHoldDrain = false;
+      check(response.status !== 404 && response.status !== 405,
+        'Server does not support drain. Automatic shutdown refused; arrange a manual upgrade or recovery after verifying work is idle.');
+      check(response.ok, 'Server drain begin returned HTTP ' + response.status);
+      check((await response.json())?.drained === true, 'Server did not confirm idle drain');
+      confirm(server);
+      onSignal();
+      io.signal(server.pid, 'SIGTERM');
+      await until(() => gone(server.pid), 'Server did not exit');
+      check(!listener(), 'Port is still occupied');
+    } catch (error) {
+      // Even if the begin reply was lost, cancel only our token on the same
+      // identified server. A replacement listener must never be touched.
+      try {
+        if (mayHoldDrain && listener() === server.pid) {
+          confirm(server);
+          const response = await api.drain('cancel', token);
+          check(response.ok, 'Server drain cancel returned HTTP ' + response.status);
+        }
+      } catch (cancel) {
+        throw Error(error.message + '; drain cancellation failed: ' + cancel.message);
+      }
+      throw error;
+    }
   }
   let child;
   const exited = () => child.exitCode !== null || child.signalCode !== null;
@@ -280,18 +309,19 @@ function service(io, port) {
   }
   async function undoStart(api) {
     if (child?.pid && !exited()) {
-      const server = identify(child.pid);
-      check(server.parent === String(process.pid), 'Cannot identify the restarted server');
       const bound = listener();
-      if (bound) {
+      if (!bound) {
+        check(gone(child.pid), 'Restarted server is still present without a listener. Manual recovery required to verify idle work and stop it.');
+      } else {
         check(bound === child.pid, 'Another process took the port');
-        await api.idle({ recovery: true });
+        const server = identify(child.pid);
+        check(server.parent === String(process.pid), 'Cannot identify the restarted server');
+        if (!exited()) await stop(server, api);
       }
-      if (!exited()) await stop(server, !!bound);
     }
     check(!listener(), 'Port is occupied during recovery');
   }
-  return { current: () => identify(listener()), confirm, stop, start, undoStart };
+  return { current: () => identify(listener()), confirm, confirmAbsent, stop, start, undoStart };
 }
 
 async function install(io, report) {
@@ -366,18 +396,23 @@ async function install(io, report) {
     git.clean(commit);
     unchanged(evidence);
   }
-  await server.stop(running);
+  let stopping = false;
+  let stopped = false;
   try {
+    await server.stop(running, api, () => { stopping = true; });
+    stopped = true;
     git.clean(original);
     git.switchTo(sha);
     await restart(sha, tag, report);
     git.remember();
     report.action = 'installed';
   } catch (error) {
+    if (!stopping) throw error;
     // Pin recovery to the preflight SHA. Never consult a movable tag or run
     // the failed release's updater. Leave the old rollback ref alone on failure.
     const rollback = report.rollback = { sha: original, status: 'failed' };
     try {
+      if (!stopped) server.confirmAbsent(running);
       await server.undoStart(api);
       const current = git.head();
       check(current === original || current === sha, 'Checkout changed during installation');
