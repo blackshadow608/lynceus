@@ -417,22 +417,30 @@ export function pluginsView() {
 
 const FILE_TYPES = { '.js': 'text/javascript', '.css': 'text/css' };
 
-// A file of a plugin's own folder for the page: `{ file, type, mtime }`, or null when it is refused. Only `.js` and `.css` (the
-// type of the real file too, so a link cannot dress up another file). No `..`, no dot part, no backslash, no symlink that
-// ends outside the folder, no unknown plugin, no folder: null, and the caller says "not found" for all of them.
-export function pluginFile(name, rel) {
-  if (typeof name !== 'string' || !NAME.test(name) || typeof rel !== 'string') return null;
-  const dir = path.join(config.pluginsDir, name);
-  if (!isDir(dir)) return null;
+// A file at `root/rel`: `{ file, type, mtime }`, or null when it is refused. Only `.js` and `.css`, and the real file (after
+// symlinks) must be of the same type as `rel` asks for, so a link cannot dress up another kind of file as this one. No `..`,
+// no dot part, no backslash, no symlink that ends outside `root`, no missing file, no folder: null.
+// Shared by `pluginFile` below (the active plugins folder, by name) and `npm run plugin:check` (`src/plugin-check.mjs`, a
+// folder that may sit elsewhere): one rule for a candidate page and an installed one.
+export function fileIn(root, rel) {
+  if (typeof rel !== 'string') return null;
   const parts = rel.split('/');
   if (parts.some((s) => !s || s.startsWith('.') || /[\\\0]/.test(s))) return null;
-  if (!FILE_TYPES[path.extname(rel).toLowerCase()]) return null;
+  const type = FILE_TYPES[path.extname(rel).toLowerCase()];
+  if (!type) return null;
   try {
-    const root = fs.realpathSync(dir), real = fs.realpathSync(path.join(dir, ...parts)), st = fs.statSync(real);
-    const type = FILE_TYPES[path.extname(real).toLowerCase()];
-    if (!st.isFile() || !type || !real.startsWith(root + path.sep)) return null;
+    const top = fs.realpathSync(root), real = fs.realpathSync(path.join(root, ...parts)), st = fs.statSync(real);
+    if (!st.isFile() || !real.startsWith(top + path.sep) || FILE_TYPES[path.extname(real).toLowerCase()] !== type) return null;
     return { file: real, type, mtime: st.mtimeMs };
   } catch { return null; }
+}
+
+// A file of a plugin's own folder for the page: `fileIn`, rooted at its folder. No unknown plugin, no folder: null, and the
+// caller says "not found" for all of them.
+export function pluginFile(name, rel) {
+  if (typeof name !== 'string' || !NAME.test(name)) return null;
+  const dir = path.join(config.pluginsDir, name);
+  return isDir(dir) ? fileIn(dir, rel) : null;
 }
 
 // The runs of the state with `tries`: for a scheduled run the scheduled tries of its day (the first run and its retries, the same on

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // `npm run plugin:check` (`src/plugin-check.mjs`): docs/extensions.md step 4. A read-only check of a plugin folder, run
@@ -86,6 +87,32 @@ test('escaping custom page is reported', () => {
   assert.match(r.errors.join('\n'), /"page" must stay inside the plugin folder: \.\.\/escape\.js/);
 });
 
+test('a page.js that is a symlink out of the folder is reported, the same resolver as the server', () => {
+  const dir = folder('escaping-link', { note: 'Tasks/plugins/escaping-link.md', page: 'page.js' });
+  fs.writeFileSync(path.join(root, 'outside.js'), 'export const render = () => "";');
+  fs.symlinkSync(path.join(root, 'outside.js'), path.join(dir, 'page.js'));
+  const r = checkPlugin(dir);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('\n'), /"page" was not found: page\.js/);
+});
+
+test('a page.js that is a symlink to a non-JS file (its css) is reported, not only an escape or a missing file', () => {
+  const dir = folder('wrong-type', { note: 'Tasks/plugins/wrong-type.md', page: 'page.js' });
+  fs.writeFileSync(path.join(dir, 'page.css'), '.x {}');
+  fs.symlinkSync('page.css', path.join(dir, 'page.js'));
+  const r = checkPlugin(dir);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('\n'), /"page" was not found: page\.js/);
+});
+
+test('"page" naming a .css file directly is reported', () => {
+  const dir = folder('css-as-page', { note: 'Tasks/plugins/css-as-page.md', page: 'page.css' });
+  fs.writeFileSync(path.join(dir, 'page.css'), '.x {}');
+  const r = checkPlugin(dir);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('\n'), /"page" must be a \.js file: page\.css/);
+});
+
 test('valid custom page passes', () => {
   const dir = folder('custom-page', { note: 'Tasks/plugins/custom-page.md', page: 'page.js' }, { page: 'page.js' });
   const r = checkPlugin(dir);
@@ -113,4 +140,38 @@ test('plugin.json invalid JSON', () => {
   const r = checkPlugin(dir);
   assert.equal(r.ok, false);
   assert.match(r.errors.join('\n'), /plugin\.json is not valid JSON/);
+});
+
+// ---- the CLI (`npm run plugin:check -- <folder>`): exit status, and no side effect in either case -------------------------
+
+const repoRoot = path.resolve(here, '..');
+const run = (dir) => execFileSync(process.execPath, [path.join(repoRoot, 'scripts/plugin-check.mjs'), dir], {
+  cwd: repoRoot,
+  env: { ...process.env, LYNCEUS_VAULT: vault, LYNCEUS_DATA: data, LYNCEUS_PLUGINS: plugins },
+  stdio: 'pipe',
+});
+
+test('CLI: a clean folder exits 0 and prints "ok", with no side effect', () => {
+  const dir = folder('cli-ok', { note: 'Tasks/plugins/cli-ok.md' });
+  const out = run(dir).toString();
+  assert.match(out, /: ok\s*$/);
+  assert.equal(fs.existsSync(path.join(vault, 'Tasks/plugins/cli-ok.md')), false);
+  assert.equal(fs.existsSync(data), false);
+});
+
+test('CLI: a bad folder exits non-zero and lists each problem on stderr, with no side effect', () => {
+  const dir = folder('cli-bad', { note: 'Tasks/plugins/cli-bad.md', schedule: '9:00' });
+  let err;
+  assert.throws(() => run(dir), (e) => { err = e; return true; });
+  assert.equal(err.status, 1);
+  assert.match(err.stderr.toString(), /"schedule" must be a time "HH:MM"/);
+  assert.equal(fs.existsSync(path.join(vault, 'Tasks/plugins/cli-bad.md')), false);
+  assert.equal(fs.existsSync(data), false);
+});
+
+test('CLI: no folder argument exits non-zero with a usage line', () => {
+  let err;
+  assert.throws(() => execFileSync(process.execPath, [path.join(repoRoot, 'scripts/plugin-check.mjs')], { cwd: repoRoot, env: process.env, stdio: 'pipe' }), (e) => { err = e; return true; });
+  assert.equal(err.status, 1);
+  assert.match(err.stderr.toString(), /Usage: npm run plugin:check -- <folder>/);
 });

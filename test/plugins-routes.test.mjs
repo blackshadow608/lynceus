@@ -207,6 +207,15 @@ test('GET /plugin-files refuses a symlink that points out of the plugin folder (
   } finally { for (const f of ['leak.js', 'linked', 'json.js']) fs.rmSync(path.join(plugins, 'stub', f)); fs.rmSync(outside, { recursive: true }); }
 });
 
+test('GET /plugin-files refuses a .js that is a symlink to a .css file inside the same folder (a recognised type, the wrong one)', async () => {
+  fs.symlinkSync('page.css', path.join(plugins, 'stub/dressed.js'));
+  try {
+    const res = await raw('/plugin-files/stub/dressed.js');
+    assert.equal(res.status, 404);
+    assert.equal(res.text, 'not found');
+  } finally { fs.rmSync(path.join(plugins, 'stub/dressed.js')); }
+});
+
 test('GET /plugin-files: a folder that is a symlink to a plugin elsewhere serves its own files', async () => {
   const real = path.join(root, 'real-plugin');
   fs.mkdirSync(real);
