@@ -1,14 +1,15 @@
 /* Layout: one 980px column. Anything you can click looks like a button or a row with an arrow.
    Colour boxes carry meaning: blue box = next step, amber box = needs you, green = done, red = stalled.
-   Text levels: 26 bold title · 16 bold section · 15 body · 13 grey detail · 11 capital label.
-   Surfaces, darkest to lightest in dark mode: page → surface (cards) → raised (buttons, active tab). */
+   Text levels: 27/650 title · 16/650 section · 14 body · 12 grey detail · 11 capital label.
+   Surfaces, darkest to lightest in dark mode: page → surface (cards) → raised (buttons, active tab).
+   Shared language, tokens and contrast checks: docs/design.md. */
 :root {
   color-scheme: light;
-  --page: #f4f5f8; --surface: #ffffff; --raised: #ffffff; --ink: #15181e; --meta: #5b6270;
-  --line: #e0e3e9; --line-strong: #c9ced7; --wash: rgba(20, 28, 45, 0.05); --track: #e1e4ea;
-  --blue: #2474e5; --on-blue: #ffffff; --link: #1559b8; --blue-bg: #e7f0fd;
+  --page: #f5f5fa; --surface: #ffffff; --raised: #ffffff; --ink: #14151e; --meta: #5c6278;
+  --line: #e2e1ee; --line-strong: #c7c6da; --wash: rgba(20, 28, 45, 0.05); --track: #e2e1ee;
+  --blue: #6653d9; --on-blue: #ffffff; --link: #4f3dbd; --blue-bg: #ece8fb;
   --amber: #f5ac0f; --on-amber: #1a1406; --amber-bg: #fff5da;
-  --good: #108a2a; --good-bg: #e3f4e6; --red: #d33a3b; --grey-bg: #eceef2;
+  --good: #108a2a; --good-bg: #e3f4e6; --red: #d33a3b; --grey-bg: #ecebf3;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05); --scrim: rgba(15, 20, 30, 0.28);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -16,25 +17,25 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --page: #0c0e12; --surface: #15181e; --raised: #232831; --ink: #e9ebef; --meta: #9aa1ad;
-    --line: #252a33; --line-strong: #363c47; --wash: rgba(255, 255, 255, 0.045); --track: #2a3039;
-    --blue: #3a8bf0; --on-blue: #ffffff; --link: #8dbaf6; --blue-bg: #142640;
+    --page: #101218; --surface: #171a22; --raised: #232838; --ink: #edeef2; --meta: #9aa1b0;
+    --line: #272c38; --line-strong: #3a4150; --wash: rgba(255, 255, 255, 0.045); --track: #2b303c;
+    --blue: #6653d9; --on-blue: #ffffff; --link: #a99aff; --blue-bg: #1d1838;
     --amber: #f5b42a; --on-amber: #1a1406; --amber-bg: #2b2210;
-    --good: #4fc45f; --good-bg: #13291a; --red: #f06a6b; --grey-bg: #1f242c;
+    --good: #4fc45f; --good-bg: #13291a; --red: #f06a6b; --grey-bg: #1d2129;
     --shadow: none; --scrim: rgba(0, 0, 0, 0.5);
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
-h1 { font-size: 26px; font-weight: 700; line-height: 1.25; margin: 0; letter-spacing: -0.02em; text-wrap: balance; }
-h2 { font-size: 16px; font-weight: 700; margin: 0; letter-spacing: -0.005em; }
+h1 { font-size: 27px; font-weight: 650; line-height: 1.25; margin: 0; letter-spacing: -0.02em; text-wrap: balance; }
+h2 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
 .label { font-size: 11px; font-weight: 700; color: var(--meta); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 6px; }
 p { margin: 6px 0; }
-.meta { color: var(--meta); font-size: 13px; }
+.meta { color: var(--meta); font-size: 12px; }
 .mono, code, pre { font-family: var(--mono); font-size: 0.86em; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
