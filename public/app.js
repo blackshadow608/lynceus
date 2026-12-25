@@ -1481,7 +1481,86 @@ function pluginListView(d) {
     const next = pluginNext(p);
     return `<a class="row click" href="#/plugins/${enc(p.name)}" title="${esc(why || p.title)}"><span class="badge ${cls}">${esc(word)}</span><span class="txt one">${esc(p.title)}</span>${p.unseen ? unseenDot : ''}${next ? `<span class="meta">${esc(next)}</span>` : ''}${p.state === 'broken' ? '' : `<span class="meta">${p.open} to do</span>`}</a>${why ? `<div class="plugin-why${bad ? ' bad' : ''}">${esc(why)}</div>` : ''}`;
   };
-  return `<section>${head('Plugins', d.plugins.length, notifyButton())}${d.plugins.length ? `<div class="card">${d.plugins.map(row).join('')}</div>` : '<p class="empty">No plugins.</p>'}</section>`;
+  return `<section>${head('Plugins', d.plugins.length, `<a class="btn small" href="#/plugins/manage">Manage ›</a>${notifyButton()}`)}${d.plugins.length ? `<div class="card">${d.plugins.map(row).join('')}</div>` : '<p class="empty">No plugins.</p>'}</section>`;
+}
+
+// ---- manage plugins on the board (install, enable, disable, remove; docs/plugins.md) -------------------------------
+// Local, ephemeral UI state: which action waits for its second click (`confirm`, a key like "enable:demo"), the trust
+// checkbox of a pending "enable" and whether an action is in flight. Never the server's own idea of what is installed:
+// that always comes from `GET /api/plugin-manager` through the normal live reload.
+const pm = { confirm: null, trustAck: false, busy: false };
+
+function pmTrustLine(p) {
+  const bits = [`runs <code>${esc((p.command || []).join(' '))}</code>`];
+  if (p.custom) bits.push('loads a custom page with the board\'s own rights');
+  if (p.schedule) bits.push(`scheduled ${esc(p.schedule)} daily`);
+  if (p.note) bits.push(`keeps <code>${esc(p.note)}</code>`);
+  return bits.join(' · ');
+}
+
+function pmStagedRow(p) {
+  const key = `install:${p.name}:${p.signature}`;
+  const confirming = pm.confirm === key;
+  const action = !p.ok ? ''
+    : confirming
+      ? `<button type="button" class="btn small" data-pm-do="install" data-pm-name="${esc(p.name)}" data-pm-sig="${esc(p.signature)}"${pm.busy ? ' disabled' : ''}>Really install (stays disabled)?</button><button type="button" class="btn small" data-pm-cancel>No</button>`
+      : `<button type="button" class="btn small" data-pm-confirm="${esc(key)}">Install ›</button>`;
+  return `<div class="row"><span class="badge ${p.ok ? 'b-blocked' : 'b-failed'}">${p.ok ? 'staged' : 'broken'}</span><span class="txt one">${esc(p.title)}</span><span class="meta">${esc(p.name)}</span></div>
+    <div class="plugin-why${p.ok ? '' : ' bad'}">${p.ok ? pmTrustLine(p) : esc(p.errors.join('; '))}</div>
+    <div class="bar" style="padding:0 14px 10px">${action}</div>`;
+}
+
+function pmManagedRow(p) {
+  const [cls, word] = p.running ? ['b-doing', 'running'] : p.collision ? ['b-failed', 'name taken'] : p.enabled ? ['b-done', 'enabled'] : ['b-blocked', 'disabled'];
+  let action;
+  if (p.collision) {
+    action = '<span class="meta">A plugin not installed here already uses this name; remove it by hand first.</span>';
+  } else if (p.enabled) {
+    const key = `disable:${p.name}`;
+    action = pm.confirm === key
+      ? `<button type="button" class="btn small" data-pm-do="disable" data-pm-name="${esc(p.name)}"${pm.busy ? ' disabled' : ''}>Really disable?</button><button type="button" class="btn small" data-pm-cancel>No</button>`
+      : `<button type="button" class="btn small" data-pm-confirm="${esc(key)}"${p.running ? ' disabled' : ''} title="${p.running ? 'Its run is going.' : ''}">Disable ›</button>`;
+  } else {
+    const enableKey = `enable:${p.name}:${p.sourceSignature}`, removeKey = `remove:${p.name}`;
+    if (pm.confirm === enableKey) {
+      action = `<label class="meta"><input type="checkbox" data-pm-trust${pm.trustAck ? ' checked' : ''}> I trust its command${p.custom ? ' and its custom page' : ''} completely</label>
+        <button type="button" class="btn small" data-pm-do="enable" data-pm-name="${esc(p.name)}"${pm.busy || !pm.trustAck ? ' disabled' : ''}>Really enable?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;
+    } else if (pm.confirm === removeKey) {
+      action = `<button type="button" class="btn small" data-pm-do="remove" data-pm-name="${esc(p.name)}"${pm.busy ? ' disabled' : ''}>Really remove?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;
+    } else {
+      action = `<button type="button" class="btn small" data-pm-confirm="${esc(enableKey)}">Enable ›</button><button type="button" class="btn small" data-pm-confirm="${esc(removeKey)}">Remove ›</button>`;
+    }
+  }
+  return `<div class="row"><span class="badge ${cls}">${word}</span><span class="txt one">${esc(p.title)}</span><span class="meta">${esc(p.name)}</span></div>
+    <div class="plugin-why">${pmTrustLine(p)}</div>
+    <div class="bar" style="padding:0 14px 10px">${action}</div>`;
+}
+
+function pluginManagerView(d) {
+  return `<section>
+    <div class="sec-head"><a class="btn small" href="#/plugins">‹ Plugins</a><h2>Manage plugins</h2></div>
+    <p class="meta">Put a candidate plugin folder in <code>plugin-staging/</code>, then preview and install it here. It stays disabled until you enable it.</p>
+    <h3>Staged</h3>
+    ${d.staged.length ? `<div class="card">${d.staged.map(pmStagedRow).join('')}</div>` : '<p class="empty">No candidate in the staging folder.</p>'}
+    <h3>Installed</h3>
+    ${d.managed.length ? `<div class="card">${d.managed.map(pmManagedRow).join('')}</div>` : '<p class="empty">No plugin installed here yet.</p>'}
+    ${d.unmanaged.length ? `<h3>Installed by hand</h3><div class="card">${d.unmanaged.map((n) => `<div class="row"><span class="txt one">${esc(n)}</span><span class="meta">not managed here</span></div>`).join('')}</div>` : ''}
+  </section>`;
+}
+
+async function pmAction(action, name, extra = {}) {
+  pm.busy = true;
+  paint(true);
+  const verb = { install: 'installed', enable: 'enabled', disable: 'disabled', remove: 'removed' }[action];
+  try {
+    await post(`/api/plugin-${action}`, { name, confirm: true, ...extra });
+    toast(`${name}: ${verb}`);
+  } catch (e) { toast(e.message, true); }
+  pm.busy = false;
+  pm.confirm = null;
+  pm.trustAck = false;
+  current.text = null;
+  await load(false);
 }
 
 const pluginMods = new Map(); // `${name}/${v}` → { loading } | { mod } | { error }
@@ -1637,6 +1716,7 @@ function parseRoute() {
   const scope = params.get('scope');
   if (pathPart === '/queue' && scope && scope !== 'all') return { nav: 'queue', url: `/api/queue?scope=${enc(scope)}`, render: queueView, live: true };
   if (pathPart === '/plugins') return { nav: 'plugins', url: '/api/plugins', render: pluginListView, live: true };
+  if (pathPart === '/plugins/manage') return { nav: 'plugins', url: '/api/plugin-manager', render: pluginManagerView, live: true };
   if (pathPart.startsWith('/plugins/')) { let name = pathPart.slice(9); try { name = decodeURIComponent(name); } catch { /* a bad %-escape: the server says not found */ } return { nav: 'plugins', url: `/api/plugin?name=${enc(name)}`, render: pluginPageView, live: true, pluginPage: name }; }
   if (pathPart === '/rules') return { nav: 'rules', url: '/api/rules', render: rulesView, live: false };
   if (pathPart === '/board-tasks') return { nav: 'tasks', url: '/api/board-tasks', render: boardTasksView, live: true };
@@ -2584,6 +2664,12 @@ document.addEventListener('click', (e) => {
   else if (hit('[data-plugin-run]')) pluginRun();
   else if (hit('[data-notify-on]')) Notification.requestPermission().then(() => paint(true), () => {});
   else if (hit('[data-plugin-open]')) pluginOpen();
+  else if ((el = hit('[data-pm-confirm]'))) { pm.confirm = el.dataset.pmConfirm; pm.trustAck = false; paint(true); }
+  else if (hit('[data-pm-cancel]')) { pm.confirm = null; pm.trustAck = false; paint(true); }
+  else if ((el = hit('[data-pm-do]')) && !el.disabled) {
+    const name = el.dataset.pmName, action = el.dataset.pmDo;
+    pmAction(action, name, action === 'install' ? { signature: el.dataset.pmSig } : action === 'enable' ? { trustAck: pm.trustAck } : {});
+  }
   else if ((el = hit('[data-doc]'))) openDoc(el.dataset.doc);
   else if (e.target.id === 'drawer-close' || e.target.id === 'drawer-close2' || (!drawer.hidden && !hit('#drawer') && document.contains(e.target))) drawer.hidden = true;
 });
@@ -2592,6 +2678,7 @@ document.addEventListener('toggle', (e) => {
   if (k && !searchOpened.has(k)) e.target.open ? opened.add(k) : opened.delete(k);
 }, true);
 document.addEventListener('change', (e) => {
+  if (e.target.matches('[data-pm-trust]')) { pm.trustAck = e.target.checked; paint(true); }
   if (e.target.id === 'nf-repo') { document.getElementById('nf-repo-other').hidden = e.target.value !== ''; nfRefresh(); }
   if (e.target.id === 'start-dir') {
     loadSkills();

@@ -66,6 +66,12 @@ export function buildConfig({ dir = ROOT, env = process.env } = {}) {
     dataDir: env.LYNCEUS_DATA || path.join(ROOT, 'data'),
     // The folder of the plugins (`src/plugins.mjs`): one subfolder with a `plugin.json` per plugin.
     pluginsDir: expand(env.LYNCEUS_PLUGINS || raw.pluginsDir) || path.join(ROOT, 'plugins'),
+    // The plugin manager (`src/plugin-manager.mjs`, `docs/plugins.md` "Manage plugins on the board"): the explicit local
+    // staging folder a candidate plugin is placed in for preview, and the folder that holds an installed plugin's own copy
+    // (enabled or disabled) outside the active `pluginsDir`, so a disabled plugin stays out of discovery even with no
+    // `data/` cache at all.
+    pluginStagingDir: expand(env.LYNCEUS_PLUGIN_STAGING || raw.pluginStagingDir) || path.join(ROOT, 'plugin-staging'),
+    pluginManagedDir: expand(env.LYNCEUS_PLUGIN_MANAGED || raw.pluginManagedDir) || path.join(ROOT, 'plugin-managed'),
     archive: env.LYNCEUS_ARCHIVE === '1' || (raw.archive !== false && !env.LYNCEUS_DATA),
     claudeBin: env.LYNCEUS_CLAUDE || 'claude',
     codexBin: expand(env.LYNCEUS_CODEX || raw.codexBin || 'codex'),

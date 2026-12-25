@@ -5,4 +5,7 @@ __pycache__/
 config.local.json
 plugins/*
 !plugins/README.md
+plugin-staging/*
+!plugin-staging/README.md
+plugin-managed/
 profiles/

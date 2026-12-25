@@ -29,6 +29,7 @@ import { warmProfiles, onProfile } from './profile.mjs';
 import { checkWithAi } from './wording.mjs';
 import { pendingCalls } from './claude.mjs';
 import { pluginsView, pluginView, pluginFile, runPlugin, markSeen, startSchedule } from './plugins.mjs';
+import { managerView, previewCandidate, install, enable, disable, remove } from './plugin-manager.mjs';
 import { rulesView } from './rules.mjs';
 import { readPrComments } from './prcomments.mjs';
 import { serveMcp } from './mcp.mjs';
@@ -58,6 +59,10 @@ const routes = {
   '/api/rules': () => rulesView(),
   '/api/plugins': () => pluginsView(),
   '/api/plugin': (q) => pluginView(q.get('name')),
+  // Manage local plugins on the board (docs/plugins.md "Manage plugins on the board"): staged candidates, installed
+  // plugins (enabled or disabled) and the active plugins the manager did not install. Read-only; starts no command.
+  '/api/plugin-manager': () => managerView(),
+  '/api/plugin-manager-preview': (q) => previewCandidate(q.get('name')),
   '/api/ai-queue': () => ({ pending: pendingCalls() }),
   '/api/codex-models': () => codexModels(),
   '/api/skills': (q) => skillsFor(q.get('dir')),
@@ -108,6 +113,14 @@ const posts = {
   '/api/plugin-run': (body) => { const { started, startedAt } = runPlugin(body?.name); return { started, startedAt }; },
   // The page of a plugin was opened: its change counts as seen (`seenAt` in the state file). Writes no note.
   '/api/plugin-seen': (body) => markSeen(body?.name),
+  // The plugin manager's own buttons (docs/plugins.md "Manage plugins on the board"): install copies a staged candidate
+  // into the managed store, disabled; enable and disable move its files into and out of the active plugins folder;
+  // remove forgets it. Each needs `{ name, confirm: true }`; install also `signature` (from the preview), enable also
+  // `trustAck: true`. `src/plugin-manager.mjs` keeps every refusal (stale source, unsafe path, running, unmanaged).
+  '/api/plugin-install': (body) => install(body?.name, body),
+  '/api/plugin-enable': (body) => enable(body?.name, body),
+  '/api/plugin-disable': (body) => disable(body?.name, body),
+  '/api/plugin-remove': (body) => remove(body?.name, body),
 };
 const HOSTS = [`localhost:${config.port}`, `127.0.0.1:${config.port}`];
 
