@@ -141,3 +141,5 @@ Checked 2026-12-10 (Claude Code 2.1.341, scratch servers on ports 4779 (stub `cl
 ## Codex estimates and usage
 
 Use the MCP job named `codex_estimate` with a feature key after planning. This action may consume account usage. The reply lists item IDs, models, effort levels, complexity and rationale. Pass an ID to estimate one item. Pass the returned revision to reject edits after a source change. Include a model and effort to save an override or set reset to true to clear it. A saved selection is shared by the start form and MCP session steps. No queue item automatically launches Codex. The usage_refresh job reports both providers. Only act on a user-authorized feature, and keep workers scoped to their assigned ticket.
+
+Use `job` with `{"name":"health"}` to run the same read-only diagnostics as **Check dependencies** in the usage panel. The response includes a status and advice for each check. Treat a skipped check as unverified. Concurrent requests share the running check. This job does not start an agent.

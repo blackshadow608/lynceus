@@ -40,3 +40,9 @@ How each area is tested, and which stub to use. Describes `test/*.test.mjs`, `te
 ## Extension checks
 
 Run `node --test test/plugins.test.mjs test/plugins-routes.test.mjs test/example-plugin.test.mjs test/stale-launch.test.mjs test/board-integrity.test.mjs`. Cover recovery with either view first, escaped task rows, disabled actions, stale edits, preserved block IDs, provider previews and uncertain launches. For a browser check use a scratch copy of the stub manifest with `"page": "builtin:tasks"`. Start a task, mark it done, expand Closed and reopen it. Check the original line and the browser console.
+
+## On-demand dependency checks
+
+Click either provider in the header and choose **Check dependencies**, or call the MCP job `health`. From the configured checkout run `npm run health` or `npm run --silent health -- --json`. Use the same environment as the server, including the port, log directories and CLI paths. Set `PYTHON` to the interpreter used for release tests. The profile loader uses its own interpreter selection. The checks query the configured providers, including account metadata. They do not submit model prompts. Inspect warnings and skipped checks separately from failures. Fix a reported problem and rerun the checks.
+
+For regression tests use the fixtures in `test/` with isolated directories and stub executables. Never substitute a live provider for a missing test fixture. Verify that a weekly-only account leaves the five-hour window unavailable, that an unavailable account endpoint labels fallback data, and that retries recover after a failed check.

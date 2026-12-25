@@ -10,7 +10,7 @@ The app caches recommendations under its local data directory, keyed by feature,
 
 ## Usage
 
-Header percentages show remaining capacity. Click a provider to inspect window reset times, data age and local session and token counts. Codex reports available account windows in rollout logs. Some accounts only report a weekly window. Missing data is distinct from zero remaining. Counts are limited to indexed sessions. A percentage does not establish a fixed token budget, so a remaining token count may be unavailable.
+Header percentages show remaining capacity. Click a provider to inspect window reset times, data age and local session and token counts. Lynceus requests Codex account windows from `account/rateLimits/read` when the server starts and every five minutes. Open the usage panel or choose **Refresh** to request an update, subject to a 30-second cooldown. On failure check the source and age before relying on a rollout log. An available weekly window does not imply a five-hour allowance. Some accounts only report a weekly window. Missing data is distinct from zero remaining. Counts are limited to indexed sessions. A percentage does not establish a fixed token budget, so a remaining token count may be unavailable.
 
 ## What it does
 

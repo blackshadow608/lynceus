@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { healthJob } from './health-job.mjs';
 import { estimateFeature, estimateItems, revisionOf } from './estimate-steps.mjs';
 import { notify } from './events.mjs';
 import { config } from './config.mjs';
@@ -204,7 +205,7 @@ export async function featureNew({ repo, title, problem, goal }) {
   ].join('\n');
 }
 
-export const JOBS = ['plugin_run', 'summary_rebuild', 'usage_refresh', 'codex_estimate'];
+export const JOBS = ['plugin_run', 'summary_rebuild', 'usage_refresh', 'codex_estimate', 'health'];
 
 // `job <name>`: what the button of the job runs.
 export async function job({ name, key, plugin, id, model, effort, reset, revision }) {
@@ -239,6 +240,10 @@ export async function job({ name, key, plugin, id, model, effort, reset, revisio
       const f = feature(keyOf(key), { visit: false });
       await asButton(() => rebuild({ doc: f.home }));
       return `The summary of ${f.key} (${f.home}) is being built again: one claude -p call. The feature page shows it when it is done.`;
+    }
+    case 'health': {
+      const { checks } = await asButton(healthJob);
+      return fit(checks.map(c => [c.status.toUpperCase(), c.name, c.message, c.fix].filter(Boolean).join(' · ')), 'Open the usage panel for details.');
     }
     case 'usage_refresh': {
       const u = await asButton(() => usageOp({ refresh: true }));

@@ -2635,7 +2635,7 @@ const usageAge = (at) => {
   if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
   return `${Math.floor(minutes / 1440)}d ago`;
 };
-const shortSource = (source) => ({ 'status line file': 'status file', 'claude -p "/usage"': '/usage', 'Codex rollout log': 'rollout log' })[source] || source || 'no source';
+const shortSource = (source) => ({ 'status line file': 'status file', 'claude -p "/usage"': '/usage', 'Codex rollout log': 'rollout log', 'Codex account': 'account API' })[source] || source || 'no source';
 const remainingText = (m) => m.none ? 'No data' : meterExpired(m) ? 'Expired' : `${meterOld(m) ? 'Last ' : ''}${m.remainingPct ?? Math.max(0, 100 - m.pct)}%`;
 
 function meterHtml(m, label) {
@@ -2712,13 +2712,41 @@ function usageProviderDetails(key) {
   </section>`;
 }
 
+let healthReport = null;
+let healthRunning = false;
+function healthHtml() {
+  if (healthRunning) return '<p role="status">Checking dependencies…</p>';
+  if (!healthReport) return '';
+  if (healthReport.error) return '<p role="alert" class="usage-error">Diagnostics failed. Try again or run npm run health.</p>';
+  const labels = {pass:'Passed', warn:'Warning', fail:'Failed', skip:'Skipped'};
+  const rank = {fail:0, warn:1, skip:2, pass:3};
+  const rows = [...healthReport.checks].sort((a,b) => rank[a.status] - rank[b.status]).map(c =>
+    `<li><b class="${c.status === 'fail' ? 'usage-error' : ''}">${esc(labels[c.status] || c.status)}</b>
+      <div><strong>${esc(c.name)}</strong><div class="meta">${esc(c.message || '')}</div>
+      ${c.fix ? `<div>${esc(c.fix)}</div>` : ''}</div></li>`).join('');
+  return `<section class="health-report" aria-label="Dependency checks"><h2>Dependency checks</h2>
+    <p class="meta" role="status">${healthReport.checks.filter(c => c.status === 'pass').length} of ${healthReport.checks.length} passed · ${esc(new Date(healthReport.at).toLocaleTimeString())}</p>
+    <ul>${rows}</ul></section>`;
+}
+async function checkDependencies() {
+  if (healthRunning) return;
+  healthRunning = true;
+  document.getElementById('drawer-body').scrollTop = 0;
+  renderUsageDrawer();
+  try { healthReport = await post('/api/health', {}); }
+  catch { healthReport = { error: true }; }
+  finally { healthRunning = false; renderUsageDrawer(); }
+}
+
 function renderUsageDrawer() {
   if (drawer.hidden || document.getElementById('drawer-title').textContent !== 'Provider usage limits') return;
   const refreshing = usageRefreshing || usage?.refreshing || usage?.index?.refreshing;
+  const check = document.getElementById('usage-health');
+  if (check) check.disabled = healthRunning;
   const button = document.getElementById('usage-refresh');
   button.disabled = !!refreshing;
   button.textContent = refreshing ? 'Refreshing…' : 'Refresh';
-  document.getElementById('drawer-body').innerHTML = `${usageError ? `<p class="usage-error" role="status">${esc(usageError)}</p>` : ''}${usageWarn()}${usageProviders.map(usageProviderDetails).join('')}`;
+  document.getElementById('drawer-body').innerHTML = `${usageError ? `<p class="usage-error" role="status">${esc(usageError)}</p>` : ''}${healthHtml()}${usageWarn()}${usageProviders.map(usageProviderDetails).join('')}`;
 }
 
 async function refreshUsagePanel() {
@@ -2731,7 +2759,9 @@ async function refreshUsagePanel() {
 }
 
 function usagePanel() {
-  showDrawer('Provider usage limits', '<span>Account usage remaining</span><button type="button" class="btn small" id="usage-refresh">Refresh</button>', '');
+  healthReport = null;
+  showDrawer('Provider usage limits', '<span>Account usage remaining</span><button type="button" class="btn small" id="usage-refresh">Refresh</button><button type="button" class="btn small" id="usage-health">Check dependencies</button>', '');
+  document.getElementById('usage-health').addEventListener('click', checkDependencies);
   document.getElementById('usage-refresh').addEventListener('click', refreshUsagePanel);
   renderUsageDrawer();
   // Opening the panel requests fresh numbers, using the same throttled cache as Refresh.

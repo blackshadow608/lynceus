@@ -25,7 +25,7 @@ before(async () => {
       ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'),
       LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_PROJECTS: path.join(root, 'projects'), LYNCEUS_SESSIONS: path.join(root, 'sessions'),
       LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(root, 'codex-archived'),
-      LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state.json'),
+      LYNCEUS_CODEX: path.join(here, 'stub-codex.mjs'), LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state.json'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -68,10 +68,20 @@ test('the MCP job list and the server instructions name no jira_sync; note_act n
   const { tools } = (await rpc('tools/list')).result;
   const job = tools.find((t) => t.name === 'job');
   assert.doesNotMatch(JSON.stringify(job), /jira/i);
-  assert.match(job.inputSchema.properties.name.description, /^The job: plugin_run, summary_rebuild, usage_refresh, codex_estimate\.$/);
+  assert.match(job.inputSchema.properties.name.description, /^The job: plugin_run, summary_rebuild, usage_refresh, codex_estimate, health\.$/);
   assert.doesNotMatch(JSON.stringify(tools.find((t) => t.name === 'note_act')), /proposed/i);
   const text = (await rpc('initialize')).result.instructions;
   assert.doesNotMatch(text, /jira/i);
   const out = await rpc('tools/call', { name: 'job', arguments: { name: 'jira_sync' } });
-  assert.match(out.result.content[0].text, /Unknown job "jira_sync"\. Jobs: plugin_run, summary_rebuild, usage_refresh, codex_estimate\./);
+  assert.match(out.result.content[0].text, /Unknown job "jira_sync"\. Jobs: plugin_run, summary_rebuild, usage_refresh, codex_estimate, health\./);
+});
+
+test('dependency checks require an explicit local request and work via MCP', async () => {
+  assert.equal((await fetch(base + '/api/health')).status, 404);
+  assert.equal((await fetch(base + '/api/health', {method:'POST', headers:{origin:'https://example.org','content-type':'application/json'},body:'{}'})).status,403);
+  const report = await (await post('/api/health', {})).json();
+  assert.ok(report.checks?.length, JSON.stringify(report));
+  const result = await rpc('tools/call', {name:'job',arguments:{name:'health'}});
+  assert.ok(!result.result.isError, JSON.stringify(result));
+  for (const check of report.checks) assert.ok(result.result.content[0].text.includes(check.name), check.name);
 });

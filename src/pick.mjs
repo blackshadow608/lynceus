@@ -1,3 +1,4 @@
+import { claudeStages as defaults } from './claude-stages.mjs';
 import crypto from 'node:crypto';
 import { workflow } from './config.mjs';
 import { askJson } from './claude.mjs';
@@ -33,10 +34,6 @@ export function runConf(r = workflow().run || {}) {
 // A stage default is a local lookup, never a paid pick. The driver applies it only after
 // explicit choices, and only when its available model/effort options contain the pair.
 export function claudeStageChoice(step, { models = runConf().models, efforts = EFFORTS } = {}) {
-  const defaults = {
-    plan: ['opus', 'high'], ticket_review: ['opus', 'high'], review: ['opus', 'high'],
-    monitor: ['sonnet', 'medium'], deliver: ['sonnet', 'high'], cleanup: ['sonnet', 'medium'],
-  };
   if (!Object.hasOwn(defaults, step)) return null;
   const [model, effort] = defaults[step];
   return models.includes(model) && efforts.includes(effort) ? { model, effort } : null;

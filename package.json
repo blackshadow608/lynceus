@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node --watch src/server.mjs",
     "setup": "node src/setup.mjs",
+    "health": "node scripts/health.mjs",
     "doctor": "node src/doctor.mjs",
     "brief": "node src/brief.mjs",
     "picks": "node src/picks.mjs",

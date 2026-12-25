@@ -614,7 +614,7 @@ export const TOOLS = [
   },
   {
     name: 'job',
-    description: `Run a job of the page: plugin_run ("Run again" of a plugin, in the background; needs plugin), summary_rebuild ("Build again" of a feature summary: one claude -p call; needs key), usage_refresh (both providers), codex_estimate (explicit, may consume Codex usage; supply key for batch, optional id for one item or saved choice). Use it for the page jobs only. Answers what ran.`,
+    description: `Run a job of the page: plugin_run ("Run again" of a plugin, in the background; needs plugin), summary_rebuild ("Build again" of a feature summary: one claude -p call; needs key), usage_refresh (both providers), health (read-only dependency checks), codex_estimate (explicit, may consume Codex usage; supply key for batch, optional id for one item or saved choice). Use it for the page jobs only. Answers what ran.`,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     inputSchema: { type: 'object', properties: {
       name: { type: 'string', description: `The job: ${JOBS.join(', ')}.` },
@@ -690,7 +690,7 @@ export const INSTRUCTIONS = [
   '"task_add", "task_set" (state, block, week, priority, due, owner, a sub-line), "task_move", "ticket_status" (needs `expect`, the status you read), "decision_add", "comment_drop", "research_answer", "note_act" (any other page edit; not close, nor a Closed or Stage line). A changed or doubled line, a refused note (Workflow/ …) and a task an agent works on are refused and nothing is written: read the line again with "tasks", then call again.',
   '',
   'Driver loop (you take one feature through its stages):',
-  '1. "next <key>". 2. "do <key> <step>" for a step it offers (start a session, run the queue, make or remove a worktree, close). 3. "wait <key>": holds until an item ended, the queue paused, an agent waits or the stage moved, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh or codex_estimate.',
+  '1. "next <key>". 2. "do <key> <step>" for a step it offers (start a session, run the queue, make or remove a worktree, close). 3. "wait <key>": waits for item end, queue pause, agent input or stage change, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh, codex_estimate or health.',
   'Do by yourself:',
   '- Answer a waiting agent from the plan: "agents", then "agent_reply" with the `fingerprint` it shows.',
   '- Continue a paused queue: read the reason in "next". Resume retries failed checks. Otherwise it skips the paused item ("Skip it and continue"): to keep it, finish and commit it and tick it done ("next" and "wait" then end the pause), or ask the user. A done item: commit what it left, then resume. With no item: fix the cause, then resume (force: ignore a busy session).',

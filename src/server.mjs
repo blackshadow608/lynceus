@@ -23,6 +23,7 @@ import { screenOf, reply } from './reply.mjs';
 import { rebuild, whenBuilt } from './summary.mjs';
 import { stopSession } from './live.mjs';
 import { whatDoing } from './doing.mjs';
+import { healthJob } from './health-job.mjs';
 import { usageView, usageOp, startUsagePolling } from './usage.mjs';
 import { worktreeOp, newFeatureOp, gitRepos, treeFolders } from './worktree.mjs';
 import { warmProfiles, onProfile } from './profile.mjs';
@@ -81,6 +82,7 @@ const posts = {
   '/api/stop': stopSession,
   '/api/summary': rebuild,
   '/api/doing': whatDoing,
+  '/api/health': () => healthJob(),
   '/api/usage': usageOp,
   '/api/worktree': (body) => worktreeOp(body, { users: folderUsers }),
   '/api/newfeature': newFeatureOp,

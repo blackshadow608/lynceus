@@ -48,3 +48,5 @@ Automatic Haiku launches omit the effort flag because Haiku 4.5 does not adverti
 
 Run the isolated tests with `node --test test/claude-pick.test.mjs`. They use a
 temporary CLI stub and scratch SQLite data, with no paid calls or live services.
+
+Use **Check dependencies** to compare configured aliases, default effort and stage choices with Claude Code's initialization response. No user message is submitted. Missing catalog metadata leaves support unverified. These checks do not prove that a paid turn will succeed.

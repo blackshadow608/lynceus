@@ -182,3 +182,26 @@ test('usage header and details render both providers, missing data and indexed t
   assert.match(body, /Estimated remaining tokens: Unavailable/);
   assert.equal(elements['usage-refresh'].disabled, false);
 });
+
+test('diagnostics only run on demand, coalesce clicks and escape provider output', async () => {
+  const app = await fs.readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const section = app.slice(app.indexOf('let healthReport ='), app.indexOf('function renderUsageDrawer()'));
+  let calls = 0;
+  const ctx = vm.createContext({
+    document: { getElementById: () => ({}) }, renderUsageDrawer() {}, esc: s => String(s).replaceAll('<','&lt;'),
+    post: async url => {
+      assert.equal(url, '/api/health');
+      if (++calls === 1) throw Error('private');
+      return {at:Date.now(), checks:[{name:'Codex', status:'warn', message:'<bad>', fix:'Retry'}]};
+    },
+  });
+  vm.runInContext(section,ctx);
+  assert.equal(ctx.healthHtml(),'');
+  await Promise.all([ctx.checkDependencies(),ctx.checkDependencies()]);
+  assert.equal(calls,1);
+  assert.match(ctx.healthHtml(),/Diagnostics failed/);
+  assert.doesNotMatch(ctx.healthHtml(),/private/);
+  await ctx.checkDependencies();
+  assert.match(ctx.healthHtml(),/Warning.*Codex.*&lt;bad>.*Retry/s);
+  assert.doesNotMatch(ctx.healthHtml(),/<bad>/);
+});

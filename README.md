@@ -29,6 +29,8 @@ npm start         # http://localhost:4777
 
 `npm run setup` asks for the notes folder (the "vault"), your projects folder, a branch prefix, an editor command and a port. Enter keeps the value shown. It writes `config.local.json` (ignored by git) and copies the starter notes (`vault-template/`) into the notes folder: it never overwrites a file that exists, and it lists what it skipped. After a yes it also installs the skills the flow calls into `~/.claude/skills` (see "Skills"). It shows, and does not run, the MCP registration, the allow rules and the pointer text for your global Claude instructions. You can run it again to change an answer.
 
+With the board running, click a usage meter and choose **Check dependencies**. You can also run `npm run health` in another terminal. It checks the board, MCP, vault, tools, provider accounts, usage windows, model settings and recent log samples. See [on-demand checks](docs/testing.md#on-demand-dependency-checks).
+
 Without questions: `npm run setup -- --vault ~/notes --projects ~/projects --yes` (flags in `docs/settings.md`).
 
 A setup made before the tool was called Lynceus: the steps to move it are in `docs/moving.md`.
