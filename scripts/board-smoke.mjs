@@ -1,42 +1,106 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE
+const board = new URL(process.env.BOARD_URL || 'http://127.0.0.1:4778/');
+if (board.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(board.hostname) ||
+    !board.port || board.port === '4777' || board.pathname !== '/' || board.search || board.hash || board.username || board.password) {
+  throw new Error('Use a local scratch board origin with an explicit port.');
+}
+const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE
   ? pathToFileURL(resolve(process.env.PLAYWRIGHT_MODULE)).href : 'playwright');
-const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+const engine = process.env.BROWSER_ENGINE || "chromium";
+if (!["chromium", "webkit"].includes(engine)) throw new Error("Expected chromium or webkit.");
+const browser = engine === "webkit" ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
 const failures = [];
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
+  const activate = async (target) => {
+    if (engine === 'chromium') return target.click();
+    await target.focus();
+    await target.press('Enter');
+  };
   page.on('pageerror', (e) => failures.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') failures.push('console: ' + m.text()); });
   page.on('response', (r) => {
     const path = new URL(r.url()).pathname;
     if (r.status() >= 400 && path !== '/favicon.ico') failures.push(r.status() + ' ' + path);
   });
-  await page.goto('http://127.0.0.1:4778/');
-  for (const width of [1440, 1024, 800, 390]) {
+  // Keep the scratch server read-only. Add a crowded group to its Queue response in this browser only.
+  let populated = false;
+  await page.route('**/api/tasks', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    let group = data.groups.find((g) => g.tasks?.length);
+    if (!group) {
+      group = { kind: 'repo', key: 'repo:fixture', title: 'Fixture', repo: 'fixture', ready: 1,
+        tasks: [{ label: 'Fixture', file: 'Tasks/Inbox.md', ready: true }] };
+      data.groups.push(group);
+    }
+    if (group) {
+      populated = true;
+      group.title = 'Queue group with a long name and UnbrokenProjectNameThatMustWrapAtNarrowWidths';
+      group.tasks = Array.from({ length: 12 }, (_, i) => ({ ...group.tasks[i % group.tasks.length], label: `Task ${i + 1}: ${group.tasks[i % group.tasks.length].label}` }));
+    }
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto(board.href);
+  const nav = page.getByRole('link', { name: 'Queue', exact: true });
+  await nav.focus();
+  const queueResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/tasks');
+  await page.keyboard.press('Enter');
+  await queueResponse;
+  await page.locator('[data-nav="queue"].on').waitFor();
+  if (populated) await page.getByRole('heading', { name: /Queue group with a long name/ }).waitFor();
+  if (!populated) failures.push('Queue fixture has no populated group');
+  for (const width of [1440, 1024, 800, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     for (const tab of ['board', 'tasks', 'queue', 'rules', 'sessions']) {
       const selector = '[data-nav="' + tab + '"]';
-      await page.locator(selector).click();
+      await activate(page.locator(selector));
       await page.locator(selector + '.on').waitFor();
       await page.reload();
       await page.locator(selector + '.on').waitFor();
       await page.waitForFunction(() => document.querySelector('#app').innerText.trim().length > 20);
       await page.evaluate(() => document.fonts.ready);
-      const issues = await page.evaluate(() => {
-        const app = document.querySelector('#app');
-        const result = [];
-        if (document.documentElement.scrollWidth > innerWidth + 1) result.push('horizontal overflow');
-        if (/\bundefined\b|\bNaN\b|\[object Object\]/.test(app.innerText)) result.push('unrendered value');
-        if (document.querySelectorAll('[data-nav].on').length !== 1) result.push('active tab count');
-        for (const status of app.querySelectorAll('.stage-word')) {
-          if (status.closest('.frow').getClientRects().length && !status.getClientRects().length) result.push('hidden stage');
-        }
-        return [...new Set(result)];
-      });
-      console.log(width, tab, issues.join(', ') || 'OK');
-      failures.push(...issues.map((s) => width + ' ' + tab + ': ' + s));
+      const check = async (label) => {
+        const issues = await page.evaluate(() => {
+          const app = document.querySelector('#app');
+          const result = [];
+          if (document.documentElement.scrollWidth > innerWidth + 1) result.push('horizontal overflow');
+          if (/\bundefined\b|\bNaN\b|\[object Object\]/.test(app.innerText)) result.push('unrendered value');
+          if (document.querySelectorAll('[data-nav].on').length !== 1) result.push('active tab count');
+          for (const stage of app.querySelectorAll('.frow .stage-word')) {
+            if (stage.closest('.frow').getClientRects().length && !stage.getClientRects().length) result.push('hidden stage');
+          }
+          for (const row of app.querySelectorAll('.frow')) {
+            const stage = row.querySelector('.stage-word');
+            if (row.getClientRects().length && stage && !stage.getClientRects().length) result.push('hidden stage');
+          }
+          for (const status of app.querySelectorAll('.stage-word, .badge')) {
+            if (!status.getClientRects().length) continue;
+            if (!status.textContent.trim() || getComputedStyle(status).visibility !== 'visible') result.push('hidden status');
+          }
+          for (const head of app.querySelectorAll('.sec-head')) for (const item of head.children) {
+            const box = item.getBoundingClientRect();
+            if (box.width && (box.left < -1 || box.right > innerWidth + 1)) result.push('group header clipped');
+          }
+          return [...new Set(result)];
+        });
+        console.log(width, label, issues.join(', ') || 'OK');
+        failures.push(...issues.map((s) => width + ' ' + label + ': ' + s));
+      };
+      await check(tab);
+      if (tab === 'queue') {
+        const head = page.locator('.sec-head').filter({ hasText: 'Queue group with a long name' });
+        if (!await head.count()) failures.push(width + ' queue: populated group missing');
+        else if (await head.locator('.count').innerText() !== '12') failures.push(width + ' queue: populated count missing');
+      }
+      if (tab === 'tasks') for (const view of ['week', 'state', 'feature']) {
+        await activate(page.locator(`[data-bt="${view}"]`));
+        await page.locator(`[data-bt="${view}"].on`).waitFor();
+        await check('tasks ' + view);
+      }
     }
   }
 } finally { await browser.close(); }

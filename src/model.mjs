@@ -18,7 +18,7 @@ import { promptFor } from '../public/provider.js';
 import { fillPrompt } from '../public/swapbase.js';
 import { updateRunTurn, removeRun } from './store.mjs';
 import { config, workflow, today as todayOf, ROOT } from './config.mjs';
-import { act, repoFolders, twice } from './write.mjs';
+import { act, repoFolders, twice, validateTaskClaim } from './write.mjs';
 import { trackerKeys } from './markers.mjs';
 import { agentOf, agentByPrefix, liveOf } from './live.mjs';
 import { summaryOf } from './summary.mjs';
@@ -240,6 +240,8 @@ const needsMeItems = (f) => [
 function nextOf(f) {
   const said = kvOf(f, /^next/i);
   if (said) return { state: null, text: said };
+  if (f.release) return { state: null, text: f.finished ? 'Finish cleanup and close the feature' : `Monitor ${f.release.tag}` };
+  if (f.unverified) return { state: null, text: 'Check the direct release evidence or use the normal delivery process' };
   for (const state of ['doing', 'review', 'ready', 'todo', 'blocked']) {
     const t = f.tickets.find((x) => x.state === state);
     if (t) return { state, text: `${t.num} ${t.title}` };
@@ -688,11 +690,13 @@ async function launch({ key, cwd, prompt, name, item, claim, provider, model, ef
       }
     }
   }
+  if (!dryRun && claim != null) validateTaskClaim(claim);
   if (provider === 'codex') {
     if (model || effort) {
       const models = await codexModels();
       const selected = model ? models.find((m) => m.model === model) : models.find((m) => m.isDefault);
       if (!selected || (effort && !selected.efforts.includes(effort))) throw new Error('Choose a model and effort supported by your installed Codex.');
+      if (!dryRun && claim != null) validateTaskClaim(claim);
     }
     const args = [...(model ? ['--model', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--', text];
     if (dryRun) return { dryRun: true, cwd: dir, command: 'codex', args };
@@ -700,9 +704,14 @@ async function launch({ key, cwd, prompt, name, item, claim, provider, model, ef
     try {
       const result = await startCodex({ cwd: dir, prompt: text, model, effort,
         onThread: async (thread) => {
+          // Thread setup awaits the provider. Recheck just before it dispatches the turn.
+          if (claim != null) validateTaskClaim(claim);
           addRun({ sessionId: thread.id, featureKey: key, item, prompt: text, cwd: dir, model, effort });
           savedId = thread.id;
-          await callbacks.onThread?.(thread);
+          if (callbacks.onThread) {
+            await callbacks.onThread(thread);
+            if (claim != null) validateTaskClaim(claim);
+          }
         },
         onTurn: async (turn) => {
           updateRunTurn(turn.id, turn.turnId);
@@ -876,6 +885,9 @@ function reviewOf(f) {
 // remote, every ticket done, the last round clean, no PR link yet, not closed, a folder to run in. `prompt` = its prompt.
 export const OPEN_PR_ITEM = 'open PR';
 function prOf(f) {
+  // Neither the PR button nor the manual PR hint applies after verified direct delivery.
+  if (f.release) return { step: null, remote: false, urls: [], open: false, why: `direct release ${f.release.tag} verified`,
+    item: OPEN_PR_ITEM, prompt: null, reading: false };
   const s = prStepOf(f);
   const place = placeOf(f);
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
@@ -959,7 +971,7 @@ function monitorOf(f) {
   const prompt = open ? fillTpl(workflow().prompts?.monitor, {
     title: f.title, path: `${config.vault}/${f.home}`,
     branch: f.worktrees.find((w) => w.repo === f.repo)?.branch || 'the branch this folder is on',
-    pr: urls.length ? urls.join(' ') : 'none',
+    pr: f.release ? `none, direct release ${f.release.tag} at ${f.release.commit}` : urls.length ? urls.join(' ') : 'none',
     success,
     tools: tools.length ? tools.map((t) => `\`${t}\``).join(', ') : 'none named in the profile: use what the repo\'s docs name, or what you have (an MCP, logs, a query)',
     doc: doc ? `\`${doc}\` (a path in the repo, or a skill: read it, or use it)` : 'none named in the profile: use the repo\'s CLAUDE.md / AGENTS.md',

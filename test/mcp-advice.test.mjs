@@ -58,3 +58,9 @@ test('the Next hint of a pause that names a branch says to ask the user before t
   assert.match(hint, /^ask the user first .*, then queue_op \{"key":"app\/feat","op":"merge","scope":"app\/feat","branch":"stub-1"\} merges the branch the pause names; else /);
   assert.ok(hint.indexOf('ask the user first') < hint.indexOf('op":"merge"'));
 });
+
+test('a failed check calls for a retry even when the ticket is done', () => {
+  const advice = pauseAdvice(KEY, paused({ pauseKind: 'check_failed', current: { label: 'Ticket', done: true } }));
+  assert.match(advice, /Retry checks and continue/);
+  assert.doesNotMatch(advice, /skip/i);
+});

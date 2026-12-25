@@ -25,4 +25,21 @@ Whether a step button of the feature page shows, and what its start form holds (
 
 ## Board status
 
-The board and current stage button show `workState` inside Build and review. A ready ticket without activity shows Ready to start. Linked working or waiting agents take precedence. Completed work shows Ready for review until a code review is recorded. Open comments show Changes requested. A clean round shows Review complete or PR review when a PR is recorded. The stage ID, seven-step progression, manual overrides and delivery checks remain unchanged. A ready ticket alone never claims an agent is running.
+The board and current stage button show `workState` inside Build and review. A ready ticket without activity shows Ready to start. Linked working or waiting agents take precedence. Completed work shows Ready for review until a code review is recorded. Open comments show Changes requested. By default a clean round shows Review complete or PR review when a PR is recorded. The stage ID, seven-step progression, manual overrides and default delivery checks remain unchanged. A ready ticket alone never claims an agent is running.
+
+## Verified direct delivery
+
+For a single-repo feature released directly to main, add one line to its home note above the first `##` heading. Replace the example with the exact stable tag and the full lowercase commit ID from `git rev-parse 'refs/tags/v1.2.3^{commit}'`.
+
+```markdown
+**Delivery:** direct v1.2.3 0123456789abcdef0123456789abcdef01234567
+```
+
+This records a release that already happened. Lynceus never publishes, fetches or merges for this check. It ignores fenced examples. A feature with a `**PR:**` line still needs PR approval and merge. Manual stage pins and closed features keep their usual behavior.
+
+- The usual work and review gates apply. At least one ticket (or task if there are no tickets) must remain after cancellations. All remaining items must be done and the latest code round must have no open comments. Worktrees, tickets, tasks and review rounds must belong to this feature's repo. A task with `repo: none` is allowed.
+- The tag must be `vX.Y.Z` with three numeric components and no leading zeros, prerelease or build suffix. The local tag must resolve to the recorded commit, including for annotated tags. That commit must be on the local history of `origin/main`, falling back to local `main` when the tracking ref is absent. Its committed `package.json` must contain the matching version without `v`. The current checkout can be on another version.
+- Verified delivery satisfies the PR and merge checks. The Board and MCP `next` show Monitor until the latest dated `**Monitored:**` result is `ok`, then Done with the usual cleanup and close steps. An explicit `**Next:**` line keeps its wording. A successful monitor alone cannot verify a direct release.
+- The next scan reads the refs again, even during the 30-second Git cache window. Moving or removing a tag or rolling main back past the release invalidates the proof. Normal PR or branch checks then apply. The Board shows Release unverified when a completed, reviewed feature is held at Build and review. Remove the Delivery line to opt out.
+
+`test/direct-delivery.test.mjs` exercises these rules with disposable Git history and local stubs, including the Board row, feature actions and the MCP `next` handler.

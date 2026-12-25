@@ -14,6 +14,7 @@ export function workState(f, agents) {
     const round = f.rounds.find((r) => r.kind === 'code');
     if (!round) return 'Ready for review';
     if (round.comments.some((c) => c.state !== 'done')) return 'Changes requested';
+    if (f.unverified) return 'Release unverified';
     return f.kv.some((k) => /^pr$/i.test(k.key) && k.value) ? 'PR review' : 'Review complete';
   }
   if (has('blocked') && !has('ready') && !has('todo')) return 'Blocked';

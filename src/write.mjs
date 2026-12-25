@@ -65,7 +65,7 @@ function homeSkeleton(rel, full) {
 
 // A plugin note (`note` of a `plugin.json`): no write while its run goes (the run renames a new note over it), and only the
 // writes that pass `{ plugin: true }` (`task`: the state box) otherwise.
-function edit(rel, change, { plugin = false } = {}) {
+function edit(rel, change, { plugin = false, readOnly = false } = {}) {
   const full = path.resolve(config.vault, String(rel || ''));
   const inVault = path.relative(config.vault, full).split(path.sep).join('/');
   if (NO_WRITE.test(inVault)) throw new Error(`The tool does not write to ${inVault}: a script, an Obsidian view or the workflow rules own it.`);
@@ -80,6 +80,7 @@ function edit(rel, change, { plugin = false } = {}) {
   if (!full.startsWith(config.vault + path.sep) || !full.endsWith('.md') || (!fs.existsSync(full) && fresh == null && !held)) throw new Error('Not a note in the vault.');
   const lines = (held?.text ?? fresh ?? fs.readFileSync(full, 'utf8')).split('\n');
   change(lines);
+  if (readOnly) return;
   if (staged) staged.set(key, { full: held?.full ?? full, text: lines.join('\n') }); else fs.writeFileSync(full, lines.join('\n'));
 }
 
@@ -113,6 +114,20 @@ function findTask(lines, line) {
   const i = find(lines, line);
   if (!TASK.test(lines[i])) throw new Error('This line is not a task.');
   return i;
+}
+
+// A start form must still be able to claim its task before a provider starts real work.
+export function validateTaskClaim({ file, line }) {
+  try {
+    if (typeof file !== 'string' || !file.trim()) throw new Conflict('The page sent no note. Reload and try again.');
+    edit(file, (lines) => {
+      const i = findTask(lines, line);
+      if (/[xX/-]/.test(lines[i].match(TASK)[2])) throw new Conflict('This task is no longer open to start. Reload and try again.');
+    }, { plugin: true, readOnly: true });
+  } catch (error) {
+    if (error instanceof Conflict) throw error;
+    throw new Conflict(error.message);
+  }
 }
 // The ticket statuses the tool writes. `close` adds a reason in brackets.
 const STATUS = /^(ready-for-agent|needs-human|done|cancelled)( \([^()]{1,100}\))?$/;

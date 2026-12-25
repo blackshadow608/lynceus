@@ -639,7 +639,7 @@ export const TOOLS = [
   },
   {
     name: 'queue_op',
-    description: 'Act on the queue run of a feature, as the buttons of its queue box: resume ("Continue": skips the paused item, goes on with the next), merge (the branch the pause names into the work branch), force ("Start anyway": ignore the busy sessions in the folder), stop (starts no new item; a running session is left alone). Same refusals as the buttons. resume and force are refused while a usage limit is spent; merge goes on, and the run then pauses before its next item. Use it when "next" or "wait" shows a pause; ask the user before merge. Answers the run after the op.',
+    description: 'Act on the queue run of a feature, as the buttons of its queue box: resume (retry failed checks, otherwise skip the paused item and continue), merge (the branch the pause names into the work branch), force ("Start anyway": ignore the busy sessions in the folder), stop (starts no new item; a running session is left alone). Same refusals as the buttons. resume and force are refused while a usage limit is spent; merge goes on, and the run then pauses before its next item. Use it when "next" or "wait" shows a pause; ask the user before merge. Answers the run after the op.',
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: { type: 'object', properties: {
       key: { type: 'string', description: 'Feature key from "features".' },
@@ -693,7 +693,7 @@ export const INSTRUCTIONS = [
   '1. "next <key>". 2. "do <key> <step>" for a step it offers (start a session, run the queue, make or remove a worktree, close). 3. "wait <key>": holds until an item ended, the queue paused, an agent waits or the stage moved, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh or codex_estimate.',
   'Do by yourself:',
   '- Answer a waiting agent from the plan: "agents", then "agent_reply" with the `fingerprint` it shows.',
-  '- Continue a paused queue: read the reason in "next". Op resume skips the item the pause names ("Skip it and continue"): to keep it, finish and commit it and tick it done ("next" and "wait" then end the pause), or ask the user. A done item: commit what it left, then resume. With no item: fix the cause, then resume (force: ignore a busy session).',
+  '- Continue a paused queue: read the reason in "next". Resume retries failed checks. Otherwise it skips the paused item ("Skip it and continue"): to keep it, finish and commit it and tick it done ("next" and "wait" then end the pause), or ask the user. A done item: commit what it left, then resume. With no item: fix the cause, then resume (force: ignore a busy session).',
   '- Stop a stalled session: "agent_stop".',
   '- Drop a review comment that is wrong: "comment_drop" with the reason.',
   'Ask the user first:',

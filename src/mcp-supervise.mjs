@@ -26,6 +26,7 @@ export function pauseAdvice(key, r) {
   const spent = limitSpent();
   if (spent) return `a usage limit is spent (${spent}), so queue_op resume is refused: ask the user ("Continue" on the page, which goes on with paid credits) or wait for the reset, then ${resume}`;
   if (r.usagePause) return `the usage limit that paused the run has reset: ${resume} ("Continue")`;
+  if (r.pauseKind === 'check_failed') return `fix the failing check, then ${resume} ("Retry checks and continue"). The queue stays paused until checks pass`;
   if (r.current?.done) return `"${oneLine(r.current.label)}" is done in the notes, so a skip loses nothing: commit what it left, then ${resume} ("Skip it and continue" on the page)`;
   if (r.current) return `${resume} skips "${oneLine(r.current.label)}" ("Skip it and continue" on the page). To keep it, fix the cause, finish and commit the item and tick it done ("next" and "wait" then end the pause by themselves, as the Queue page does; a done item loses nothing when skipped), or ask the user`;
   return `fix the cause, then ${resume} ("Continue")`;
@@ -73,9 +74,9 @@ export async function queueOpTool({ key, op, scope, branch }) {
   }
   await asButton(() => queueOp({ op, scope: sc, branch: b }, { mcp: true }));
   const r = runSummary(sc);
-  const did = op === 'merge' ? (r?.mergeNote ? `The merge of ${b} did not happen: see "merge" below.` : `Merged ${b}; the queue checked the item and goes on.`) : `The queue ${sc} is ${OP_WORDS[op]}.`;
+  const did = op === 'resume' && r?.status === 'paused' ? 'The queue is still paused. Check the reason below.' : op === 'merge' ? (r?.mergeNote ? `The merge of ${b} did not happen: see "merge" below.` : `Merged ${b}; the queue checked the item and goes on.`) : `The queue ${sc} is ${OP_WORDS[op]}.`;
   // A run that ended at once (resume with no item left, a merge of the last item) has nothing to wait for.
-  return [did, ...runLines(r), active(r) && op !== 'stop' ? `Next: ${waitCall(key)}.` : `Next: ${nextCall(key)}.`].join('\n');
+  return [did, ...runLines(r), active(r) && r.status !== 'paused' && op !== 'stop' ? `Next: ${waitCall(key)}.` : `Next: ${nextCall(key)}.`].join('\n');
 }
 
 // ---- agent_reply, agent_stop ------------------------------------------------

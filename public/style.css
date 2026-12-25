@@ -70,7 +70,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #status { display: inline-flex; align-items: center; gap: 8px; }
 main { max-width: 980px; margin: 0 auto; padding: 26px 24px 100px; }
 section { margin-top: 30px; }
-.sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
+.sec-head h2 { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
 .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 

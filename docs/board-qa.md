@@ -59,4 +59,8 @@ Block a release on data loss, incorrect execution targets, duplicate work, unaut
 
 ## Browser smoke test
 
-With the scratch board running and Playwright installed outside the application, run `PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node scripts/board-smoke.mjs`. Set `BROWSER_CHANNEL=chrome` to use installed Chrome. The script only visits the local scratch port, checks tab navigation and reloads at four widths and reports layout, JavaScript and HTTP failures. It does not approve actions or submit forms.
+With the scratch board running and Playwright installed outside the application, run `PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node scripts/board-smoke.mjs`. Set `BROWSER_CHANNEL=chrome` to use installed Chrome. The script uses the local scratch board on port 4778 by default. Override BOARD_URL with another loopback scratch origin. It checks keyboard navigation, all three Tasks views, a crowded Queue group injected only in the browser, and reloads at 1440, 1024, 800, 390 and 320 CSS pixels. It reports layout, JavaScript and HTTP failures. It does not approve actions or submit forms.
+
+Use `BROWSER_ENGINE=webkit` with the Playwright WebKit browser installed to exercise keyboard navigation on that engine. Chromium uses pointer input after the initial keyboard check. The Queue fixture changes the browser response only. Run the same script on the prior release to confirm a layout regression reproduces.
+
+The [integrity matrix](board-integrity.md) covers request conflicts, simultaneous launches, lost turns and queue recovery. For a live browser check, delay a scratch task submission, double-click Add task and verify one request and one visible task. Then block it, unblock it, start it, complete it and reload. Interrupt navigation to Rules and verify Retry returns to the requested view.

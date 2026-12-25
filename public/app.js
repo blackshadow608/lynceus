@@ -4,6 +4,7 @@ import { swapBase, swapRules } from './swapbase.js';
 const app = document.getElementById('app');
 const drawer = document.getElementById('drawer');
 const opened = new Set(); // open <details> survive a refresh
+const searchOpened = new Map(); // prior state of groups opened by a Board search
 const docCache = new Map();
 
 // The settings the page needs (`GET /api/settings`): one source with the server. The page starts after the answer; the defaults hold only if the request fails.
@@ -76,7 +77,7 @@ const stepLine = (d, id) => (d ? `<div class="meta one">${stepSpan(d, id, 'inlin
 const placePill = (p, none = 'not an agent task') => {
   if (!p) return `<span class="badge b-blocked" title="${esc(`The running queue does not take this item: ${none}`)}">not in this run: ${esc(none)}</span>`;
   const first = p.research ? ': research first' : '';
-  if (p.code === 'now') return p.paused ? '<span class="badge b-needs-me" title="The queue paused on this item. Continue skips it.">paused here</span>' : `<span class="badge b-live" title="The queue is working on this item now">${p.research ? 'research running now' : 'running now'}</span>`;
+  if (p.code === 'now') return p.paused ? '<span class="badge b-needs-me" title="The queue paused on this item. Open the queue for the reason and recovery action.">paused here</span>' : `<span class="badge b-live" title="The queue is working on this item now">${p.research ? 'research running now' : 'running now'}</span>`;
   if (p.code === 'next') return `<span class="badge b-new" title="The queue takes this item next">next${first}</span>`;
   if (p.code === 'line') return `<span class="badge b-new" title="The queue takes this item as number ${p.n} from now">#${p.n} in line${first}</span>`;
   const why = p.why || '';
@@ -214,14 +215,14 @@ function boardRow(f) {
   const at = f.stages.findIndex((s) => s.state === 'current');
   const pos = at < 0 ? f.stages.length : at + 1;
   const n = f.nextStep;
-  const nextLine = n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
+  const nextLine = f.closed ? '' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
     : p.total && p.done === p.total ? '<span class="next-word done">All done</span>' : '';
   return `<a class="frow" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
       data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
-    <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${agentsPill(f.agents, f.key)}${failedPill(f.failedChecks)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
-      ${nextLine ? `<div class="meta one">${nextLine}</div>` : ''}${f.agents?.working ? stepLine(f.doing, f.doing?.id) : ''}</span>
-    <span>${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
-      <div class="strip" title="${esc(f.stages.map((s) => `${s.state === 'done' ? '✓' : s.state === 'current' ? '●' : '○'} ${s.label}`).join('  '))}">${f.stages.map((s) => `<i class="${s.state === 'current' && s.final ? 'done' : s.state}"></i>`).join('')}</div>`}</span>
+    <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
+      ${nextLine ? `<div class="meta one">${nextLine}</div>` : ''}${!f.closed && f.agents?.working ? stepLine(f.doing, f.doing?.id) : ''}</span>
+    <span>${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.closed ? 'Closed' : f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
+      <div class="strip" title="${esc(f.stages.map((s) => `${s.state === 'done' ? '✓' : s.state === 'current' && !f.closed ? '●' : '○'} ${s.label}`).join('  '))}">${f.stages.map((s) => `<i class="${s.state === 'current' && f.closed ? '' : s.state === 'current' && s.final ? 'done' : s.state}"></i>`).join('')}</div>`}</span>
     <span title="${p.done} of ${p.total} ${p.unit} done">${!doc && p.total ? `<b class="num">${p.done}/${p.total}</b> <span class="meta">${p.unit}</span><div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div>` : !doc ? '<span class="meta">no tickets yet</span>' : ''}</span>
     <span>${f.needsMe ? `<span class="badge b-needs-me" title="${plural(f.needsMe, 'item')} wait for you">${f.needsMe} for you</span>` : ''}</span>
     <span class="meta num" title="Last activity">${ago(f.lastActivity)}</span>
@@ -233,7 +234,7 @@ function boardView(b) {
   // One row per feature: its name, how many items wait, and the first one.
   const needs = b.needs.map((f) => `<a class="row" href="#/f/${enc(f.key)}?tab=work"><span class="need-name one"><b>${esc(f.title)}</b></span>${count(f.items.length)}
     <span class="txt one">${esc(plain(f.items[0].text))}${f.items.length > 1 ? ` <span class="meta">+ ${f.items.length - 1} more</span>` : ''}</span></a>`).join('');
-  const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['active', 'Active now', b.features.filter((f) => f.active).length],
+  const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['active', 'Active features', b.features.filter((f) => f.active).length],
     ['new', 'Changed', b.features.filter((f) => f.unseen).length], ['stalled', 'Stalled', b.features.filter((f) => f.stalled).length]];
   const live = b.features.filter((f) => !f.closed && !f.finished), closed = b.features.filter((f) => f.closed || f.finished);
   // Only a closed feature leaves the lists. One with all tasks done still has stages to go
@@ -242,7 +243,7 @@ function boardView(b) {
   const block = (title, list) => (list.length ? `<div data-wrap><div class="group">${title}</div><div class="card">${list.map(boardRow).join('')}</div></div>` : '');
   const setup = b.setup && b.setup.state !== 'ok' ? `<div class="card pad amber" id="setup-box"><p><b>Set up first.</b> ${esc(b.setup.text)}</p><p>Run <code>${esc(b.setup.command)}</code> in the Lynceus folder, then restart the tool.</p></div>` : '';
   const noFeatures = b.totals.features || b.planFiles.length ? '' : '<p class="empty" id="no-features">No features yet. Press "New feature ›" to start one.</p>';
-  return `<div class="bar"><h1>Board</h1><span class="spacer"></span><span class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${b.totals.active} active now</span></div>
+  return `<div class="bar"><h1>Board</h1><span class="spacer"></span><span class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</span></div>
   ${setup}
   ${total ? `<section>${head('<span class="badge b-needs-me">!</span> Needs you', total)}<div class="card amber">${needs}</div></section>` : ''}
   <section>${head('Features', '', `${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}<input type="search" id="filter" placeholder="Filter by name (press /)" autocomplete="off">`)}
@@ -724,9 +725,9 @@ function stagePanel(f) {
   }
   const s = f.stages.find((x) => x.id === current.stageOpen);
   if (!s) return '';
-  const stateWord = s.state === 'done' ? 'done' : s.state === 'current' ? 'the stage now' : 'not reached';
+  const stateWord = f.closed ? 'historical pipeline' : s.state === 'done' ? 'done' : s.state === 'current' ? 'the stage now' : 'not reached';
   return `<div class="card pad" style="margin-top:10px"><div class="bar"><b>${esc(s.label)}</b><span class="meta">${stateWord}</span><span class="spacer"></span><button type="button" class="btn small" data-stage="${s.id}">Close</button></div>
-    <p>This stage is done when ${esc(s.rule)}.${s.auto ? ' When that holds, the feature moves to the next stage by itself.' : ''}</p>
+    <p>This stage is done when ${esc(s.rule)}.${s.auto && !f.closed ? ' When that holds, the feature moves to the next stage by itself.' : ''}</p>
     <div class="bar">${s.files.map((r) => `<a href="#" class="btn small" data-doc="${esc(r)}">${esc(docName(r, f.folder))}</a>`).join('') || '<span class="meta">No such file yet.</span>'}</div></div>`;
 }
 
@@ -752,19 +753,20 @@ function featureView(f) {
   const p = f.progress;
   const stageTip = (s) => (s.tab ? `Open ${s.tab === 'plan' ? 'the plan' : s.tab === 'review' ? 'the review rounds' : s.view === 'all' ? 'all tickets and tasks' : 'the open work and its sessions'}` : s.files.length === 1 ? 'Open ' + docName(s.files[0], f.folder) : 'Show what this stage needs');
   return `<div class="bar"><a class="btn small" href="#/">‹ Board</a><span class="meta">${esc(f.repo)}</span><span class="spacer"></span>
-    <button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>
-    ${stageStartButton(f)}${deliverButton(f)}${monitorButton(f)}${offered(f, 'plan') ? `<button type="button" class="btn small${stageStartButton(f) || offered(f, 'deliver') || offered(f, 'monitor') ? '' : ' primary'}" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>` : ''}${obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : ''}
-    ${f.worktree ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : ''}
+    ${f.closed ? '' : `<button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>
+    ${stageStartButton(f)}${deliverButton(f)}${monitorButton(f)}${offered(f, 'plan') ? `<button type="button" class="btn small${stageStartButton(f) || offered(f, 'deliver') || offered(f, 'monitor') ? '' : ' primary'}" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>` : ''}`}
+    ${obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : ''}
+    ${!f.closed && f.worktree ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : ''}
     ${f.home && f.closed ? '<button type="button" class="btn small" data-act="key" data-key="Closed" data-value="" title="Removes the Closed line from the home note">Reopen</button>' : offered(f, 'close') ? '<button type="button" class="btn small" data-stage="_close">Close feature</button>' : ''}</div>
   ${f.homeMissing ? `<p class="meta" style="margin-top:10px">This feature has tickets but no plan note yet. The first change you make here (stage, close, Now / Next, a decision or a task) creates <code>${esc(f.home)}</code>.</p>` : ''}
   ${f.finished && !f.closed ? `<div class="card pad" style="margin-top:12px">${badge('done')} This feature is done: its last stage is reached.${f.stageMoved ? ` It moved from ${esc(f.stageMoved.from)} to ${esc(f.stageMoved.to)} by itself, because every check of ${esc(f.stageMoved.from)} is ticked.` : ''} It is under "Done and closed" on the Board.</div>` : ''}
   ${f.closed ? `<div class="card pad" style="margin-top:12px"><span class="badge b-blocked">Closed</span> This feature was closed on ${esc(f.closed)}. It is off the board lists and no queue runs it.</div>` : ''}
-  ${cleanupCard(f)}
+  ${f.closed ? '' : cleanupCard(f)}
   <div class="bar" style="margin-top:14px"><h1>${esc(f.title)}</h1>${agentsPill(f.agents, f.key)}${failedPill(f.failed.length)}${me(f.needsMe)}</div>
   ${f.agents?.working ? `<div style="margin-top:6px">${stepLine(f.doing, f.doing?.id)}</div>` : ''}
   ${driverBox(f)}
   ${f.failed.length ? `<div class="card pad red" style="margin-top:12px"><div class="label">A check failed</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="Open the session"><span class="txt one"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span><span class="meta">›</span></a>`).join('')}</div>` : ''}
-  ${f.kind === 'doc' ? '' : `<div class="stages">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${nextStageButton(f)}${f.home ? '<button type="button" class="btn small" data-stage="_set" title="Set the stage by hand">Set stage</button>' : ''}</div>${stagePanel(f)}`}
+  ${f.kind === 'doc' ? '' : f.closed ? `<div class="stages" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}` : `<div class="stages">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${f.closed ? '' : nextStageButton(f)}${!f.closed && f.home ? '<button type="button" class="btn small" data-stage="_set" title="Set the stage by hand">Set stage</button>' : ''}</div>${stagePanel(f)}`}
   <div class="progress">${p.total ? `<div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div><b class="num">${p.done} of ${p.total}</b><span class="meta">${p.unit} done</span>` : ''}
     <span class="spacer"></span><span class="meta">Last activity ${ago(f.lastActivity)}</span></div>
   <nav class="tabs">${TABS.map(([id, label]) => `<button type="button" class="tab${id === tab ? ' on' : ''}" data-tab="${id}">${label}${counts[id] ? count(counts[id]) : ''}</button>`).join('')}</nav>
@@ -1198,6 +1200,8 @@ function ntList() {
 }
 
 async function ntAdd() {
+  const button = drawer.querySelector('[data-nt="add"]');
+  if (!button || button.disabled) return;
   const msg = document.getElementById('nt-msg');
   const fail = (t) => { msg.textContent = t; msg.hidden = false; };
   const owner = ntVal('nt-owner'), pick = ntVal('nt-key');
@@ -1208,12 +1212,33 @@ async function ntAdd() {
   if (!owner) return fail('Choose who does the task.');
   if (pick === 'ticket' && !keyRe().test(key)) return fail(keyHint());
   if (owner === 'ai' && (!body.repo || !body.doneWhen)) return fail('An agent task needs a repo and a done when. Fill in both.');
+  const note = document.getElementById('nt-note-label')?.textContent || body.file;
+  const url = current.url, gen = aiCheck.gen;
+  const sameDrawer = () => aiCheck.gen === gen && !drawer.hidden && document.getElementById('nt-msg') === msg;
+  button.disabled = true;
   msg.hidden = true;
-  try { await post('/api/act', body); } catch (e) { return fail(e.message); }
-  drawer.hidden = true;
+  let out;
+  try { out = await post('/api/act', body); } catch (e) {
+    button.disabled = false;
+    if (sameDrawer()) fail(e.message);
+    return;
+  }
   current.text = null;
-  await load(false);
-  toast(`Added to ${document.getElementById('nt-note-label')?.textContent || ntNote}`);
+  // A late save must not close another drawer or repaint under its draft.
+  if (!sameDrawer() || current.url !== url) return;
+  const focus = document.activeElement;
+  const restoreFocus = drawer.contains(focus) || focus === document.body;
+  drawer.hidden = true;
+  if (current.render === boardTasksView && boardTab === 'week' && body.week === 'none') opened.add('bt-backlog');
+  try { await load(false); } catch { /* The write succeeded; a refresh can retry the read. */ }
+  if (aiCheck.gen !== gen || !drawer.hidden || current.url !== url) return;
+  // Restore keyboard access only if the user has not moved focus while loading.
+  if (restoreFocus && (document.activeElement === focus || document.activeElement === document.body)) {
+    const row = [...app.querySelectorAll('[data-tfile]')].find((r) => r.dataset.tfile === (out?.file || body.file) && r.dataset.tline === out?.line);
+    const target = row || app.querySelector('[data-nt="open"]');
+    if (target) { if (row) row.tabIndex = -1; target.focus(); }
+  }
+  toast(`Added to ${note}`);
 }
 
 function ntClick(el) {
@@ -1339,7 +1364,7 @@ function queueView(q) {
       <p class="meta">Checked every ${q.pollSeconds} seconds. "Stop the queue" does not stop the running session; it only starts no new one.</p></div>`;
   } else if (run.status === 'paused') {
     status = `<div class="card pad amber"><div class="bar"><span class="badge b-needs-me">Paused</span><b>${esc(run.title)}</b><span class="meta mono">${esc(homeDir(run.dir))}</span>${run.pausedAt ? `<span class="meta">since ${clock(run.pausedAt)} (${ago(run.pausedAt)})</span>` : ''}<span class="spacer"></span>
-        <button type="button" class="btn" data-queue="resume">${cur ? 'Skip it and continue' : 'Continue'}</button><button type="button" class="btn" data-queue="stop">Stop the queue</button></div>
+        <button type="button" class="btn" data-queue="resume">${run.pauseKind === 'check_failed' ? 'Retry checks and continue' : cur ? 'Skip it and continue' : 'Continue'}</button><button type="button" class="btn" data-queue="stop">Stop the queue</button></div>
       <p style="margin-top:10px">${esc(run.reason)}</p>
       ${run.mergeNote ? `<p class="meta" style="margin-top:8px"><span class="badge b-blocked">conflict</span> ${esc(run.mergeNote)}</p>` : ''}
       ${cur?.mergeable?.length ? `<div class="bar" style="margin-top:8px">${cur.mergeable.map((m) => `<button type="button" class="btn primary" data-merge="${esc(m.branch)}" title="Runs git merge in ${esc(cur.dir)}. On a conflict the merge is undone. Then the repo check runs and the queue goes on.">Merge ${esc(m.branch)} into ${esc(m.into)} and continue</button>`).join('')}</div>` : ''}
@@ -1612,6 +1637,19 @@ function applyFilter() {
   for (const el of app.querySelectorAll('[data-text]')) {
     const chip = current.chip !== 'all' && el.dataset[current.chip] === '0';
     el.hidden = (q && !el.dataset.text.includes(q)) || (only && el.dataset.linked === '1') || (el.dataset.empty === '1' && !empties) || chip;
+  }
+  // Search temporarily opens matching Board groups. Preserve their state across
+  // refreshes and restore it when the search is cleared.
+  for (const [k, wasOpen] of searchOpened) {
+    const group = [...app.querySelectorAll('details[data-k]')].find((d) => d.dataset.k === k);
+    if (group) group.open = wasOpen;
+  }
+  if (!q || current.render !== boardView) searchOpened.clear();
+  else for (const group of app.querySelectorAll('details[data-k]')) {
+    if (!group.querySelector('[data-text]:not([hidden])')) continue;
+    const k = group.dataset.k;
+    if (!searchOpened.has(k)) searchOpened.set(k, opened.has(k));
+    group.open = true;
   }
   // A group with no visible row is noise.
   for (const w of app.querySelectorAll('[data-wrap]')) {
@@ -2511,7 +2549,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('toggle', (e) => {
   const k = e.target.dataset?.k;
-  if (k) e.target.open ? opened.add(k) : opened.delete(k);
+  if (k && !searchOpened.has(k)) e.target.open ? opened.add(k) : opened.delete(k);
 }, true);
 document.addEventListener('change', (e) => {
   if (e.target.id === 'nf-repo') { document.getElementById('nf-repo-other').hidden = e.target.value !== ''; nfRefresh(); }
@@ -2546,9 +2584,24 @@ document.addEventListener('keydown', (e) => {
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
   if (e.key === '/' && !inField && !e.metaKey && !e.ctrlKey && document.getElementById('filter')) { e.preventDefault(); document.getElementById('filter').focus(); }
 });
-window.addEventListener('hashchange', () => { drawer.hidden = true; load(true); });
-
-load(true);
+// A reload can interrupt a pending fetch. A failed navigation must never leave
+// controls from the previous route under the newly selected tab.
+async function navigate() {
+  drawer.hidden = true;
+  const route = location.hash;
+  app.setAttribute('aria-busy', 'true');
+  try {
+    await load(true);
+  } catch (error) {
+    if (location.hash !== route || current.data) return;
+    app.innerHTML = '<div class="card pad amber" role="alert">Could not load this page. <button class="btn small" id="retry-page">Retry</button></div>';
+    document.getElementById('retry-page').onclick = navigate;
+  } finally {
+    if (location.hash === route) app.removeAttribute('aria-busy');
+  }
+}
+window.addEventListener('hashchange', navigate);
+navigate();
 // ---- Claude usage limits -----------------------------------------------------
 
 let usage = null;

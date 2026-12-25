@@ -195,11 +195,10 @@ test('wait answers within 2 s after a queue item ends, and within 2 s after the 
     const paused = await ok('wait', { key: 'app/we', seconds: 60 });
     const pausedAt = Date.now();
     assert.match(paused, /- The queue app\/we paused on "02 Ticket 02": The check of app fails/);
-    // The paused run has a current item: resume skips it, and the hint says so and names the way to keep it.
-    assert.match(paused, /^Next: "02 Ticket 02" is done in the notes, so a skip loses nothing: commit what it left, then queue_op \{"key":"app\/we","op":"resume","scope":"app\/we"\}/m);
+    // A failed check must be retried before the queue can proceed.
+    assert.match(paused, /^Next: fix the failing check, then queue_op \{"key":"app\/we","op":"resume","scope":"app\/we"\}/m);
     assert.doesNotMatch(paused, /fix the cause, then queue_op/);
-    // The item is done and its work is committed: `next` and `wait` would end this pause, as the Queue page does (the test
-    // after this one). A file left uncommitted keeps it.
+    // A failed check remains visible even when the working directory changes.
     fs.writeFileSync(path.join(trees.we, 'left.txt'), 'left by the item\n');
     // Read the run from its file.
     const run = JSON.parse(fs.readFileSync(path.join(root, 'data', 'queue.json'), 'utf8')).runs.find((r) => r.scope === 'app/we');
@@ -212,7 +211,7 @@ test('wait answers within 2 s after a queue item ends, and within 2 s after the 
     assert.match(second, /^Nothing changed for app\/we in 2 s\./);
     assert.ok(Date.now() - t0 >= 2000, `the second wait answered after ${Date.now() - t0} ms`);
     assert.doesNotMatch(second, /just before this call/);
-    assert.match(await ok('next', { key: 'app/we' }), /^Do now: The queue app\/we is paused: The check of app fails.*\. "02 Ticket 02" is done in the notes, so a skip loses nothing: commit what it left, then queue_op /m);
+    assert.match(await ok('next', { key: 'app/we' }), /^Do now: The queue app\/we is paused: The check of app fails.*\. Fix the failing check, then queue_op /m);
   } finally {
     fs.rmSync(failFlag, { force: true });
   }
@@ -329,7 +328,9 @@ test('queue_op resume and force are refused while a usage limit is spent', async
     fs.rmSync(fullFile);
   }
   // With the limit free again: resume runs (and pauses again on the same file).
-  assert.match(await ok('queue_op', { key: 'app/dty', op: 'resume' }), /^The queue app\/dty is resumed/);
+  const reply = await ok('queue_op', { key: 'app/dty', op: 'resume' });
+  assert.match(reply, /Queue app\/dty: (running|paused)/);
+  if (reply.includes('Queue app/dty: paused')) assert.match(reply, /still paused.*\n.*\n.*uncommitted/);
   assert.match(await refused('queue_op', { key: 'app/dty', op: 'force' }), /The queue is not (waiting for another session|running)/);
   await until(async () => (await queue('app/dty')).run.status === 'paused');
   await ok('queue_op', { key: 'app/dty', op: 'stop' });

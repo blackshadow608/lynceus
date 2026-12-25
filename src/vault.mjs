@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config, workflow, today as todayNow } from './config.mjs';
 import { worktreesOf } from './links.mjs';
 import { branchName } from './profile.mjs';
-import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, prFacts, prApproved, prMerged } from './stagegit.mjs';
+import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, verifiedRelease, prFacts, prApproved, prMerged } from './stagegit.mjs';
 import { TASK, fenced, subLines, wordsOf, ownerOf, weekOf, priorityOf, dateOf, leadingKey, isTicketKey } from './markers.mjs';
 
 const readText = (rel) => {
@@ -39,7 +39,10 @@ function headOf(md) {
 // `**Key:** value` lines above the first section: Goal, Status, Stage, ...
 function keyValues(md) {
   const out = [];
-  for (const line of headOf(md).split('\n')) {
+  const lines = headOf(md).split('\n');
+  const code = fenced(lines);
+  for (const [i, line] of lines.entries()) {
+    if (code[i]) continue;
     const m = line.match(/^\*\*([^*]+?):?\*\*:?\s+(.+)$/);
     if (m) out.push({ key: m[1].trim(), value: m[2].trim() });
   }
@@ -240,31 +243,51 @@ function deliveryOf(f, { delivered = false } = {}) {
   return { trees, prs, facts, remote: prs.length > 0 || trees.some((t) => t.remote) };
 }
 
-// The PR step of the Review tab, from the notes and git only (no `gh`): `built` = every ticket (else task) is done,
-// `clean` = the last code review round exists and every comment of it is done (blocked and in progress are open),
+// Shared by the stage rules, direct releases and the PR step. A tickets round is never a code review.
+function reviewFacts(f) {
+  const items = (f.tickets.length ? f.tickets : f.tasks).filter((t) => t.state !== 'cancelled');
+  const last = f.rounds.find((r) => r.kind === 'code');
+  return { items, built: items.length > 0 && items.every((t) => t.state === 'done'),
+    clean: !!last && last.comments.every((c) => c.state === 'done') };
+}
+
+function singleRepo(f) {
+  const own = (repo) => !repo || repo === f.repo;
+  return kvAll(f, 'repo').every((repo) => own(repo.replace(/`/g, '')))
+    && f.worktrees.every((w) => own(w.repo)) && f.rounds.every((r) => own(r.repo))
+    && f.tickets.every((t) => own(t.repo)) && f.tasks.map(taskRepo).every((repo) => own(repo) || repo === 'none');
+}
+
+// The PR step of the Review tab, from the notes and git only (no `gh`):
 // `remote` = the feature's repo (or one of its worktrees) has a remote, or the note has a `**PR:**` line,
 // `urls` = the PR links of the `**PR:**` lines.
 export function prStepOf(f) {
-  const live = (list) => list.filter((t) => t.state !== 'cancelled');
-  const items = f.tickets.length ? live(f.tickets) : live(f.tasks);
-  const last = f.rounds.find((r) => r.kind === 'code');
+  const { built, clean } = reviewFacts(f);
   const lines = kvAll(f, 'pr');
   const urls = [...new Set(lines.flatMap((t) => t.match(new RegExp(PR_URL.source, 'g')) || []))];
   const remote = lines.length > 0 || [f.repo, ...f.worktrees.map((w) => w.repo)].some((r) => r && hasRemote(mainOf(r)));
-  return { built: items.length > 0 && items.every((t) => t.state === 'done'), clean: !!last && last.comments.every((c) => c.state === 'done'), remote, urls };
+  return { built, clean, remote, urls };
 }
 
 // The rules a stage can name in `workflow.json` (`done`). Each reads the notes and git; none reads a `deploy.md`.
 function stagesOf(f) {
-  const live = (list) => list.filter((t) => t.state !== 'cancelled').map((t) => t.state);
-  const items = f.tickets.length ? live(f.tickets) : live(f.tasks);
+  const { items, built, clean } = reviewFacts(f);
   const local = f.docs.map((d) => (f.folder ? d.rel.slice(f.folder.length + 1) : path.basename(d.rel)));
-  let delivery = null;
-  const dl = () => (delivery ||= deliveryOf(f, { delivered: monitoredOk || closedNote }));
   // Only a feature has a worktree and a PR; a project or a plan file has none.
   const isFeature = f.kind === 'feature';
   const closedNote = kvAll(f, 'closed').some(Boolean);
   const monitoredOk = /^\d{4}-\d{2}-\d{2}\s+ok\b/i.test(kvAll(f, 'monitored').at(-1) || '');
+  const evidence = kvAll(f, 'delivery');
+  const direct = isFeature && !kvAll(f, 'pr').length && evidence.some((line) => /^direct\b/i.test(line));
+  const defs = workflow().stages;
+  const said = f.kv.find((k) => /^stage$/i.test(k.key))?.value.toLowerCase();
+  // A stage can also be named by an old word (`aliases`): `**Stage:** Review` is Build and review.
+  const explicit = said ? defs.findIndex((s) => [s.id, s.label.toLowerCase(), ...(s.aliases || [])].some((w) => said.startsWith(w))) : -1;
+  const checkDirect = direct && explicit < 0 && !closedNote && built && clean;
+  const release = checkDirect && evidence.length === 1 && singleRepo(f) ? verifiedRelease(mainOf(f.repo), evidence[0]) : null;
+  let delivery = null;
+  // An old monitor result must not hide a withdrawn release when the worktree is gone.
+  const dl = () => (delivery ||= deliveryOf(f, { delivered: (monitoredOk && !direct) || closedNote }));
   const test = (rule) => {
     // A closed feature asks no PR and no git: what it needed is held, so its stage can reach Done.
     if (closedNote && isFeature && (rule === 'reviewed' || rule === 'delivered')) return true;
@@ -283,21 +306,20 @@ function stagesOf(f) {
         || kvAll(f, 'approach').some(Boolean) || f.decisions.length > 0;
     }
     if (rule === 'hasTickets') return items.length > 0;
-    if (rule === 'allTicketsDone') return items.length > 0 && items.every((s) => s === 'done');
+    if (rule === 'allTicketsDone') return built;
     // Build and review: every ticket done, the last review round has no open comment, and a PR (a repo with a
     // remote, or any `**PR:**` line) is written down and approved. A tickets round is no code review.
     if (rule === 'reviewed') {
-      if (!(items.length > 0 && items.every((s) => s === 'done'))) return false;
-      const last = f.rounds.find((r) => r.kind === 'code');
-      if (!last || last.comments.some((c) => c.state !== 'done')) return false;
-      if (!isFeature) return true;
+      if (!built || !clean) return false;
+      if (!isFeature || release) return true;
       const d = dl();
       return !d.remote || (d.prs.length > 0 && d.prs.every((p) => prApproved(d.facts(p))));
     }
     // Deliver: a local repo, the feature branch is in the branch of the main checkout; a repo with a remote, every PR is merged.
     if (rule === 'delivered') {
-      if (!isFeature) return true;
+      if (!isFeature || release) return true;
       const d = dl();
+      if (direct && !d.trees.length) return false;
       if (d.remote && !(d.prs.length > 0 && d.prs.every((p) => prMerged(d.facts(p))))) return false;
       return d.trees.filter((t) => !t.remote).every((t) => t.branch && isGitMain(t.main) && branchDelivered(t.main, t.branch));
     }
@@ -313,10 +335,6 @@ function stagesOf(f) {
     }
     return false; // `end`: the last stage has nothing after it
   };
-  const defs = workflow().stages;
-  const said = f.kv.find((k) => /^stage$/i.test(k.key))?.value.toLowerCase();
-  // A stage can also be named by an old word (`aliases`): `**Stage:** Review` is Build and review.
-  const explicit = said ? defs.findIndex((s) => [s.id, s.label.toLowerCase(), ...(s.aliases || [])].some((w) => said.startsWith(w))) : -1;
   let stages;
   let ahead = [];
   let moved = null;
@@ -345,7 +363,10 @@ function stagesOf(f) {
     closed: 'the home note has a **Closed:** line',
     end: 'this is the last stage',
   };
-  const built = items.length > 0 && items.every((x) => x === 'done');
+  if (release) {
+    RULES.reviewed = 'work is complete and the last code review has no open comments';
+    RULES.delivered = `Git confirms direct release ${release.tag} at ${release.commit} on main`;
+  }
   stages.forEach((s, i) => {
     const rule = defs[i].done;
     const globs = /^(file|checks):/.test(rule) ? rule.slice(rule.indexOf(':') + 1).split('|') : [];
@@ -364,7 +385,8 @@ function stagesOf(f) {
     s.files = rule === 'reviewed' ? f.rounds.map((r) => r.rel).reverse() : f.docs.filter((d, j) => globs.some((g) => globRe(g).test(local[j]))).map((d) => d.rel);
   });
   const now = stages.find((s) => s.state === 'current');
-  return { stages, ahead, moved, source: explicit >= 0 ? 'note' : 'files', current: now?.label || 'Done', finished: !now || now.final };
+  const unverified = checkDirect && !release && (now?.id === 'build' || now?.id === 'deliver');
+  return { stages, ahead, moved, release, unverified, source: explicit >= 0 ? 'note' : 'files', current: now?.label || 'Done', finished: !now || now.final };
 }
 
 // ---- review rounds -----------------------------------------------------------

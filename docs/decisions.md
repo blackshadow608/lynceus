@@ -47,3 +47,9 @@ The decision log of the tool, newest at the end. One line each: `- YYYY-MM-DD wh
 ## 2026-12-25 — Model choices for interactive work
 
 A manual Codex choice applies to the matching revision in the form and MCP. Otherwise explicit note settings win. A legacy model or effort without a provider belongs to Claude. Only unconfigured work adopts an automatic Codex recommendation. This keeps older notes runnable and lets a user opt into Codex for a specific item. The queue retains its Claude picks because its supervision and recovery still depend on the Claude runner.
+
+- 2026-12-25 A single-repo feature can record a direct release with one `**Delivery:** direct <tag> <commit>` line, verified against local Git and the tagged package version — why: a direct release has no PR to merge, while work, code review and monitoring still need their own evidence.
+
+- 2026-12-25 Preserve failed checks until a successful retry and display the same recovery action in MCP and the queue — why: a clean checkout does not prove a check passed.
+- 2026-12-25 Validate a submitted task line before provider dispatch and lock the Add task button until the response arrives — why: a stale or repeated request can start obsolete work or create duplicate entries.
+- 2026-12-25 Distinguish active session counts from active feature counts and show Closed on archived rows — why: one feature can have several sessions, and a historical stage does not mean work is active.

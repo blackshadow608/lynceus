@@ -54,6 +54,37 @@ export function branchDelivered(main, branch) {
   return value;
 }
 
+// A direct release is evidence about the tagged commit, independent of the checked-out
+// branch or files. Re-read both refs on every scan so a rollback takes effect at once.
+const releases = new Map();
+export function verifiedRelease(main, evidence) {
+  const match = /^direct (v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)) ([0-9a-f]{40}(?:[0-9a-f]{24})?)$/.exec(evidence);
+  if (!match || !isGitMain(main)) return null;
+  const [, tag, commit] = match;
+  const tagRef = `refs/tags/${tag}`;
+  const git = (...args) => execFileSync('git', ['--git-dir=.git', '--no-replace-objects', ...args], {
+    cwd: main, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+  }).trim();
+  try {
+    const refs = git('for-each-ref', '--format=%(refname) %(objectname)', tagRef, 'refs/remotes/origin/main', 'refs/heads/main');
+    const ids = new Map(refs.split('\n').map((line) => line.split(' ')));
+    const target = ids.get(tagRef);
+    const tip = ids.get('refs/remotes/origin/main') || ids.get('refs/heads/main');
+    if (!target || !tip) return null;
+    const key = `${main}\0${tag}`;
+    const hit = releases.get(key);
+    if (hit?.target === target && hit.tip === tip && Date.now() - hit.at < GIT_TTL_MS) {
+      return hit.commit === commit ? { tag, commit } : null;
+    }
+    if (git('rev-parse', '--verify', `${target}^{commit}`) !== commit) return null;
+    git('merge-base', '--is-ancestor', commit, tip);
+    if (JSON.parse(git('cat-file', 'blob', `${commit}:package.json`)).version !== tag.slice(1)) return null;
+    releases.set(key, { target, tip, commit, at: Date.now() });
+    return { tag, commit };
+  } catch { return null; } // Missing history, malformed manifest, unavailable git or timeout.
+}
+
 // ---- pull requests ------------------------------------------------------------------
 
 const prs = new Map(); // url → { state, reviewDecision, at } | { error, at }
@@ -140,6 +171,6 @@ export const prApproved = (f) => f?.state === 'MERGED' || (f?.state === 'OPEN' &
 // For a test: wait for the asks that run now, or forget every cached fact.
 export const settle = () => Promise.all([...pending]);
 export function forget() {
-  gitCache.clear(); prs.clear(); asked.clear(); running.clear();
+  gitCache.clear(); releases.clear(); prs.clear(); asked.clear(); running.clear();
   loaded = false;
 }

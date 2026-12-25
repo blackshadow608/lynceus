@@ -40,6 +40,10 @@ import { limitSpent } from './usage.mjs';
 // Each run keeps its own scope, log, place marks, pause and "Continue". See `runs.mjs`.
 const FILE = path.join(config.dataDir, 'queue.json');
 const runs = readRuns(FILE);
+// Older saved runs have only the pause reason. Recognise the reason written by gate().
+for (const s of runs) {
+  if (s.status === 'paused' && !s.pauseKind && /^The check of .* fails after "/.test(s.reason || '')) s.pauseKind = 'check_failed';
+}
 const save = () => writeRuns(FILE, runs);
 const runOf = (scope) => runs.find((r) => r.scope === scope);
 // Several ticks may not work on one run at once.
@@ -194,7 +198,9 @@ function result(s, cur) {
 function stop(s, status, reason, kind) {
   const sessionId = s.current?.sessionId;
   if (kind) ended(sessionId, kind, reason);
-  Object.assign(s, { status, reason, waiting: null, current: status === 'paused' ? s.current : null, left: status === 'idle' ? 0 : s.left, pausedAt: status === 'paused' ? new Date().toISOString() : null });
+  // A failed check still needs verification if a retry encounters dirty work or a branch problem first.
+  const pauseKind = status === 'paused' ? (s.pauseKind === 'check_failed' ? s.pauseKind : kind || null) : null;
+  Object.assign(s, { status, reason, pauseKind, waiting: null, current: status === 'paused' ? s.current : null, left: status === 'idle' ? 0 : s.left, pausedAt: status === 'paused' ? new Date().toISOString() : null });
   say(s, reason, sessionId);
 }
 
@@ -203,7 +209,7 @@ function stop(s, status, reason, kind) {
 // over: the queue stops and says so. It starts nothing by itself.
 async function clearStalePause(s) {
   const cur = s.current;
-  if (s.status !== 'paused' || !cur) return;
+  if (s.status !== 'paused' || !cur || s.pauseKind === 'check_failed' || busy.has(s)) return;
   if (!result(s, cur).done) return;
   if (cur.git && cur.dir) {
     // Files the item left uncommitted are the work that is not in the folder yet: the pause holds until they are committed.
@@ -222,6 +228,8 @@ async function clearStalePause(s) {
       if (!own || left.some((b) => own.has(b))) return;
     }
   }
+  // A button may have resumed or stopped the run while the git commands were in flight.
+  if (s.status !== 'paused' || s.current !== cur || s.pauseKind === 'check_failed' || busy.has(s)) return;
   stop(s, 'idle', `"${cur.label.slice(0, 120)}" was finished and its work merged while the queue was paused. The queue stopped. Nothing was started; press Run to go on.`, 'by_hand');
 }
 function wait(s, reason) {
@@ -317,6 +325,21 @@ function finish(s, cur, res) {
   return true;
 }
 
+// Complete a paused item through the same gate as a running item. The caller holds busy
+// and leaves the run paused until the gate succeeds, including if the tool restarts mid-check.
+async function finishPaused(s, cur) {
+  const problem = await gate(cur);
+  if (s.status !== 'paused' || s.current !== cur) return false;
+  if (problem) { stop(s, 'paused', problem.text, problem.kind); return false; }
+  const res = result(s, cur);
+  if (s.pauseKind === 'check_failed' && !res.done) {
+    stop(s, 'paused', `"${cur.label}" must be done in the notes before the queue can go on.`, 'paused');
+    return false;
+  }
+  Object.assign(s, { status: 'running', reason: null, waiting: null, pausedAt: null, pauseKind: null, mergeNote: null });
+  return finish(s, cur, res);
+}
+
 // The user merges a branch the item left behind into the work branch, from the paused box.
 // A conflict is undone with `git merge --abort`. The queue never merges into main.
 async function mergeBranch(s, branch) {
@@ -344,10 +367,7 @@ async function mergeBranch(s, branch) {
     }
     s.mergeNote = null;
     say(s, `Merged ${branch} into ${here} (commit ${before} → ${(await repoState(cur.dir)).head}).`, cur.sessionId);
-    const problem = await gate(cur);
-    if (problem) { stop(s, 'paused', problem.text, problem.kind); return; }
-    Object.assign(s, { status: 'running', reason: null, waiting: null, pausedAt: null });
-    if (!finish(s, cur, result(s, cur))) return;
+    if (s.status !== 'paused' || s.current !== cur || !await finishPaused(s, cur)) return;
   } finally {
     busy.delete(s);
     save();
@@ -387,6 +407,7 @@ async function tick(s) {
       return stop(s, 'paused', `The session stopped, but "${cur.label}" is not done in the notes.${said ? ` Its last message: "${said.slice(0, 220)}"` : ' It may be waiting for you.'} In a terminal: claude attach ${cur.sessionId}`, 'paused');
     }
     const problem = await gate(cur);
+    if (s.status !== 'running' || s.current !== cur) return;
     if (problem) return stop(s, 'paused', problem.text, problem.kind);
     if (finish(s, cur, res)) await startNext(s);
   } finally {
@@ -399,13 +420,14 @@ setInterval(() => { for (const s of runs) tick(s).catch((e) => stop(s, 'paused',
 // Where each open item of a running queue stands, in the order `startNext` takes them.
 // `places[id]` = { code: 'now' | 'next' | 'line' | 'out', n, why }. 'line' carries its number (next = 1).
 // `will` = items the run still takes (the running one counts), `past` = ready items beyond the count.
-// A paused item does not use a count: "Continue" skips it. Null when no queue runs for this scope.
+// A paused item normally uses no count: "Continue" skips it. A failed check must still be finished.
 export function planOf(scope) {
   const s = runOf(scope);
   if (!s || !isActive(s)) return null;
   const { items } = itemsOf(s.scope);
   const cur = s.current;
-  let slots = s.left - (cur && s.status === 'running' ? 1 : 0);
+  const counts = cur && (s.status === 'running' || s.pauseKind === 'check_failed');
+  let slots = s.left - (counts ? 1 : 0);
   const places = {};
   if (cur) places[cur.id] = { code: 'now', paused: s.status === 'paused', research: cur.phase === 'research' };
   // Numbered in the order the run takes them: a ticket that waits for tickets of this run comes after them.
@@ -418,7 +440,7 @@ export function planOf(scope) {
     if (i.done || places[i.id]) continue;
     places[i.id] = { code: 'out', why: s.skipped.includes(i.id) ? 'skipped' : `not ready${i.why ? `: ${i.why}` : ''}` };
   }
-  return { scope: s.scope, dir: s.dir, status: s.status, title: s.title, left: s.left, will: n + (cur && s.status === 'running' ? 1 : 0), line: n, past, places };
+  return { scope: s.scope, dir: s.dir, status: s.status, title: s.title, left: s.left, will: n + (counts ? 1 : 0), line: n, past, places };
 }
 
 // The plan of every queue that runs or is paused.
@@ -435,7 +457,7 @@ export async function clearStalePauses(key) {
   for (const sc of scopesOf(key)) { const s = runOf(sc); if (s) await clearStalePause(s); }
 }
 
-const summary = (s) => ({ pausedAt: s.pausedAt || null, mcp: !!s.mcp, usagePause: !!s.usagePause, status: s.status, scope: s.scope, dir: s.dir, title: s.title, left: s.left, reason: s.reason, waiting: s.waiting, mergeNote: s.mergeNote || null, current: s.current && { id: s.current.id, label: s.current.label, done: s.status === 'paused' && result(s, s.current).done, sessionId: s.current.sessionId, run: s.current.run || null, mergeable: s.current.mergeable || [] } });
+const summary = (s) => ({ pausedAt: s.pausedAt || null, pauseKind: s.pauseKind || null, mcp: !!s.mcp, usagePause: !!s.usagePause, status: s.status, scope: s.scope, dir: s.dir, title: s.title, left: s.left, reason: s.reason, waiting: s.waiting, mergeNote: s.mergeNote || null, current: s.current && { id: s.current.id, label: s.current.label, done: s.status === 'paused' && result(s, s.current).done, sessionId: s.current.sessionId, run: s.current.run || null, mergeable: s.current.mergeable || [] } });
 
 // Every run that is running or paused, for pages that are not the queue page itself.
 export const runInfo = () => runs.filter(isActive).map(summary);
@@ -477,7 +499,7 @@ export async function queueOp({ op, count, scope, branch }, { mcp = false } = {}
     const n = Math.max(1, Math.min(50, Number(count) || 1));
     if (n > 1 && !(await repoState(first.dir)).git) throw new Error(`${first.dir} has no git. Without git the tool cannot save a checkpoint between items, so it runs one item per run: press "Run the next item".`);
     const s = begin(runs, scope, first.dir);
-    Object.assign(s, { status: 'running', scope, dir: first.dir, title, left: n, current: null, skipped: [], ignored: [], reason: null, waiting: null, pausedAt: null, mergeNote: null, mcp, usagePause: false });
+    Object.assign(s, { status: 'running', scope, dir: first.dir, title, left: n, current: null, skipped: [], ignored: [], reason: null, waiting: null, pausedAt: null, pauseKind: null, mergeNote: null, mcp, usagePause: false });
     say(s, `Queue started${mcp ? ' through MCP' : ''}: ${title}, ${n} item${n === 1 ? '' : 's'} in ${first.dir}.`);
     tick(s);
     return queueView(scope);
@@ -485,11 +507,24 @@ export async function queueOp({ op, count, scope, branch }, { mcp = false } = {}
   const s = runOf(scope);
   if (!s || !isActive(s)) throw new Error('The queue is not running.');
   if (op === 'resume') {
-    // The paused item stays as it is; the queue goes on with the next one.
     if (s.status !== 'paused') throw new Error('The queue is not paused.');
+    if (busy.has(s)) throw new Error('The queue is busy. Try again in a moment.');
+    if (s.pauseKind === 'check_failed' && s.current) {
+      busy.add(s);
+      let next;
+      try {
+        next = await finishPaused(s, s.current);
+      } finally {
+        busy.delete(s);
+        save();
+      }
+      if (next) tick(s);
+      return queueView(scope);
+    }
+    // Other paused items stay as they are; the queue goes on with the next one.
     if (s.current) { s.skipped.push(s.current.id); ended(s.current.sessionId, 'skipped'); }
     // The user's "Continue" on a usage pause says: go on with paid credits. Any other "Continue" keeps the mark.
-    Object.assign(s, { status: 'running', current: null, reason: null, mergeNote: null, mcp: !!s.mcp && (mcp || !s.usagePause), usagePause: false });
+    Object.assign(s, { status: 'running', current: null, reason: null, pausedAt: null, pauseKind: null, mergeNote: null, mcp: !!s.mcp && (mcp || !s.usagePause), usagePause: false });
     say(s, 'Queue resumed with the next item.');
     tick(s);
   } else if (op === 'merge') {
