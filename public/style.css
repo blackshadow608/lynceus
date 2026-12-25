@@ -72,7 +72,7 @@ main { max-width: 980px; margin: 0 auto; padding: 26px 24px 100px; }
 section { margin-top: 30px; }
 .sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
 .sec-head h2 { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
-.bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; position: relative; }
 .spacer { flex: 1; }
 
 /* state: a word in a box, never colour alone */
@@ -116,6 +116,10 @@ a.row:hover { background: var(--wash); text-decoration: none; }
 a.row::after { content: "›"; color: var(--meta); font-size: 18px; line-height: 1; flex: none; }
 a.row:hover::after { color: var(--ink); }
 .row .txt { flex: 1; min-width: 0; }
+/* A failure's own words matter more than a tidy single line: wrap instead of truncating. */
+.row .txt.wrap { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.red .row:has(.txt.wrap) { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+.red .row:has(.txt.wrap) .meta.num, .red .row:has(.txt.wrap)::after { align-self: center; }
 .plugin-why { padding: 0 14px 10px; font-size: 13px; color: var(--meta); overflow-wrap: anywhere; }
 .plugin-why.bad { color: var(--red); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); flex: none; margin-left: 6px; vertical-align: middle; }
@@ -154,6 +158,14 @@ a.frow:hover { background: var(--wash); text-decoration: none; }
 .amber .count { background: rgba(128, 128, 128, 0.3); color: inherit; }
 
 /* feature header */
+/* The rarer toolbar actions (estimate, Obsidian, worktree, set stage, close) sit behind one "⋯ More" menu, a
+   dropdown under the button, so they never push "Close feature" into an orphan line when the bar wraps. It is
+   anchored to the whole toolbar .bar (always positioned, see above), not to this <details>, so it still lands
+   at the bar's own right edge when the "More" button has wrapped onto its own line. */
+.bar > details.more { margin-top: 0; }
+.bar > details.more > summary { margin-top: 0; }
+.bar > details.more > .menu-body { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; flex-direction: column; align-items: stretch; gap: 4px; min-width: 190px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.18); padding: 6px; }
+.bar > details.more > .menu-body > * { justify-content: flex-start; }
 .stages { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 16px; }
 .stage { border: 1px solid var(--line-strong); background: var(--raised); border-radius: 8px; padding: 6px 14px; font-weight: 600; font-size: 13px; color: var(--meta); display: inline-flex; gap: 6px; align-items: center; }
 .stage:hover { border-color: var(--ink); color: var(--ink); }
@@ -283,6 +295,9 @@ body:has(#drawer:not([hidden]))::after { content: ""; position: fixed; inset: 0;
   .frow::after { grid-column: 3; grid-row: 1 / 3; }
   .frow > :nth-child(3), .frow > :nth-child(5) { display: none; }
   .stp .body { padding-left: 14px; }
+  /* A giant, wrapping row of stage pills reads worse than one compact strip you scroll sideways. */
+  .stages { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; margin-right: -4px; }
+  .stage { padding: 5px 10px; font-size: 12px; flex: none; }
 }
 
 /* forms and feedback */

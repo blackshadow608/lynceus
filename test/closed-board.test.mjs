@@ -55,7 +55,7 @@ test('closed feature keeps historical stages and hides the estimate action', () 
     offered: (_, name) => name === 'worktree_remove', stageStartButton: () => '', deliverButton: () => '',
     monitorButton: () => '', cleanupCard: () => '', driverBox: () => '',
     agentsPill: () => '', failedPill: () => '', me: () => '', featureTab: () => '',
-    stagePanel: () => '', count: () => '',
+    stagePanel: () => '', count: () => '', more: (key, label, body) => body,
   };
   const view = runInNewContext('(' + section('function featureView(', '\n// ---- session ') + ')', local);
   const html = view({ title: 'Example', repo: 'repo', home: 'example.md', vaultName: 'vault',
