@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readDoc, taskRunInput } from './vault.mjs';
 import { estimateRuns, savedEstimate, saveChoice } from './codex-estimates.mjs';
+import { TASK } from './markers.mjs';
 import { startRun } from '../public/provider.js';
 
 export const revisionOf = (item) => createHash('sha256').update(item.text).digest('hex');
@@ -24,12 +25,49 @@ function taskText(t) {
   return t.doneWhen && !sub.some((s) => s.key === 'done when') ? `${text}\ndone when: ${t.doneWhen}` : text;
 }
 
+const withoutDoneDate = (text) => text.replace(/\s+✅\uFE0F?\s*\d{4}-\d{2}-\d{2}(?=\s*$)/u, '').trimEnd();
+
+function ticketScope(t, sections) {
+  const requirements = sections.filter((s) => /^(acceptance|done when|requirements|scope|goal|description)\b/i.test(s));
+  return [`Ticket: ${t.num || ''} ${t.title || t.rel}`, ...requirements].join('\n')
+    .split('\n').map((line) => {
+      const box = line.match(TASK);
+      return box && /^[ xX/]$/.test(box[2]) ? `${box[1]}] ${withoutDoneDate(box[4])}` : line;
+    }).join('\n');
+}
+
+// Review covers the entire feature, including completed work. Status, dates, session
+// activity and ticket-review rounds are not evidence of a change to the implemented code.
+function reviewEvidence(f, tickets, tasks, documents) {
+  const results = tickets.flatMap((t) => {
+    const sections = documents.get(t).filter((s) => /^result\b/i.test(s));
+    return sections.length ? [`Ticket ${t.num || t.title || t.rel}: ${sections.join('\n')}`] : [];
+  });
+  for (const t of tasks) {
+    for (const s of t.sub || []) if (s.key === 'result') results.push(`Task ${taskLabel(t)}: ${s.value}`);
+  }
+  const rounds = (f.review?.rounds || f.rounds || []).filter((r) => r.kind !== 'tickets').map((r) => ({
+    round: r.n, repo: r.repo || f.repo,
+    findings: [...(r.comments || []), ...(r.dropped || [])].map((c) => ({
+      finding: withoutDoneDate(c.text || c.line?.match(TASK)?.[4] || c.label || ''),
+      resolution: c.state === 'done' ? 'fixed' : c.state === 'cancelled' ? 'dropped' : 'open',
+      result: c.result ?? c.sub?.find((s) => s.key === 'result')?.value ?? null,
+      dropReason: c.state === 'cancelled' ? c.blockedWhy || null : null,
+    })),
+  }));
+  return [
+    results.length && `Implementation results:\n${results.join('\n')}`,
+    rounds.length && `Code review findings and fix evidence:\n${JSON.stringify(rounds)}`,
+  ].filter(Boolean).join('\n\n');
+}
+
 // Entries describe both the item sent to the estimator and its matching start form.
 // The same text is used on reads and writes, regardless of folder, queue readiness or offer status.
 function entriesOf(f) {
   if (f.closed) return [];
   const tickets = f.tickets || [];
   const tasks = f.tasks || [];
+  const documents = new Map(tickets.map((t) => [t, (t.rel && readDoc(t.rel) || '').split(/^## +/m)]));
   const featureText = [
     `Feature: ${f.title || f.key || 'Untitled feature'}`,
     f.repo && `Repository: ${f.repo}`,
@@ -57,18 +95,24 @@ function entriesOf(f) {
       item: { id: `task:${JSON.stringify([t.file, taskLabel(t), occurrence])}`, text: `${featureText}\n\n${taskText(t)}` },
     });
   });
+  const reviewTickets = tickets.filter((t) => t.state !== 'cancelled');
+  const reviewTasks = tasks.filter((t) => t.state !== 'cancelled');
+  const ticketRequirements = reviewTickets.map((t) => ticketScope(t, documents.get(t)));
   const scope = [
-    ...tickets.filter((t) => t.state !== 'cancelled').map((t) => {
-      const sections = (t.rel && readDoc(t.rel) || '').split(/^## +/m);
-      const requirements = sections.filter((s) => /^(acceptance|done when|requirements|scope|goal|description)\b/i.test(s));
-      return [`Ticket: ${t.num || ''} ${t.title || t.rel}`, ...requirements].join('\n').replace(/\[[ xX]\]/g, '[]');
-    }),
+    ...ticketRequirements,
     ...tasks.filter((t) => !completed(t)).map(taskText),
   ].join('\n');
   for (const [step, objective] of Object.entries(OBJECTIVES)) {
     if (f.kind && f.kind !== 'feature' && ['ticket_review', 'cleanup'].includes(step)) continue;
-    const text = [featureText, `Objective: ${objective}`, scope].filter(Boolean).join('\n\n');
-    entries.push({ step, item: { id: `stage:${step}`, text } });
+    const stageScope = step === 'review' ? [...ticketRequirements, ...reviewTasks.map(taskText)].join('\n') : scope;
+    const text = [featureText, `Objective: ${objective}`, stageScope].filter(Boolean).join('\n\n');
+    const item = { id: `stage:${step}`, text };
+    if (step === 'review') {
+      const evidence = reviewEvidence(f, reviewTickets, reviewTasks, documents);
+      item.choiceText = text;
+      if (evidence) item.text += `\n\n${evidence}`;
+    }
+    entries.push({ step, item });
   }
   return entries;
 }
