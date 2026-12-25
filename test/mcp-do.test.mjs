@@ -23,6 +23,12 @@ const state = path.join(root, 'state.json');
 // The stub plugin (`test/fixtures/plugins/stub`) for `job plugin_run`.
 const plugins = path.join(root, 'plugins');
 fs.cpSync(path.join(here, 'fixtures/plugins'), plugins, { recursive: true });
+// The manual job must be the first writer, even if the server boots at
+// 23:59, the fixture's daily slot. Cover that slot in the scratch cache.
+const slot = new Date();
+slot.setHours(23, 59, 0, 0);
+fs.mkdirSync(path.join(root, 'data/plugins'), { recursive: true });
+fs.writeFileSync(path.join(root, 'data/plugins/stub.json'), JSON.stringify({ lastGoodAt: slot.toISOString(), runs: [] }));
 const put = (rel, text) => {
   fs.mkdirSync(path.dirname(path.join(vault, rel)), { recursive: true });
   fs.writeFileSync(path.join(vault, rel), text);
@@ -458,4 +464,5 @@ test('job plugin_run: the job schema has "plugin"; the stub plugin runs and puts
   assert.match(fs.readFileSync(note, 'utf8'), /^- \[ \] First task #me \^stub-1$/m);
   const stateFile = path.join(root, 'data/plugins/stub.json');
   assert.ok(await until(() => fs.existsSync(stateFile) && JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0]?.ok === true), 'the run was not written down');
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].by, 'click');
 });
