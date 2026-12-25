@@ -174,6 +174,17 @@ test('CLI: a clean folder exits 0 and prints "ok", with no side effect', () => {
   assert.equal(fs.existsSync(data), false);
 });
 
+test('CLI: a relative folder argument resolves against INIT_CWD (the shell\'s folder), not the package root', () => {
+  // `npm run` sets the process cwd to the package root (`repoRoot` here); `INIT_CWD` is the folder `npm` was called from.
+  const dir = folder('cli-relative', { note: 'Tasks/plugins/cli-relative.md' });
+  const out = execFileSync(process.execPath, [path.join(repoRoot, 'scripts/plugin-check.mjs'), path.basename(dir)], {
+    cwd: repoRoot,
+    env: { ...process.env, ...SCRATCH_ENV, INIT_CWD: path.dirname(dir) },
+    stdio: 'pipe',
+  }).toString();
+  assert.match(out, /: ok\s*$/);
+});
+
 test('CLI: a bad folder exits non-zero and lists each problem on stderr, with no side effect', () => {
   const dir = folder('cli-bad', { note: 'Tasks/plugins/cli-bad.md', schedule: '9:00' });
   let err;

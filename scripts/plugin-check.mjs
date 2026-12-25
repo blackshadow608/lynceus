@@ -8,7 +8,9 @@ if (!arg) {
   process.exit(1);
 }
 
-const dir = path.resolve(arg);
+// `npm run` sets the process cwd to the package root; `INIT_CWD` is the folder the user ran it from, so a relative
+// argument resolves against the shell's working folder, not the repo root.
+const dir = path.resolve(process.env.INIT_CWD || process.cwd(), arg);
 const { ok, errors } = checkPlugin(dir);
 if (ok) {
   console.log(`${dir}: ok`);
