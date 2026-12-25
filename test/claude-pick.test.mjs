@@ -129,3 +129,12 @@ test('concurrent requests for the same ticket share one paid pick', async () => 
   }
   assert.equal(calls().length, before + 1);
 });
+
+test('automatic Haiku picks omit unsupported effort in the worker and form', async () => {
+  const { startRun } = await import('../public/provider.js');
+  answer('haiku','low');
+  const picked = await runNow({text:'Correct one literal in the widget caption',note:{}});
+  assert.equal(picked.model,'haiku');
+  assert.equal(picked.effort,'');
+  assert.equal(startRun('ticket', picked, runConf()).effort,'');
+});

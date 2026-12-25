@@ -120,7 +120,10 @@ export function runOf({ text, note }, { build = false } = {}) {
   const got = hash && getPick(hash);
   if (hash && !got && build && !failedWhy(hash)) pick(hash, text, conf);
   const base = got || conf;
-  const model = n.model || base.model, effort = n.effort || base.effort;
+  const model = n.model || base.model;
+  // Claude Code does not advertise effort control for Haiku 4.5. Never infer
+  // a flag for it from the picker's shared schema. Keep explicit note choices.
+  const effort = n.effort || (model === 'haiku' ? '' : base.effort);
   const part = n.model ? 'model set in the note, effort ' : n.effort ? 'effort set in the note, model ' : '';
   if (got) return { model, effort, source: part ? 'note' : 'picked', how: `${part}picked by ${got.picker}${got.why ? `: ${got.why}` : ''}${ignored}`, why: got.why };
   const reason = !conf.picker ? 'the picker is off (workflow.json run.picker)' : busy.has(hash) ? `${conf.picker} is still picking`

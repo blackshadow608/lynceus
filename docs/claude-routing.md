@@ -44,6 +44,7 @@ configured picker through `askJson` with the existing $0.10 budget, timeout,
 shared queue, in-flight deduplication and failure backoff. Prompt version 4
 invalidates earlier cached rubric answers once per distinct task/configuration.
 The response must use an allowed model and low, medium, high or xhigh effort.
+Automatic Haiku launches omit the effort flag because Haiku 4.5 does not advertise that control. Use aliases to follow the local [Claude Code model configuration](https://code.claude.com/docs/en/model-config). Account availability and resolved versions vary.
 
 Run the isolated tests with `node --test test/claude-pick.test.mjs`. They use a
 temporary CLI stub and scratch SQLite data, with no paid calls or live services.

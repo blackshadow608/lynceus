@@ -8,7 +8,7 @@ export function startRun(kind, run, rd, selected = null, estimate = null) {
   const stage = rd?.stages?.[kind];
   if (stage) return { provider, model: run?.model || stage.model, effort: run?.effort || stage.effort };
   if (kind === 'plan') return { provider, model: '', effort: '' };
-  return { provider, model: run?.model || rd?.model || '', effort: run?.effort || rd?.effort || '' };
+  return { provider, model: run?.model || rd?.model || '', effort: run?.effort ?? rd?.effort ?? '' };
 }
 
 // Empty values inherit the local Codex settings. An explicit effort must be supported by the selected model.
