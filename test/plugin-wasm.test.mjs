@@ -228,3 +228,19 @@ test('the shipped example (examples/plugins/wasm-shout) is a valid wasm manifest
   const r = checkPlugin(dir);
   assert.deepEqual(r, { ok: true, errors: [] });
 });
+
+test('restricted packages cannot read, replace or serve files through a broken manifest', () => {
+  reset();
+  const dir = put('limited', { note: 'Plans/other.md', grants: { note: 'read' } });
+  fs.writeFileSync(path.join(dir, 'page.js'), 'export const page = true;');
+  assert.match(why('limited'), /own note/);
+  assert.equal(pluginFile('limited', 'page.js'), null);
+  assert.equal(getPlugin('limited').notePath, null);
+  assert.throws(() => runPlugin('limited'), /broken/);
+  put('limited', { timeoutMs: 30001 });
+  assert.match(why('limited'), /timeout/);
+  put('limited');
+  fs.mkdirSync(path.dirname(noteFile('limited')), { recursive: true });
+  fs.symlinkSync(path.join(root, 'missing.md'), noteFile('limited'));
+  assert.match(why('limited'), /Unsafe plugin note/);
+});

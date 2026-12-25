@@ -21,6 +21,7 @@
 // "The run contract"): `src/plugins.mjs` treats that file the same way whichever kind of plugin produced it,
 // including the recovery of a run that outlives a restart of the server.
 import fs from 'node:fs';
+import { checkedModule } from './plugin-policy.mjs';
 
 const [wasmPath, pagesArg, maxOutArg, inPath, outPath] = process.argv.slice(2);
 const pages = Number(pagesArg), maxOut = Number(maxOutArg);
@@ -44,8 +45,7 @@ if (input.length > capacity) fail(`the input is too large for this sandbox: ${in
 
 let instance;
 try {
-  const wasmBytes = fs.readFileSync(wasmPath);
-  const compiled = await WebAssembly.compile(wasmBytes);
+  const compiled = checkedModule(wasmPath);
   instance = await WebAssembly.instantiate(compiled, { env: { memory } });
 } catch (e) {
   fail(`the wasm module could not be loaded in this sandbox (no import beyond a bounded memory is allowed): ${e.message}`);

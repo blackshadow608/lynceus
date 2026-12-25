@@ -1,3 +1,4 @@
+import { checkedModule, restrictedNoteProblem } from './plugin-policy.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,7 +96,7 @@ export function noteOf(note) {
 // required, `page` may only be a built-in identifier (no custom JS/CSS in this sandbox) and `grants` may only ever
 // widen, never narrow, past "nothing": an unset or unrecognised sandbox fails closed as broken, not as legacy.
 const bad = (f, what) => `"${f}" must be ${what}`;
-export function check(dir, json) {
+export function check(dir, json, pluginName = path.basename(dir)) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return 'plugin.json must be a JSON object';
   const sandbox = json.sandbox === undefined ? 'legacy' : json.sandbox;
   if (!SANDBOXES.includes(sandbox)) return bad('sandbox', '"legacy" or left out, or "wasm"');
@@ -114,16 +115,10 @@ export function check(dir, json) {
     if (!json.wasm.toLowerCase().endsWith('.wasm')) return bad('wasm', 'a file name that ends with ".wasm"');
     const w = wasmFileIn(dir, json.wasm);
     if (!w) return `the "wasm" file ${wasmFileProblem(dir, json.wasm)}`;
-    // Static, not a run: `new WebAssembly.Module` only parses and validates the bytes, so a plugin that asks for
-    // anything beyond the one bounded memory import is broken before it ever runs, not only once its first run's
-    // instantiation fails (`src/plugin-wasm-runner.mjs` enforces the same rule again, at run time, independently).
-    let module;
-    try { module = new WebAssembly.Module(fs.readFileSync(w.file)); } catch (e) { return `the "wasm" file is not a valid WebAssembly module: ${e.message}`; }
-    const imports = WebAssembly.Module.imports(module);
-    if (imports.length !== 1 || imports[0].module !== 'env' || imports[0].name !== 'memory' || imports[0].kind !== 'memory') {
-      return 'the wasm module may import only "env.memory": no file, socket or process access of any kind is allowed in this sandbox';
-    }
-    if (!WebAssembly.Module.exports(module).some((e) => e.name === 'run' && e.kind === 'function')) return 'the wasm module must export a function "run"';
+    if (!Number.isInteger(json.timeoutMs) || json.timeoutMs > 30000) return 'Expected a timeout of 1 to 30000 ms.';
+    const problem = restrictedNoteProblem(config.vault, pluginName, json.note);
+    if (problem) return problem;
+    try { checkedModule(w.file); } catch (e) { return `Invalid wasm module: ${e.message}`; }
     if (json.page !== 'builtin:tasks' && json.page !== 'builtin:view') return 'a wasm plugin\'s "page" must be "builtin:tasks" or "builtin:view": no custom page is allowed in this sandbox';
     if (json.grants !== undefined) {
       const g = json.grants;
@@ -176,7 +171,7 @@ function read(name) {
   const n = json && typeof json === 'object' ? noteOf(json.note) : {};
   const own = { ...base, title: typeof json?.title === 'string' && json.title.trim() ? json.title : name, note: n.rel || null, notePath: n.full || null };
   const why = check(dir, json);
-  if (why) return { ...own, why };
+  if (why) return json?.sandbox && json.sandbox !== 'legacy' ? { ...base, why } : { ...own, why };
   const sandbox = json.sandbox === undefined ? 'legacy' : json.sandbox;
   const shape = sandbox === 'wasm' ? { wasm: json.wasm, grants: { note: json.grants?.note === 'read' } } : { command: json.command, cwd: json.cwd };
   const p = { ...own, sandbox, ...shape, schedule: json.schedule, retry: json.retry, timeoutMs: json.timeoutMs, page: json.page };
@@ -295,7 +290,8 @@ export function runningNow(name, now = Date.now()) {
   if (alive) { try { process.kill(-lock.pid, 'SIGKILL'); } catch { /* already gone */ } }
   const p = getPlugin(name), out = file(name, 'out');
   let ok = false, why = alive ? `stopped after ${span(limit)}` : 'lost: the run ended after a restart of the server and wrote no output file', change = null;
-  if (!alive && p && fs.existsSync(out)) {
+  if (!alive && p && p.state !== 'broken' && fs.existsSync(out) &&
+      (lock.sandbox !== 'wasm' || (p.sandbox === 'wasm' && lock.note === p.note))) {
     try { change = putInPlace(p, out); ok = true; why = ''; } catch (e) { why = `could not put the note in place: ${e.message}`; }
   }
   fs.rmSync(out, { force: true });
@@ -308,6 +304,12 @@ export function runningNow(name, now = Date.now()) {
 
 // Renames `{out}` over the note (atomic) and answers the task lines it changed.
 function putInPlace(p, out) {
+  if (p.sandbox === 'wasm') {
+    const problem = restrictedNoteProblem(config.vault, p.name, p.note);
+    if (problem) throw Error(problem);
+    const st = fs.lstatSync(out);
+    if (!st.isFile() || st.size > WASM_MAX_OUTPUT) throw Error('Invalid sandbox output.');
+  }
   const before = readText(p.notePath);
   fs.mkdirSync(path.dirname(p.notePath), { recursive: true });
   fs.renameSync(out, p.notePath);
@@ -373,7 +375,7 @@ export function runPlugin(name, { by = 'click' } = {}) {
     record(p, { startedAt, ok: false, why, by });
     throw new Error(`The ${p.title} run ${why}.`);
   }
-  const lock = { pid: child.pid, startedAt, limitMs: p.timeoutMs, by };
+  const lock = { pid: child.pid, startedAt, limitMs: p.timeoutMs, by, sandbox: p.sandbox, note: p.note };
   active.set(name, lock);
   fs.writeFileSync(file(name, 'lock'), JSON.stringify(lock));
 
@@ -566,7 +568,8 @@ export function wasmFileProblem(root, rel) {
 // last check) — "no custom page in this sandbox" fails closed here even if it somehow did not fail closed earlier.
 export function pluginFile(name, rel) {
   if (typeof name !== 'string' || !NAME.test(name)) return null;
-  if (getPlugin(name)?.sandbox === 'wasm') return null;
+  const p = getPlugin(name);
+  if (!p || p.state === 'broken' || p.sandbox !== 'legacy') return null;
   const dir = path.join(config.pluginsDir, name);
   return isDir(dir) ? fileIn(dir, rel) : null;
 }

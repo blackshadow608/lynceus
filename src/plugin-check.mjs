@@ -31,9 +31,8 @@ function noteClash(dir, rel) {
 }
 
 // `{ ok, errors }`. Read-only: no command runs, no note is touched, whatever the folder holds.
-export function checkPlugin(dir) {
+export function checkPlugin(dir, name = path.basename(dir)) {
   if (!isDir(dir)) return { ok: false, errors: [`"${dir}" is not a folder`] };
-  const name = path.basename(dir);
   const errors = [];
   const nameWhy = nameProblem(name);
   if (nameWhy) errors.push(`${nameWhy}: "${name}"`);
@@ -44,7 +43,7 @@ export function checkPlugin(dir) {
   try { json = JSON.parse(text); }
   catch (e) { return { ok: false, errors: [...errors, `plugin.json is not valid JSON: ${e.message}`] }; }
 
-  const why = check(dir, json);
+  const why = check(dir, json, name);
   if (why) { errors.push(why); return { ok: false, errors }; }
 
   const n = noteOf(json.note);
