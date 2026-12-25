@@ -93,10 +93,8 @@ let lastAttempt = -Infinity;
 
 const local = createLocalUsageCache({
   async readAccount() {
-    // Scratch servers often redirect session logs without supplying a Codex stub.
-    // Never resolve the real CLI on PATH for those background reads.
-    const scratch = process.env.NODE_TEST_CONTEXT || process.env.STUB_STATE ||
-      (process.env.LYNCEUS_DATA && process.env.LYNCEUS_CODEX_SESSIONS);
+    // Only test markers imply isolation. Production may redirect both directories.
+    const scratch = process.env.NODE_TEST_CONTEXT || process.env.STUB_STATE;
     if (scratch && !process.env.LYNCEUS_CODEX) return null;
     const { codexRateLimits } = await import('./codex-runtime.mjs');
     return codexRateLimits();

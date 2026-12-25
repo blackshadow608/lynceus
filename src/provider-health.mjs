@@ -252,6 +252,19 @@ async function codexLimits() {
   } catch { return fail(name, 'Account limit request failed.', fix); }
 }
 
+export function nodeCheck(engine, current = process.versions.node) {
+  const match = /^>=\s*(\d+)(?:\.(\d+)(?:\.(\d+))?)?$/.exec(engine);
+  const parts = current.split('.').map(Number);
+  if (!match || parts.length !== 3 || !parts.every(Number.isSafeInteger))
+    return skip('Node', 'Cannot interpret this version range.', 'Compare node --version with package.json engines.node.');
+  for (let i = 0; i < parts.length; i++) {
+    const min = Number(match[i + 1] ?? 0);
+    if (parts[i] > min) break;
+    if (parts[i] < min) return fail('Node', 'Runtime does not meet the package requirement.', 'Install the Node version required by package.json.');
+  }
+  return pass('Node', 'Meets the package requirement.');
+}
+
 async function collect() {
   const { config, ROOT, workflow } = await import('./config.mjs');
   const { sessionFiles } = await import('./session-files.mjs');
@@ -260,10 +273,8 @@ async function collect() {
     if (!latest[log.provider] || latest[log.provider].mtime < log.mtime) latest[log.provider] = log;
   }
   const engine = json(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))?.engines?.node;
-  const min = Number(/^>=(\d+)$/.exec(engine)?.[1]);
   const groups = [
-    Number(process.versions.node.split('.')[0]) >= min ? pass('Node', 'Meets the package requirement.')
-      : fail('Node', 'Runtime does not meet the package requirement.', 'Install the Node version required by package.json.'),
+    nodeCheck(engine),
     command('git', ['--version']).then(r => r.ok && /^git version \d/.test(r.out)
       ? pass('Git', 'Version available.') : fail('Git', 'Version unavailable.', 'Install Git and check PATH.')),
     pythonChecks(config), pytestCheck(), vaultCheck(config.vault), localCheck(config.port, false), localCheck(config.port, true),

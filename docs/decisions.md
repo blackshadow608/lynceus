@@ -64,3 +64,6 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 
 - 2026-12-25 Prefer the Codex account endpoint and keep rollout snapshots for outages — why: the last recorded turn may predate current account usage and weekly-only accounts must not inherit an older five-hour meter.
 - 2026-12-25 Share explicit dependency checks between the usage panel, MCP and CLI — why: operators need to distinguish unavailable provider data from local configuration errors without starting a model turn.
+
+- 2026-12-25 Keep account reads enabled for custom data and log locations and reserve automatic isolation for explicit test markers — why: the usage panel and dependency checks must use the same configured Codex CLI.
+- 2026-12-25 Report unrecognized Node ranges as skipped and compare dotted minimum versions numerically — why: a range outside the supported grammar cannot prove a runtime failure.

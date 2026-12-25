@@ -213,3 +213,13 @@ test('the release interpreter is independent of the profile loader', async t => 
   assert.equal(checks.pytest.status, 'skip');
   assert.match(checks.pytest.fix, /PYTHON/);
 });
+
+test('Node requirements compare version components and skip unsupported ranges', async () => {
+  const { nodeCheck } = await import('../src/provider-health.mjs');
+  assert.equal(nodeCheck('>=24', '24.0.0').status, 'pass');
+  assert.equal(nodeCheck('>=24.1.0', '24.0.9').status, 'fail');
+  assert.equal(nodeCheck('>=24.1.0', '24.1.0').status, 'pass');
+  assert.equal(nodeCheck('>=24.1', '25.0.0').status, 'pass');
+  assert.equal(nodeCheck('^24 || ^26', '26.4.0').status, 'skip');
+  assert.equal(nodeCheck(undefined, '26.4.0').status, 'skip');
+});

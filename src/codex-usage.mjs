@@ -9,8 +9,12 @@ const WEEK_MINUTES = 7 * 24 * 60;
 // The keyed account bucket wins over the single-bucket response of older clients.
 // Primary can be weekly. A missing duration says nothing about the window.
 export function parseCodexAccountLimits(raw, at = Date.now()) {
-  const keyed = raw?.rateLimitsByLimitId?.codex;
-  const limits = keyed ?? (raw?.rateLimits?.limitId === 'codex' ? raw.rateLimits : null);
+  const buckets = raw?.rateLimitsByLimitId;
+  const legacy = raw?.rateLimits;
+  // Older single-bucket clients can omit limitId. Never infer the account
+  // from an unnamed summary when other metered buckets are present.
+  const limits = buckets?.codex ?? (legacy?.limitId === 'codex' ||
+    (legacy?.limitId == null && !Object.keys(buckets ?? {}).length) ? legacy : null);
   const result = {};
   if (!limits || (limits.limitId != null && limits.limitId !== 'codex')) return result;
   for (const window of [limits.primary, limits.secondary]) {

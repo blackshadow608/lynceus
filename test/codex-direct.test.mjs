@@ -50,6 +50,12 @@ test('only account windows count, by duration even when primary is weekly', () =
   } } }, start), { session: { pct: 1.5, resetsAt: null, at: start, source: 'Codex account' } });
 });
 
+test('legacy single-window responses can omit the account ID without mixing named buckets', () => {
+  const rateLimits = { limitId: null, primary: window(16, 10080) };
+  assert.equal(parseCodexAccountLimits({ rateLimits, rateLimitsByLimitId: null }, start).week.pct, 16);
+  assert.deepEqual(parseCodexAccountLimits({ rateLimits, rateLimitsByLimitId: { other: rateLimits } }, start), {});
+});
+
 test('direct polls coalesce, run every five minutes and throttle explicit refresh separately from indexing', async () => {
   let now = start, calls = 0, scans = 0;
   const cache = createLocalUsageCache({
@@ -122,7 +128,7 @@ test('scratch usage without an explicit Codex executable never runs codex from P
   const env = { ...process.env, PATH: dir };
   delete env.LYNCEUS_CODEX;
   delete env.NODE_TEST_CONTEXT;
-  delete env.STUB_STATE;
+  env.STUB_STATE = file('stub.json');
   const script = `import { usageOp } from '${new URL('../src/usage.mjs', import.meta.url).href}';
     const view = await usageOp({ refresh: true });
     console.log(JSON.stringify(view.providers.codex));`;
@@ -174,4 +180,16 @@ log('closed');
   assert.doesNotMatch(JSON.stringify(view), /private/);
   assert.deepEqual(codexLives(), []);
   await checkClosed(3);
+
+  // Custom data and log directories are valid with a configured executable.
+  const env = { ...process.env, LYNCEUS_CONFIG_LOCAL: file('settings.json') };
+  for (const key of ['NODE_TEST_CONTEXT', 'STUB_STATE', 'LYNCEUS_CODEX']) delete env[key];
+  fs.writeFileSync(env.LYNCEUS_CONFIG_LOCAL, JSON.stringify({ codexBin: bin }));
+  const script = `import { usageOp } from '${new URL('../src/usage.mjs', import.meta.url).href}';
+    const view = await usageOp({ refresh: true });
+    console.log(JSON.stringify(view.providers.codex));`;
+  const codex = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { env, timeout: 10_000 }));
+  assert.equal(codex.meters[1].source, 'Codex account');
+  assert.equal(codex.meters[0].none, true);
+  await checkClosed(4);
 });
