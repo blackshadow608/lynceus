@@ -287,6 +287,7 @@ export async function parseSession(file, { provider = 'claude', withSteps = fals
   s.skills = [...skills];
   s.commands = [...commands];
   s.subagents = subagentsOf(file);
+  s.validationSignals = s.signals.filter((event) => event.type === 'validation');
   s.signals = s.signals.slice(-40);
   s.openTools = [...openCalls.values()].slice(-20);
   s.drives = Object.fromEntries(Object.entries(drives).slice(-20));

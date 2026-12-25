@@ -87,7 +87,7 @@ try {
 }
 
 // Bump when parseSession stores new fields: every log is then read again.
-const PARSER_VERSION = 7;
+const PARSER_VERSION = 8;
 if (db.prepare('PRAGMA user_version').get().user_version !== PARSER_VERSION) {
   db.exec(`UPDATE sessions SET size = -1; PRAGMA user_version = ${PARSER_VERSION};`);
 }
@@ -120,6 +120,23 @@ export function ingest({ maxAgeMs = 0 } = {}) {
         parsed++;
       } catch (e) {
         console.error(`parse failed: ${f.file}: ${e.message}`);
+      }
+    }
+    // A provider may have removed a log since it was archived. Recover validation
+    // history from complete archived copies too, keeping the other indexed metadata.
+    const archived = db.prepare(`SELECT id, project_dir, file, mtime FROM sessions
+      WHERE size = -1 AND archived_mtime = mtime AND json_type(summary, '$.validationSignals') IS NULL`).all();
+    const backfill = db.prepare(`UPDATE sessions SET summary = json_set(summary, '$.validationSignals', json(?))
+      WHERE id = ? AND size = -1 AND mtime = ? AND json_type(summary, '$.validationSignals') IS NULL`);
+    for (const row of archived) {
+      if (fs.existsSync(row.file)) continue;
+      const file = archivePath(row);
+      if (!fs.existsSync(file)) continue;
+      try {
+        const { summary } = await parseSession(file, { provider: sessionIdentity(row.id).provider });
+        parsed += Number(backfill.run(JSON.stringify(summary.validationSignals), row.id, row.mtime).changes);
+      } catch (e) {
+        console.error(`parse failed: ${file}: ${e.message}`);
       }
     }
     lastIngest = Date.now();

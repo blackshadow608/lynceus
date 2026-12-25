@@ -242,6 +242,7 @@ export async function parseCodexSession(lines, { withSteps = false } = {}) {
       });
     }
   }
+  summary.validationSignals = summary.signals.filter((event) => event.type === 'validation');
   summary.signals = summary.signals.slice(-40);
   summary.filesMentioned = [...mentions].slice(0, MAX_PATHS);
   return withSteps ? { summary, steps } : { summary };
