@@ -429,7 +429,8 @@ const FILE_TYPES = { '.js': 'text/javascript', '.css': 'text/css' };
 // A file at `root/rel`: `{ file, type, mtime }` on success, or `{ reason }` when it is refused. Only `.js` and `.css`, and
 // the real file (after symlinks) must be of the same type as `rel` asks for, so a link cannot dress up another kind of
 // file as this one. The reason is "a file name" (no usable `rel`), "must stay inside the plugin folder" (a `..`, a dot
-// part or a backslash) or "was not found" (missing, a folder, a symlink out of `root`, or the wrong real type).
+// part, a backslash, or a symlink whose real path ends outside `root`), "was not found" (missing, or not a file) or
+// "is really a different kind of file" (a symlink to a recognised type that is not the one `rel` asks for).
 function resolveFile(root, rel) {
   if (typeof rel !== 'string' || !rel) return { reason: 'a file name' };
   const parts = rel.split('/');
@@ -438,7 +439,9 @@ function resolveFile(root, rel) {
   if (!type) return { reason: `was not found: ${rel}` };
   try {
     const top = fs.realpathSync(root), real = fs.realpathSync(path.join(root, ...parts)), st = fs.statSync(real);
-    if (!st.isFile() || !real.startsWith(top + path.sep) || FILE_TYPES[path.extname(real).toLowerCase()] !== type) return { reason: `was not found: ${rel}` };
+    if (!st.isFile()) return { reason: `was not found: ${rel}` };
+    if (!real.startsWith(top + path.sep)) return { reason: `must stay inside the plugin folder: ${rel}` };
+    if (FILE_TYPES[path.extname(real).toLowerCase()] !== type) return { reason: `is really a different kind of file: ${rel}` };
     return { file: real, type, mtime: st.mtimeMs };
   } catch { return { reason: `was not found: ${rel}` }; }
 }

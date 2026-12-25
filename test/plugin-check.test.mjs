@@ -109,22 +109,22 @@ test('escaping custom page is reported', () => {
   assert.match(r.errors.join('\n'), /"page" must stay inside the plugin folder: \.\.\/escape\.js/);
 });
 
-test('a page.js that is a symlink out of the folder is reported, the same resolver as the server', () => {
+test('a page.js that is a symlink out of the folder is reported as escaping, not as missing', () => {
   const dir = folder('escaping-link', { note: 'Tasks/plugins/escaping-link.md', page: 'page.js' });
   fs.writeFileSync(path.join(root, 'outside.js'), 'export const render = () => "";');
   fs.symlinkSync(path.join(root, 'outside.js'), path.join(dir, 'page.js'));
   const r = checkPlugin(dir);
   assert.equal(r.ok, false);
-  assert.match(r.errors.join('\n'), /"page" was not found: page\.js/);
+  assert.match(r.errors.join('\n'), /"page" must stay inside the plugin folder: page\.js/);
 });
 
-test('a page.js that is a symlink to a non-JS file (its css) is reported, not only an escape or a missing file', () => {
+test('a page.js that is a symlink to a non-JS file (its css) is reported as the wrong kind of file, not as missing or escaping', () => {
   const dir = folder('wrong-type', { note: 'Tasks/plugins/wrong-type.md', page: 'page.js' });
   fs.writeFileSync(path.join(dir, 'page.css'), '.x {}');
   fs.symlinkSync('page.css', path.join(dir, 'page.js'));
   const r = checkPlugin(dir);
   assert.equal(r.ok, false);
-  assert.match(r.errors.join('\n'), /"page" was not found: page\.js/);
+  assert.match(r.errors.join('\n'), /"page" is really a different kind of file: page\.js/);
 });
 
 test('"page" naming a .css file directly is reported', () => {

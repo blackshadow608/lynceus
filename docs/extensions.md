@@ -16,7 +16,7 @@ Start with the change a user should see. A plugin produces a note. An executor s
 - A malformed `plugin.json` (missing field, bad `schedule`, bad `retry`, a `note` outside the vault or refused): the same reason `check()` gives on activation.
 - A bad **folder name**: the same reason `nameProblem()` gives on activation.
 - A **duplicate note**: the folder's `note` is already kept by a different, installed plugin (`LYNCEUS_PLUGINS` / `pluginsDir`), compared by real path so a symlink to an installed plugin's own folder is not a clash with itself.
-- A **custom page** (`page` not `builtin:tasks`): must end in `.js`, and resolve inside the folder through `fileProblem` — the same resolver `pluginFile` calls at runtime (no `..`, no dot part, no backslash, no symlink out of the folder, no symlink to a different recognised type such as a `.css` file) — checked directly against the given folder, since it may sit outside the active plugins folder where `pluginFile` cannot look.
+- A **custom page** (`page` not `builtin:tasks`): must end in `.js`, and resolve inside the folder through `fileProblem` — the same resolver `pluginFile` calls at runtime (no `..`, no dot part, no backslash, no symlink out of the folder, no symlink to a different recognised type such as a `.css` file) — checked directly against the given folder, since it may sit outside the active plugins folder where `pluginFile` cannot look. `fileProblem` names the specific reason: missing, outside the plugin folder (a syntactic `..`/dot part, or a symlink whose real path escapes it), or really a different kind of file (for example a `.js` that is a symlink to a `.css` file).
 
 Exit 0 and `ok` on a clean folder; exit 1 and one line per problem otherwise. Tests: `test/plugin-check.test.mjs`.
 
