@@ -728,3 +728,27 @@ export function actInternal(body) {
   if (!INTERNAL.has(body?.action)) throw new Error('Unknown action.');
   return actions[body.action](body);
 }
+
+// A manual selection is user data. Keep one Markdown list outside the project scanner.
+const choices = 'Lynceus model choices.md';
+export function choiceLine(token) {
+  const full = path.join(config.vault, choices);
+  const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile() || stat.nlink !== 1) throw new Conflict('Expected a regular model choices note.');
+  const rows = fs.readFileSync(full, 'utf8').split('\n').filter((s) => s.startsWith('- ' + token + ' '));
+  if (rows.length > 1) throw new Conflict('Duplicate model choice. Check the choices note.');
+  return rows[0] ?? null;
+}
+
+export function writeChoice(token, expected, record) {
+  if (choiceLine(token) !== expected) throw new Conflict('Model choice changed. Reload and retry.');
+  if (!record && !expected) return;
+  const full = path.join(config.vault, choices);
+  if (!fs.existsSync(full)) fs.writeFileSync(full, '# Lynceus model choices\n\n', { flag: 'wx' });
+  edit(choices, (lines) => {
+    const row = '- ' + token + ' ' + JSON.stringify(record);
+    if (expected) lines.splice(find(lines, expected), 1, ...(record ? [row] : []));
+    else lines.push(row);
+  });
+}

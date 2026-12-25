@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { choiceLine, writeChoice } from './write.mjs';
 import { config } from './config.mjs';
 import { codexModels } from './codex-runtime.mjs';
 
@@ -31,8 +32,10 @@ function supported(models, choice) {
 // Separate files allow different items and text revisions to be saved independently.
 export function savedEstimate(key, item) {
   const file = itemFile(key, item);
+  const token = hash([key, item.id, item.text]);
+  const row = choiceLine(token);
   try {
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const value = row ? JSON.parse(row.slice(token.length + 3)).choice : JSON.parse(fs.readFileSync(file, 'utf8'));
     const { manual, ...record } = value || {};
     return validEstimate(record) && record.id === item.id ? (manual === true ? value : record) : null;
   } catch (error) {
@@ -55,7 +58,10 @@ function storeEstimate(key, item, value) {
 
 export async function saveChoice(key, item, choice) {
   const file = itemFile(key, item);
+  const token = hash([key, item.id, item.text]);
+  const expected = choiceLine(token);
   if (choice === null) {
+    writeChoice(token, expected, null);
     fs.rmSync(file, { force: true });
     return null;
   }
@@ -64,7 +70,7 @@ export async function saveChoice(key, item, choice) {
   }
   const value = { id: item.id, model: choice.model, effort: choice.effort,
     complexity: savedEstimate(key, item)?.complexity ?? 'unknown', why: 'Selected manually.', manual: true };
-  storeEstimate(key, item, value);
+  writeChoice(token, expected, { key, choice: value });
   return value;
 }
 
@@ -163,7 +169,8 @@ async function runBatch(key, items) {
   for (const item of items) {
     const saved = savedEstimate(key, item);
     if (saved && supported(models, saved)) estimates.set(item.id, saved);
-    else missing.push({ id: item.id, text: item.text });
+    else if (saved?.manual) throw new Error('Saved model unavailable. Reset the choice or select a supported model.');
+    else missing.push(item);
   }
   if (missing.length) {
     const results = await evaluate(models, missing);
@@ -171,6 +178,14 @@ async function runBatch(key, items) {
       // A choice made while the evaluator was running takes precedence.
       const saved = savedEstimate(key, item);
       const value = saved && supported(models, saved) ? saved : results.get(item.id);
+      if (value !== saved && item.pin) {
+        const { model, effort } = item.pin;
+        const eligible = models.filter((m) => (!model || m.model === model) && (!effort || m.efforts.includes(effort)));
+        const selected = eligible.find((m) => m.model === value.model) || eligible[0];
+        if (!selected) throw new Error('Unsupported Codex note settings for ' + item.id);
+        value.model = selected.model;
+        value.effort = effort || (selected.efforts.includes(value.effort) ? value.effort : selected.efforts[0]);
+      }
       if (value !== saved) storeEstimate(key, item, value);
       estimates.set(item.id, value);
     }

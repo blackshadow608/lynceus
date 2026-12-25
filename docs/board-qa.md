@@ -1,0 +1,62 @@
+# Board acceptance and regression plan
+
+The release owner should be able to answer three questions on each screen. What is happening now? What needs my attention? What happens if I click the next action?
+
+## Test environments
+
+Use the scratch setup in [testing.md](testing.md). Keep the vault, project checkout, database, session logs, plugins, port and browser profile separate from the everyday board. Use stub Claude and Codex processes for writes, failures, queues, resets and approvals. Use a disposable Git repository with a local bare remote. Never run destructive or billable scenarios against a personal project. On the stable board, check navigation and known data only.
+
+Run the automated suites with `npm run verify`. Run the optional browser smoke test described below against the scratch board. Record commit, OS, browser, viewport, fixture, expected result, observed result and a redacted screenshot for each failure. Reproduce in a new browser profile before classifying a cache issue.
+
+## Shared fixtures and expected transitions
+
+Build one feature with a ready ticket, one with an active session, one awaiting input, one blocked on a dependency, one with all tickets done, one with a review finding and one closed. Include a task-only project, a mixed project, a feature with cancelled work and a feature with an explicit stage. Give two repositories similarly named tickets. Include separate Claude and Codex histories, one external session, a delayed log and a disconnected turn.
+
+| Event | Board and feature | Tasks and Queue | Sessions and MCP |
+| --- | --- | --- | --- |
+| New ready ticket | Ready to start, zero active | Ready or manual with a reason | No active run |
+| Start accepted before log indexing | Agent working, one active | No duplicate launch | Owner visible, transcript pending |
+| Agent needs an answer | Needs input | No second start | Only the current request can be answered |
+| Dependency unresolved | Blocked when no work is ready | Name the dependency, distinguish human action | No invented activity |
+| Turn ends without completion | Open work remains visible | No silent advancement | Terminal or unknown outcome and recovery hint |
+| Last ticket complete | Ready for review | No build work left | Historical runs remain visible |
+| Open review comment | Changes requested | Only unresolved findings actionable | Link to the correct round |
+| Approved and delivered | Deliver, then Monitor | No new build action | Show evidence for each repository |
+| Successful monitor and closure | Done in the closed group | No runnable item | History retained, no active badge |
+
+At every transition compare the home note, ticket, active provider state, board row, feature header, task panel, queue readiness and MCP agents/next. Repeat after a hard reload, back/forward navigation and a server restart. A missing log must not be interpreted as success. Record any intentional differences, such as a Claude-only queue versus a manual Codex launch.
+
+## Priority 0 — integrity and control
+
+| ID | Scenario | Pass condition |
+| --- | --- | --- |
+| B1 | Start twice from two tabs, then try the same item through MCP | One provider turn, one run, one claim |
+| B2 | Edit a task line in Obsidian while its panel is open | Stale or duplicate text is refused without modifying another line |
+| B3 | Change provider, folder, model and effort, save, reopen and start | Selected model and effort reach the provider. No cross-provider prompt, model or approval leakage |
+| B4 | Run a batch estimate twice and edit one acceptance criterion | Unchanged entries reuse the cache. Only stale work is estimated. A failed batch leaves valid choices intact |
+| B5 | Review and monitor through MCP after estimating | Recorded run matches the displayed provider, model and effort. A closed step is refused |
+| B6 | Simulate exhausted usage, old snapshots and missing windows | No fake zero or token conversion. A stale warning cannot masquerade as a current limit |
+| B7 | Disconnect during work, repeat after process restart | Unknown work cannot be duplicated. A user can inspect the reason and recover |
+| B8 | Update and roll back the stable checkout offline | Configuration, notes and history survive. Local edits prevent checkout. A repeated update preserves rollback |
+
+## Priority 1 — five-tab walkthrough
+
+| Tab | Checks | Expected result |
+| --- | --- | --- |
+| Board | Search, clear, combine filters, expand closed items, open and return, create a scratch feature | Counts match visible groups. Status, next step and owner do not contradict one another. Creation reports worktree failure precisely |
+| Tasks | Group by owner, week and repository. Add, move, block, finish and reopen. Exercise stale edits and duplicate labels | A change updates the intended Markdown line exactly once. Counters agree after reload. Keyboard focus stays with the edited item |
+| Queue | Compare manual and queued items, dependency order, failed checks, pause, resume, stop and recovery | The reason for every disabled action is visible. A failed check blocks advancement. Resume never starts a duplicate writer |
+| Rules | Open all sections and a rule by ID. Test missing vault, missing rule, stale profile and read-only state | Correct file and heading open. Diagnostics identify the failing source. Reading does not change Markdown or start a model call |
+| Sessions | Filter by project, branch and title. Open both providers, inspect pending logs, waiting, completed, interrupted and archived sessions | Correct item, provider, worktree and time. Only owned live turns expose reply or stop. Unrelated projects stay separate |
+
+## Priority 2 — usability and resilience
+
+Test Chrome and Safari on macOS and Chromium on Linux. Use 1440, 1024, 800 and 390 CSS pixels, light and dark themes, keyboard-only navigation, reduced motion and 200% zoom. Check long names, non-Latin text, empty data, slow responses and repeated live updates. Verify visible focus, readable status text independent of color, no page-level horizontal overflow, no clipped primary actions and no lost confirmation or draft after refresh. Test reset times across time zones and daylight-saving transitions.
+
+## Release decision
+
+Block a release on data loss, incorrect execution targets, duplicate work, unauthorized actions or misleading completion. Record lower-priority defects with a reproducible case and an owner. A browser smoke pass covers navigation and layout only. It does not certify live execution, accessibility or recovery.
+
+## Browser smoke test
+
+With the scratch board running and Playwright installed outside the application, run `PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node scripts/board-smoke.mjs`. Set `BROWSER_CHANNEL=chrome` to use installed Chrome. The script only visits the local scratch port, checks tab navigation and reloads at four widths and reports layout, JavaScript and HTTP failures. It does not approve actions or submit forms.

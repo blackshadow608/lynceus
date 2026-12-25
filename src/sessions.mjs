@@ -268,6 +268,8 @@ export async function parseSession(file, { provider = 'claude', withSteps = fals
   }
 
   let last;
+  const metrics = { input: 'input_tokens', output: 'output_tokens', cacheRead: 'cache_read_input_tokens', cacheCreate: 'cache_creation_input_tokens' };
+  s.reportedTokens = Object.keys(metrics).filter((key) => [...usageById.values()].some((u) => Number.isFinite(u[metrics[key]])));
   for (const u of usageById.values()) {
     s.tokens.input += u.input_tokens || 0;
     s.tokens.output += u.output_tokens || 0;

@@ -43,3 +43,7 @@ The decision log of the tool, newest at the end. One line each: `- YYYY-MM-DD wh
 - 2026-12-12 The rename has no fallback: an old variable name, the old database file and the old MCP server name are not read; the one place that names the old name is `docs/moving.md`, the cut-over steps — why: a fallback is code that lives forever for one user's one move, and a half-renamed setup fails quietly.
 - 2026-12-12 A prompt that needs the folder of the tool says `{tool}` (the folder of this clone, filled at run time), not a fixed path — why: a clone can live in any folder.
 - 2026-12-12 With no profile file the loader's defaults never fail: when `git config user.name` is not set, the default `branch_prefix = "initials"` becomes an empty prefix — why: the clean-machine check showed "the profile loader failed" on a fresh machine for a repo with no profile, where the tool does not use that prefix at all (it uses `branchPrefix` of the settings).
+
+## 2026-12-25 — Model choices for interactive work
+
+A manual Codex choice applies to the matching revision in the form and MCP. Otherwise explicit note settings win. A legacy model or effort without a provider belongs to Claude. Only unconfigured work adopts an automatic Codex recommendation. This keeps older notes runnable and lets a user opt into Codex for a specific item. The queue retains its Claude picks because its supervision and recovery still depend on the Claude runner.

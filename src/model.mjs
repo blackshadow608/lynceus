@@ -13,7 +13,7 @@ import { runMap, markOf, noteItemDone } from './runmap.mjs';
 import { allSessions, allSeen, setSeen, sessionSource, allRuns, addRun, ingest } from './store.mjs';
 import { parseSession, subagentStep } from './sessions.mjs';
 import { findSessionById, matchesSessionId } from './session-id.mjs';
-import { startCodex, codexModels } from './codex-runtime.mjs';
+import { startCodex, codexModels, codexLives } from './codex-runtime.mjs';
 import { promptFor } from '../public/provider.js';
 import { fillPrompt } from '../public/swapbase.js';
 import { updateRunTurn, removeRun } from './store.mjs';
@@ -59,7 +59,22 @@ function doingOf(s) {
 function loadSessions(repos) {
   const runs = allRuns();
   const claudeRuns = Object.values(runs).filter((r) => r.provider === 'claude');
-  return allSessions().map((s) => {
+  const indexed = allSessions();
+  // A turn can be working before its first log is indexed. The owning app-server
+  // is authoritative even when a test board watches a separate log directory.
+  const seen = new Set(indexed.map((s) => s.id));
+  for (const live of codexLives()) {
+    const run = runs[live.id];
+    if (!run || seen.has(live.id) || !['working', 'waiting'].includes(live.agent)) continue;
+    indexed.push({
+      id: live.id, nativeId: live.nativeId, provider: 'codex', cwd: run.cwd, model: run.model,
+      startTs: run.started_at, endTs: run.started_at, firstPrompt: run.prompt, prompts: 1,
+      tokens: { input: null, output: null }, activeMs: 0, toolCalls: 0, errors: 0,
+      filesRead: [], filesWritten: [], signals: [], subagents: [], tools: {}, skills: [], commands: [],
+      pendingLog: true,
+    });
+  }
+  return indexed.map((s) => {
     s.run = runs[s.id] || (s.provider === 'claude' && claudeRuns.find((r) => matchesSessionId(s.id, r.session_id))) || null;
     s.repo = repoOf(s.cwd, repos);
     s.refsW = s.filesWritten.map((p) => vaultRel(p, s)).filter(Boolean);
@@ -303,7 +318,7 @@ export async function taskStart(file, line) {
     item = startLookup(vault)(t, f);
   }
   if (step?.estimateId) {
-    item = { ...item, estimateId: step.estimateId, estimate: step.estimate, run: step.run || item.run };
+    item = { ...item, estimateId: step.estimateId, estimateRevision: step.estimateRevision, estimate: step.estimate, run: step.run || item.run };
   }
   const dirs = [...new Set([item.dir, ...(f ? startDirs(f) : [])])];
   return { item: forPage(item), title: f?.title || path.basename(file, '.md'), key: item.featureKey, startDirs: dirs, runDefault: { ...runConf(), efforts: EFFORTS }, home_: os.homedir() };
@@ -542,13 +557,13 @@ export async function session(id) {
   // A session started from the tool is known by its short id until its log is indexed.
   const s = findSessionById(sessions, id);
   const src = s && sessionSource(s.id);
-  if (!s || !src) return null;
-  const { summary, steps } = await parseSession(src, { provider: s.provider, withSteps: true });
+  if (!s || (!src && !s.pendingLog)) return null;
+  const { summary, steps } = src ? await parseSession(src, { provider: s.provider, withSteps: true }) : { summary: s, steps: [] };
   const features = vault.features.map((f) => ({ key: f.key, title: f.title, kind: f.kind, reasons: reasonsFor(s, f, ctx) })).filter((f) => f.reasons.length);
   return {
     ...sessionBrief(s, []), tokens: summary.tokens, tools: summary.tools, skills: summary.skills, commands: summary.commands,
     subagentList: summary.subagents, filesWritten: summary.filesWritten, filesRead: summary.filesRead, version: summary.version,
-    archived: src.endsWith('.gz'), steps, features, home: os.homedir(), editor: config.editor, prs: summary.prs || [], vaultPath: config.vault,
+    pendingLog: !src, archived: !!src?.endsWith('.gz'), steps, features, home: os.homedir(), editor: config.editor, prs: summary.prs || [], vaultPath: config.vault,
     run: s.run && { prompt: s.run.prompt, output: s.run.output, item: s.run.item, model: s.run.model, effort: s.run.effort },
     lastMessage: lastMessageOf(steps), signals: summary.signals,
     recent: steps.flatMap((st) => st.actions).slice(-8).reverse().map((a) => ({ text: a.text || a.label, ts: a.ts, error: !!a.error })),

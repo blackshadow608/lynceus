@@ -16,6 +16,7 @@ process.env.LYNCEUS_SESSIONS = path.join(root, 'claude-sessions');
 process.env.LYNCEUS_CODEX_SESSIONS = path.join(root, 'codex', 'sessions');
 process.env.LYNCEUS_CODEX_ARCHIVED_SESSIONS = path.join(root, 'codex', 'archive');
 process.env.LYNCEUS_VAULT = path.join(root, 'vault');
+fs.mkdirSync(process.env.LYNCEUS_VAULT, { recursive: true });
 process.env.ESTIMATE_STUB_LOG = log;
 process.env.ESTIMATE_STUB_REPLY = reply;
 
@@ -114,6 +115,7 @@ test('manual selections validate the pair, are cached, and can be cleared withou
   const count = calls().length;
   const choice = { model: 'gpt-6.2-astra', effort: 'high' };
   const manual = await saveChoice(key, a, choice);
+  assert.match(fs.readFileSync(path.join(process.env.LYNCEUS_VAULT, 'Lynceus model choices.md'), 'utf8'), /app\/manual/);
   assert.deepEqual(manual, { id: a.id, ...choice, complexity: 'unknown', why: 'Selected manually.', manual: true });
   assert.deepEqual(savedEstimate(key, a), manual);
   assert.deepEqual(await estimateRuns(key, [a]), [manual]);

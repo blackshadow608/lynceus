@@ -66,8 +66,9 @@ export async function readCodexRateLimits(file) {
 const TOKEN_FIELDS = ['input', 'output', 'cacheRead', 'cacheCreate'];
 const emptyTokens = () => Object.fromEntries(TOKEN_FIELDS.map((key) => [key, { total: null, sessions: 0 }]));
 
-function addTokens(totals, tokens) {
+function addTokens(totals, { tokens, reportedTokens }) {
   for (const key of TOKEN_FIELDS) {
+    if (reportedTokens && !reportedTokens.includes(key)) continue;
     const value = tokens?.[key];
     if (!Number.isFinite(value) || value < 0) continue;
     const token = totals[key];
@@ -90,13 +91,13 @@ export function observedSessionStats(sessions, now = Date.now()) {
     const start = Date.parse(session.startTs || session.endTs);
     if (start <= now && end >= now - SESSION_MINUTES * MINUTE) {
       stat.recentSession++;
-      addTokens(stat.recentTokens.session, session.tokens);
+      addTokens(stat.recentTokens.session, session);
     }
     if (start <= now && end >= now - WEEK_MINUTES * MINUTE) {
       stat.recentWeek++;
-      addTokens(stat.recentTokens.week, session.tokens);
+      addTokens(stat.recentTokens.week, session);
     }
-    addTokens(stat.tokens, session.tokens);
+    addTokens(stat.tokens, session);
   }
   return stats;
 }

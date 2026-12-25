@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { estimateFeature } from './estimate-steps.mjs';
+import { estimateFeature, estimateItems, revisionOf } from './estimate-steps.mjs';
 import { notify } from './events.mjs';
 import { config } from './config.mjs';
 import { startSession, featureItems, feature } from './model.mjs';
@@ -15,7 +15,7 @@ import { rebuild } from './summary.mjs';
 import { featureWithSteps, STEPS } from './steps.mjs';
 import { swapBase, swapRules } from '../public/swapbase.js';
 import { startRun } from '../public/provider.js';
-import { Refusal, asButton, keyOf, oneLine, meterText } from './mcp-tools.mjs';
+import { Refusal, fit, asButton, keyOf, oneLine, meterText } from './mcp-tools.mjs';
 
 // The MCP tools that act: `do`, `feature_new`, `job`. Each runs what the page button of the same step runs, with the
 // folder, prompt, item, claim, model and effort of the step list (`src/steps.mjs`) and the refusals of that button.
@@ -207,7 +207,7 @@ export async function featureNew({ repo, title, problem, goal }) {
 export const JOBS = ['plugin_run', 'summary_rebuild', 'usage_refresh', 'codex_estimate'];
 
 // `job <name>`: what the button of the job runs.
-export async function job({ name, key, plugin, id, model, effort, reset }) {
+export async function job({ name, key, plugin, id, model, effort, reset, revision }) {
   switch (name) {
     case 'plugin_run': {
       const names = listPlugins().map((p) => p.name);
@@ -218,18 +218,21 @@ export async function job({ name, key, plugin, id, model, effort, reset }) {
     }
     case 'codex_estimate': {
       if (!key) throw new Refusal('codex_estimate needs a feature key.');
-      if (reset && (model || effort)) throw new Refusal('Use reset or a model and effort, not both.');
-      const body = { id };
+      if (reset !== undefined && typeof reset !== 'boolean') throw new Refusal('Expected a boolean reset.');
+      const override = model !== undefined || effort !== undefined;
+      if (reset && override) throw new Refusal('Use reset or a model and effort, not both.');
+      const body = { id, revision };
       if (reset) body.choice = null;
-      else if (model || effort) {
-        if (!model || !effort) throw new Refusal('Provide both model and effort.');
+      else if (override) {
+        if (![model, effort].every((v) => typeof v === "string" && v.trim())) throw new Refusal('Provide both model and effort.');
         body.choice = { model, effort };
       }
       const f = feature(keyOf(key), { visit: false });
       const { estimates } = await asButton(() => estimateFeature(f, body));
       notify();
-      return reset ? 'Cleared the saved choice.' : estimates.map((e) =>
-        [e.id, e.model, e.effort, e.complexity, oneLine(e.why)].join(' · ')).join('\n') || 'No open items.';
+      const revisions = new Map(estimateItems(f).map((i) => [i.id, revisionOf(i)]));
+      return reset ? 'Cleared the saved choice.' : fit(estimates.map((e) =>
+        [e.id, e.model, e.effort, e.complexity, 'revision=' + revisions.get(e.id), oneLine(e.why)].join(' · ')), 'Use codex_estimate with one item id.') || 'No open items.';
     }
     case 'summary_rebuild': {
       if (!key) throw new Refusal('summary_rebuild needs "key": the feature whose summary is built again.');

@@ -817,7 +817,7 @@ function sessionView(s) {
   const tools = Object.entries(groups).sort((a, b) => b[1] - a[1]);
   const max = tools[0]?.[1] || 1;
   let n = 0;
-  const facts = [['Provider', providerName(s.id)], ['Folder', shortPath(s.cwd || '', { home: s.home })], ['Branch', s.branch], ['Model', s.model], ['Tokens written', fmtNum(s.tokens.output)], ['Context now', fmtNum(s.contextTokens)], ['Source', s.archived ? 'archive copy' : 'live log']].filter((x) => x[1]);
+  const facts = [['Provider', providerName(s.id)], ['Folder', shortPath(s.cwd || '', { home: s.home })], ['Branch', s.branch], ['Model', s.model], ['Tokens written', fmtNum(s.tokens.output)], ['Context now', fmtNum(s.contextTokens)], ['Source', s.pendingLog ? 'Waiting for session log' : s.archived ? 'archive copy' : 'live log']].filter((x) => x[1]);
   const stat = (v, l) => `<div class="stat"><b>${v}</b><span class="meta">${l}</span></div>`;
   // Notes open inside the page; other files open in the editor.
   const outRows = s.filesWritten.map((p) => (p.startsWith(s.vaultPath + '/') && p.endsWith('.md')
@@ -2044,7 +2044,7 @@ async function openBoardStart(row, btn) {
     // A research session leaves the task line open: the build takes it later.
     const claim = row.state === 'todo' && !research ? { file: row.file, line: row.line } : null;
     startForm({ key: out.key, title: out.title, startDirs: out.startDirs, runDefault: out.runDefault, home_: out.home_ },
-      { kind: 'task', item: `${research ? 'Research: ' : ''}${i.label}`, claim, run: i.run, prompt: i.prompt, estimateId: i.estimateId, estimate: i.estimate });
+      { kind: 'task', item: `${research ? 'Research: ' : ''}${i.label}`, claim, run: i.run, prompt: i.prompt, estimateId: i.estimateId, estimateRevision: i.estimateRevision, estimate: i.estimate });
   } catch (e) { toast(e.message, true); }
   btn.disabled = false;
   btn.textContent = 'Start ›';
@@ -2071,7 +2071,7 @@ async function openStart(kind, d) {
     rules = out.rules;
     if (out.dir) note = `<p class="meta">The repo rules in the prompt (profile file, worktree rule) are filled for <code>${esc(out.dir)}</code>. When you change the folder, the profile file changes with it.</p>`;
   }
-  startForm(startFrom, { kind, item: s.item, claim: s.claim, run: s.run, prompt, deliver: kind === 'deliver' ? f.deliver : null, note, bases: s.bases || null, rules, items: s.items || null, estimateId: s.estimateId, estimate: s.estimate });
+  startForm(startFrom, { kind, item: s.item, claim: s.claim, run: s.run, prompt, deliver: kind === 'deliver' ? f.deliver : null, note, bases: s.bases || null, rules, items: s.items || null, estimateId: s.estimateId, estimateRevision: s.estimateRevision, estimate: s.estimate });
 }
 
 const estimating = new Set();
@@ -2079,7 +2079,7 @@ function estimatePreview(f) {
   const steps = (f.steps || []).filter((s) => s.estimateId);
   const pending = estimating.has(f.key);
   showDrawer('Estimate with Codex', `<span>${esc(f.title)}</span>`, `<div class="form" id="estimate-preview">
-    <p class="meta">Review the suggested model and effort for each item. Running the estimate uses Codex and may incur usage charges.</p>
+    <p class="meta">Review the suggested model and effort for each item. Stage inputs include open tasks and ticket requirements, including completed tickets. Running the estimate uses Codex and may incur usage charges.</p>
     <div class="card">${steps.map((s) => `<div class="row"><div class="txt"><b>${esc(s.item || s.label)}</b>
       ${s.estimate ? `<div>${esc(s.estimate.model)} · ${esc(s.estimate.effort)}${s.estimate.complexity ? ` · ${esc(s.estimate.complexity)}` : ''}</div><div class="meta">${esc(s.estimate.why || '')}</div>` : '<div class="meta">Not estimated yet</div>'}</div></div>`).join('') || '<p class="empty">No estimable items.</p>'}</div>
     <div class="bar"><button type="button" class="btn primary" data-estimate="batch"${steps.length && !pending ? '' : ' disabled'}>${pending ? 'Estimating…' : 'Run batch estimate'}</button><button type="button" class="btn" id="drawer-close2">Close</button></div></div>`);
@@ -2219,7 +2219,7 @@ async function loadCodexChoices(f, options, opts) {
     chooser.disabled = true;
     status.textContent = 'Saving…';
     try {
-      await post('/api/estimate', { key: f.key, id: options.estimateId, choice });
+      await post('/api/estimate', { key: f.key, id: options.estimateId, revision: options.estimateRevision, choice });
       let updated;
       if (current.data?.key === f.key) {
         current.text = null;
@@ -2243,7 +2243,11 @@ async function loadCodexChoices(f, options, opts) {
   };
   save.onclick = () => {
     const choice = codexChoice(models, model.value, effort.value);
-    persist({ model: choice.model || choice.defaultModel, effort: choice.effort || choice.defaultEffort });
+    if (!choice.model || !choice.effort) {
+      status.textContent = 'Select both a model and an effort to save an override.';
+      return;
+    }
+    persist({ model: choice.model, effort: choice.effort });
   };
   reset.onclick = () => persist(null);
 }

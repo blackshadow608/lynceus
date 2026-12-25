@@ -87,7 +87,7 @@ try {
 }
 
 // Bump when parseSession stores new fields: every log is then read again.
-const PARSER_VERSION = 6;
+const PARSER_VERSION = 7;
 if (db.prepare('PRAGMA user_version').get().user_version !== PARSER_VERSION) {
   db.exec(`UPDATE sessions SET size = -1; PRAGMA user_version = ${PARSER_VERSION};`);
 }

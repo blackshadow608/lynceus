@@ -205,3 +205,32 @@ test('HTTP catalog and estimate routes persist choices for UI and MCP without ch
   assert.equal((await page()).steps.find((s) => s.estimateId === id).provider, 'claude');
   assert.equal(calls().length, before + 1);
 });
+
+test('owned Codex turns appear before the first log is indexed', async () => {
+  const { startSession, sessions, session, board } = await import('../src/model.mjs');
+  const { codexStop } = await import('../src/codex-runtime.mjs');
+  const { sessionId: id, turnId } = await startSession({
+    key, item: 'Test live activity', cwd: path.join(projects, 'app'), provider: 'codex', prompt: '[stub:slow]',
+  });
+  try {
+    assert.equal(sessions().find((s) => s.id === id)?.agent, 'working');
+    assert.equal((await session(id)).pendingLog, true);
+    assert.equal(board().totals.active, 1);
+  } finally { await codexStop({ id, turnId }); }
+});
+
+test('stale edits and malformed MCP choices are refused before estimation', async () => {
+  await import('../src/mcp-tools.mjs');
+  const { job } = await import('../src/mcp-act.mjs');
+  const f = feature(key, { visit: false });
+  const id = 'stage:review';
+  const before = calls().length;
+  await assert.rejects(estimateFeature(f, { id, revision: 'old', choice: null }), /Work changed/);
+  for (const fields of [{ reset: 'false' }, { model: '', effort: '' }, { model: null }]) {
+    await assert.rejects(job({ name: 'codex_estimate', key, id, ...fields }), /boolean|model and effort/);
+  }
+  assert.equal(calls().length, before);
+  const scope = estimateItems(f).find((i) => i.id === id).text;
+  assert.doesNotMatch(scope, /Cancelled task|Cancelled ticket/);
+  assert.match(scope, /Stream one million/);
+});

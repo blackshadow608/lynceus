@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import { readDoc, taskRunInput } from './vault.mjs';
 import { estimateRuns, savedEstimate, saveChoice } from './codex-estimates.mjs';
 import { startRun } from '../public/provider.js';
+
+export const revisionOf = (item) => createHash('sha256').update(item.text).digest('hex');
 
 // Stage objectives are independent of whether the start form has a prompt yet.
 const OBJECTIVES = {
@@ -31,7 +34,7 @@ function entriesOf(f) {
     `Feature: ${f.title || f.key || 'Untitled feature'}`,
     f.repo && `Repository: ${f.repo}`,
     f.intro,
-    ...(f.kv || []).filter((v) => /^(goal|approach|scope|objective)$/i.test(v.key)).map((v) => `${v.key}: ${v.value}`),
+    ...(f.kv || []).filter((v) => /^(problem|goal|approach|scope|objective)$/i.test(v.key)).map((v) => `${v.key}: ${v.value}`),
   ].filter(Boolean).join('\n');
   const entries = [];
   for (const t of tickets) {
@@ -55,8 +58,12 @@ function entriesOf(f) {
     });
   });
   const scope = [
-    ...tickets.map((t) => `Ticket: ${t.num || ''} ${t.title || t.rel}`),
-    ...tasks.map(taskText),
+    ...tickets.filter((t) => t.state !== 'cancelled').map((t) => {
+      const sections = (t.rel && readDoc(t.rel) || '').split(/^## +/m);
+      const requirements = sections.filter((s) => /^(acceptance|done when|requirements|scope|goal|description)\b/i.test(s));
+      return [`Ticket: ${t.num || ''} ${t.title || t.rel}`, ...requirements].join('\n').replace(/\[[ xX]\]/g, '[]');
+    }),
+    ...tasks.filter((t) => !completed(t)).map(taskText),
   ].join('\n');
   for (const [step, objective] of Object.entries(OBJECTIVES)) {
     if (f.kind && f.kind !== 'feature' && ['ticket_review', 'cleanup'].includes(step)) continue;
@@ -67,7 +74,8 @@ function entriesOf(f) {
 }
 
 export function estimateItems(f) {
-  return entriesOf(f).map((entry) => entry.item);
+  return entriesOf(f).map(({ item, note }) => note?.provider === 'codex'
+    ? { ...item, pin: { model: note.model, effort: note.effort } } : item);
 }
 
 // Reads only the saved choices; a model call is made exclusively by estimateFeature.
@@ -78,8 +86,9 @@ export function attachEstimates(f, steps) {
     if (!st) continue;
     const estimate = f.key ? savedEstimate(f.key, item) : null;
     st.estimateId = item.id;
+    st.estimateRevision = revisionOf(item);
     st.estimate = estimate;
-    if (!estimate || (!estimate.manual && note?.provider && note.provider !== 'codex')) continue;
+    if (!estimate || (!estimate.manual && (note?.provider ? note.provider !== 'codex' : note?.model || note?.effort))) continue;
     const preset = estimate.manual ? {} : note;
     st.run = {
       provider: 'codex', model: preset?.model || estimate.model, effort: preset?.effort || estimate.effort,
@@ -97,6 +106,7 @@ export async function estimateFeature(f, body) {
   if (typeof body.id !== 'string' || !body.id) throw new Error('An estimate item ID is required.');
   const item = items.find((i) => i.id === body.id);
   if (!item) throw new Error('Unknown estimate item ID for this feature.');
+  if (body.revision !== undefined && body.revision !== revisionOf(item)) throw new Error('Work changed. Reload before editing this choice.');
   if (!hasChoice) return { estimates: await estimateRuns(f.key, [item]) };
   await saveChoice(f.key, item, body.choice);
   const estimate = savedEstimate(f.key, item);

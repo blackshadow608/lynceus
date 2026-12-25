@@ -143,7 +143,7 @@ function meter(key, label, cands, now) {
   const stale = c.resetsAt != null && c.resetsAt <= now;
   const ageMs = Math.max(0, now - c.at);
   const remainingPct = stale ? null : Math.max(0, Math.round((100 - c.pct) * 10) / 10);
-  return { key, label, pct: Math.round(c.pct), remainingPct, estimatedTokensRemaining: null,
+  return { key, label, pct: c.pct, remainingPct, estimatedTokensRemaining: null,
     resetsAt: c.resetsAt, at: c.at, source: c.source, stale, ageMs, aged: ageMs > OLD_MS };
 }
 

@@ -622,6 +622,7 @@ export const TOOLS = [
       id: { type: 'string', description: 'Estimate ID returned by a batch, e.g. stage:review.' },
       model: { type: 'string', description: 'Save this Codex model for id with effort.' },
       effort: { type: 'string', description: 'Supported reasoning effort for the chosen model.' },
+      revision: { type: 'string', description: 'Expected source revision for an edit.' },
       reset: { type: 'boolean', description: 'Clear the saved choice for id.' },
       plugin: { type: 'string', description: 'plugin_run: the name of the plugin (its folder under plugins/).' },
     }, required: ['name'] },
