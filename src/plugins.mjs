@@ -379,9 +379,10 @@ export function scheduleTick(now = Date.now()) {
   return started;
 }
 
-export function startSchedule() {
-  scheduleTick();
-  setInterval(scheduleTick, config.pollMs).unref();
+export function startSchedule(paused = () => false) {
+  const tick = () => { if (!paused()) scheduleTick(); };
+  tick();
+  setInterval(tick, config.pollMs).unref();
 }
 
 // ---- view ---------------------------------------------------------------------------------------

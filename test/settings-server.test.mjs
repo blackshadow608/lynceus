@@ -92,3 +92,27 @@ test('show in the file manager runs the command of this system; with no such com
   assert.equal(res.status, 200);
   assert.equal(fs.readFileSync(log, 'utf8').trim(), process.platform === 'darwin' ? `-R ${note}` : path.dirname(note));
 });
+
+test('the installer must drain an idle server and own the cancellation token', async () => {
+  const cli = path.join(root, 'idle-agent');
+  fs.writeFileSync(cli, '#!/bin/sh\necho "[]"\n', {mode:0o755});
+  const s = await start(null, {LYNCEUS_CLAUDE:cli});
+  const token = 'a'.repeat(32);
+  const post = (op, id = token) => s.post('/api/drain',{op,token:id});
+  assert.equal((await post('begin','short')).status,409);
+  assert.deepEqual(await (await post('begin')).json(),{drained:true});
+  assert.equal((await post('begin')).status,409);
+  assert.equal((await s.post('/api/start',{})).status,503);
+  assert.equal((await s.post('/mcp',{})).status,503);
+  assert.equal((await post('cancel','b'.repeat(32))).status,409);
+  assert.deepEqual(await (await post('cancel')).json(),{drained:false});
+  assert.equal((await s.get('/api/board')).status,200);
+  for (const agent of [{status:'busy'}, {state:'blocked'}, {status:'unexpected'}]) {
+    const list = JSON.stringify([{sessionId:'test-session', ...agent}]);
+    fs.writeFileSync(cli, "#!/bin/sh\necho '" + list + "'\n");
+    assert.equal((await post('begin')).status,409);
+  }
+  fs.writeFileSync(cli, '#!/bin/sh\necho broken\n');
+  assert.equal((await post('begin')).status,409);
+  assert.equal((await s.get('/api/board')).status,200);
+});

@@ -4,7 +4,11 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { config, ROOT } from './config.mjs';
-import { ingest, archive } from './store.mjs';
+import { setBootCommit } from './stable-monitor.mjs';
+import { codexLives } from './codex-runtime.mjs';
+import { claudeIdle } from './live.mjs';
+import { listPlugins, runningNow } from './plugins.mjs';
+import { ingest, archive, allRuns, allSessions } from './store.mjs';
 import { board, feature, agents, steps, session, sessions, openPath, startSession, taskGroups, writeMovedStages, skillsFor, tasksPage, taskStart } from './model.mjs';
 import { readDoc } from './vault.mjs';
 import { Conflict } from './write.mjs';
@@ -36,6 +40,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 // Capture at boot: changing the checkout cannot make an old process look upgraded.
 let commit = null;
 try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe', timeout: 2000 }).trim(); } catch { /* source archive */ }
+setBootCommit(commit);
 const routes = {
   '/api/runtime': () => ({ commit, root: ROOT, vault: config.vault, data: config.dataDir }),
   '/api/board': () => board(),
@@ -116,12 +121,64 @@ async function readJson(req) {
   return JSON.parse(text || '{}');
 }
 
+// The updater claims a brief, exclusive window. Count handlers, not sockets:
+// a disconnected client may still have a launch in progress.
+let drain = null;
+let handling = 0;
+async function drainForUpdate({ op, token } = {}) {
+  if (typeof token !== 'string' || !/^[a-zA-Z0-9-]{24,128}$/.test(token)) throw new Error('Invalid drain token');
+  if (op === 'cancel') {
+    if (drain?.token !== token || drain.checking) throw new Error('No matching drain');
+    clearTimeout(drain.timer);
+    drain = null;
+    return { drained: false };
+  }
+  if (op !== 'begin' || drain || handling) throw new Error('Another request is still in progress');
+  drain = { token, checking:true };
+  try {
+    await ingest({ maxAgeMs: 0 });
+    if (!await claudeIdle()) throw new Error('Claude is busy or its state is unknown');
+    const history = new Map(allSessions().map(s => [s.id, s.codexTurn]));
+    const owners = new Map(codexLives().map(s => [s.id, s]));
+    for (const run of Object.values(allRuns())) {
+      if (run.provider !== 'codex') continue;
+      const live = owners.get(run.session_id);
+      if (live?.agent === 'stopped') continue;
+      const last = history.get(run.session_id);
+      if ((live && live.agent !== 'unknown') || !last || !last.status || last.status === 'unknown' ||
+          (run.turn_id && last.id !== run.turn_id)) throw new Error('Codex is busy or its state is unknown');
+    }
+    if (runInfo().length || pendingCalls() || listPlugins().some(p => runningNow(p.name)) ||
+        [...owners.values()].some(s => s.agent === 'working' || s.agent === 'waiting'))
+      throw new Error('Work is still active');
+    drain.checking = false;
+    drain.timer = setTimeout(() => { drain = null; }, 120_000).unref();
+    return { drained:true };
+  } catch (error) {
+    drain = null;
+    throw error;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const json = (code, body) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
   // Only this machine's own page may talk to the tool: no other site, no rebound host name.
   if (!HOSTS.includes(req.headers.host)) return json(403, { error: 'forbidden' });
   // The MCP endpoint has its own request check (no Origin header), see src/mcp.mjs.
+  if (req.method === 'POST' && url.pathname === '/api/drain') {
+    if (!HOSTS.some(h => req.headers.origin === 'http://' + h) || !req.headers['content-type']?.startsWith('application/json'))
+      return json(403, {error:'forbidden'});
+    try { return json(200, await drainForUpdate(await readJson(req))); }
+    catch (error) { return json(409, {error:error.message}); }
+  }
+  if (drain) return json(503, { error: 'Stable update in progress. Retry after restart.' });
+  handling++;
+  try {
+    await handle(req, res, url, json);
+  } finally { handling--; }
+});
+async function handle(req, res, url, json) {
   if (url.pathname === '/mcp') return serveMcp(req, res);
   if (req.method === 'POST') {
     const fn = posts[url.pathname];
@@ -165,7 +222,7 @@ const server = http.createServer(async (req, res) => {
     console.error(e);
     res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: e.message }));
   }
-});
+}
 
 onFacts(notify);
 onProfile(notify);
@@ -183,7 +240,7 @@ server.listen(config.port, '127.0.0.1', () => {
   console.log(`Lynceus → http://localhost:${config.port}`);
   startUsagePolling();
   // Plugins run on their schedule inside the server: a look now (a catch-up) and on every poll tick (`docs/plugins.md`).
-  startSchedule();
+  startSchedule(() => !!drain);
   // Read each repo's profile once in the background, so the first page runs no loader.
   // The worktree folders of the features too: a start form or a queue item in one must not find "reading" after a restart.
   warmProfiles([...gitRepos().map((r) => path.join(config.projectsDir, r)), ...treeFolders()]).catch((e) => console.error(`profiles: ${e.message}`));

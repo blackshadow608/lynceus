@@ -114,7 +114,7 @@ const sessionBrief = (s, reasons) => ({
   activeMs: s.activeMs, outputTokens: s.tokens.output, contextTokens: s.contextTokens, model: s.model,
   active: s.active, agent: s.agent, itemDone: !!s.itemDone, subagents: s.subagents.length, firstPrompt: s.firstPrompt, reasons,
   kind: s.live?.kind, canStop: s.live?.canStop, canReply: s.live?.canReply, turnId: s.live?.turnId,
-  signals: s.signals?.filter(e => e.type === 'validation'), signal: latestSignals(s.signals), doing: s.doing || null,
+  signals: s.validationSignals ?? s.signals?.filter(e => e.type === 'validation'), signal: latestSignals(s.signals), doing: s.doing || null,
 });
 
 const maxTs = (list) => list.filter(Boolean).sort().at(-1) || null;

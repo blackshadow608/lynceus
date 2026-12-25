@@ -10,7 +10,9 @@ export function verifyMac(root, sha) {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('Expected the full tested SHA');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-mac-'));
   const clone = path.join(temp, 'source');
-  const env = { HOME: temp, PATH: process.env.PATH, TMPDIR: temp, LANG: 'en_US.UTF-8',
+  const home = path.join(temp, 'home');
+  fs.mkdirSync(home);
+  const env = { HOME: home, PATH: process.env.PATH, TMPDIR: temp, LANG: 'en_US.UTF-8',
     PYTHON: process.env.PYTHON || 'python3', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding:'utf8', stdio:'pipe' }).trim();
   try {

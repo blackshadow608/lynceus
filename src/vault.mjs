@@ -285,10 +285,12 @@ function stagesOf(f) {
   const said = f.kv.find((k) => /^stage$/i.test(k.key))?.value.toLowerCase();
   // A stage can also be named by an old word (`aliases`): `**Stage:** Review` is Build and review.
   const explicit = said ? defs.findIndex((s) => [s.id, s.label.toLowerCase(), ...(s.aliases || [])].some((w) => said.startsWith(w))) : -1;
-  const checkDirect = direct && explicit < 0 && !closedNote && built && clean;
+  const policies = direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [];
+  const checkDirect = direct && built && clean && ((explicit < 0 && !closedNote) ||
+    (policies.length && (closedNote || ['monitor','done'].includes(defs[explicit]?.id))));
   const release = checkDirect && evidence.length === 1 && singleRepo(f)
     ? verifiedRelease(mainOf(f.repo), evidence[0], f.worktrees.map((w) => w.branch).filter(Boolean)) : null;
-  const monitoring = stableMonitor(config.dataDir, f.key, direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [], release);
+  const monitoring = stableMonitor(config.dataDir, f.key, policies, release, closedNote);
   let delivery = null;
   // An old monitor result must not hide a withdrawn release when the worktree is gone.
   const dl = () => (delivery ||= deliveryOf(f, { delivered: (monitoredOk && !direct) || closedNote }));
@@ -346,6 +348,10 @@ function stagesOf(f) {
     // The Stage line sets the stage. A stage marked `auto` moves on by itself once its rule holds:
     // monitoring that went well ends the feature without a click.
     let at = explicit;
+    if (monitoring && monitoring.status !== 'passed' && defs[at]?.id === 'done') {
+      const monitor = defs.findIndex(s => s.id === 'monitor');
+      if (monitor >= 0) at = monitor;
+    }
     while (at < defs.length - 1 && defs[at].auto && test(defs[at].done)) at++;
     if (at > explicit) moved = { from: defs[explicit].label, to: defs[at].label };
     stages = defs.map((s, i) => ({ id: s.id, label: s.label, state: i < at ? 'done' : i === at ? 'current' : 'todo' }));

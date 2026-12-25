@@ -21,11 +21,16 @@ function read() {
   return new Promise((resolve) => execFile(config.claudeBin, ['agents', '--json', '--all'], { timeout: 15_000, maxBuffer: 8e6 }, (err, out) => {
     let list;
     try { list = JSON.parse(out); } catch { known = false; return resolve(); }
+    if (err || !Array.isArray(list) || list.some(s => !s || typeof s.sessionId !== 'string')) {
+      known = false;
+      return resolve();
+    }
     known = true;
     live = new Map(list.map((s) => [s.sessionId, { agent: stateOf(s), kind: s.kind, shortId: s.id || String(s.sessionId).slice(0, 8), name: s.name }]));
     const now = [...live].map(([id, s]) => id + s.agent).sort().join();
     if (now !== signature) { signature = now; notify(); }
-    resolve();
+    resolve(list.every(s => s.status !== 'busy' && s.state !== 'blocked' &&
+      (s.status === 'idle' || ['done','stopped','failed','cancelled'].includes(s.state))));
   }));
 }
 read();
@@ -33,6 +38,10 @@ setInterval(read, 5000).unref();
 
 // Read the list now, not at the next tick, and say what it holds for one session:
 // { sessionId, agent, kind, shortId } or null when no agent holds it. For a check just before a key press.
+export async function claudeIdle() {
+  return (await read()) === true;
+}
+
 export async function liveNow(sessionId) {
   await read();
   return find(sessionId);

@@ -231,7 +231,8 @@ test('only real header PR and delivery fields count across fenced headings', asy
 });
 
 test('opt-in stable gate binds real CI evidence, installation and smoke to the exact release', async () => {
-  const { saveReceipt } = await import('../src/stable-monitor.mjs');
+  const { saveReceipt, setBootCommit } = await import('../src/stable-monitor.mjs');
+  setBootCommit(commit);
   const policy = '**Monitoring:** github-stable org/app';
   home([direct, policy, ok].join('\n'));
   assert.equal(scan().current, 'Monitor');
@@ -245,6 +246,15 @@ test('opt-in stable gate binds real CI evidence, installation and smoke to the e
   saveReceipt(at('data'), proof);
   assert.equal(row().workState, 'Done');
   assert.match(await next(), /Do now: .*"step":"close"/);
+  home([direct, policy, '**Stage:** Monitor'].join('\n'));
+  assert.equal(scan().current, 'Done');
+  setBootCommit(base);
+  assert.equal(scan().current, 'Monitor');
+  home([direct, policy, '**Stage:** Done'].join('\n'));
+  assert.equal(scan().current, 'Monitor');
+  home([direct, policy, '**Closed:** 2026-12-25'].join('\n'));
+  assert.equal(scan().current, 'Done');
+  setBootCommit(tip);
   home(['**Delivery:** direct v1.2.4 ' + tip, policy, ok].join('\n'));
   assert.equal(scan().current, 'Monitor');
   home([direct, '**Monitoring:** external service', ok].join('\n'));
