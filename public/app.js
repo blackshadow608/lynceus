@@ -64,7 +64,7 @@ const isCodex = (id) => typeof id === 'string' && id.startsWith('codex:');
 // A Claude session key is the bare id Claude printed; every other provider's key starts with `<provider>:`
 // (`sessionIdentity` of src/session-id.mjs). Only Claude has `claude attach` and Herdr.
 const isClaude = (id) => typeof id === 'string' && !id.includes(':');
-const providerName = (id) => isCodex(id) ? 'Codex' : 'Claude';
+const providerName = (id) => isCodex(id) ? 'Codex' : isClaude(id) ? 'Claude' : id.split(':')[0];
 const herdrButton = (id) => isClaude(id) ? `<button type="button" class="btn small" data-herdr="${esc(id)}">Open in Herdr</button>` : '';
 const live = (on) => (on ? agentPill('working') : '');
 
@@ -206,7 +206,7 @@ const itemRow = (it, withBadge = true) => `<a href="#" class="row" ${it.task != 
 
 const sessionRow = (s, sub = '', attrs = '', time = when(s.endTs)) => `<a class="srow" href="#/s/${s.id}" ${attrs} title="${s.reasons?.length ? 'Linked because ' + s.reasons.map((r) => REASONS[r]).join(', and ') : 'Open session'}">
   <span class="meta num">${time}</span>
-  <span class="one"><span class="t">${esc(s.title)}</span> <span class="meta">${providerName(s.id)}</span> ${agentPill(s.agent)}${checkPill(s)}${s.agent === 'working' ? stepLine(s.doing, s.id) : ''}${sub ? `<div class="meta one">${sub}</div>` : ''}</span>
+  <span class="one"><span class="t">${esc(s.title)}</span> <span class="meta">${esc(providerName(s.id))}</span> ${agentPill(s.agent)}${checkPill(s)}${s.agent === 'working' ? stepLine(s.doing, s.id) : ''}${sub ? `<div class="meta one">${sub}</div>` : ''}</span>
   <span class="meta num">${plural(s.prompts, 'prompt')} · ${fmtDur(s.activeMs)} · ${plural(s.toolCalls, 'call')}</span></a>`;
 
 // ---- board -------------------------------------------------------------------
@@ -819,6 +819,14 @@ function signalRow(e) {
 }
 
 function sessionView(s) {
+  if (s.external) return `<div class="bar"><a class="btn small" href="#/sessions">‹ Sessions</a>
+    ${s.features.map(f => `<a class="btn small" href="#/f/${enc(f.key)}">${esc(f.title)}</a>`).join('')}</div>
+    <section><div class="label">External executor · ${esc(s.provider)}</div><h1>${esc(s.title)}</h1>
+    <p>${s.agent === 'stopped' ? 'Finished' : 'Completion unconfirmed'} · <code>${esc(s.id)}</code></p>
+    <p class="meta">This is the saved launch. Check the executor for its transcript and live controls.</p></section>
+    <section class="card pad"><div class="label">Folder</div><p class="mono">${esc(s.cwd)}</p>
+    <div class="label">Prompt</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(s.run.prompt)}</div></section>`;
+
   const groups = {};
   for (const [t, c] of Object.entries(s.tools)) groups[toolGroup(t)] = (groups[toolGroup(t)] || 0) + c;
   const tools = Object.entries(groups).sort((a, b) => b[1] - a[1]);
@@ -2379,7 +2387,7 @@ async function goStart() {
     <p>The session runs in the background in <code>${esc(out.cwd)}</code>, on ${out.model ? `<b>${esc(out.model)}</b>` : 'your model setting'}, effort ${out.effort ? `<b>${esc(out.effort)}</b>` : 'from your setting'}.</p>
     ${isClaude(out.sessionId) ? `<p>To talk to it, in a terminal: <code>claude attach ${esc(out.sessionId)}</code> or <code>claude agents</code>.</p>`
       : isCodex(out.sessionId) ? '<p>Open the session to follow its turn and answer requests.</p>'
-      : `<p>Its session is <code>${esc(out.sessionId)}</code>. Follow and stop it in ${esc(current.start.agent?.label || out.provider)} itself: this tool keeps no log of it.</p>`}
+      : `<p>Its session is <code>${esc(out.sessionId)}</code>. Follow and stop it in ${esc(current.start.agent?.label || out.provider)} itself: this tool keeps no log of it.</p><a class="btn primary" href="#/s/${esc(out.sessionId)}">View launch ›</a>`}
     ${isClaude(out.sessionId) || isCodex(out.sessionId) ? `<div class="bar"><a class="btn primary" href="#/s/${out.sessionId}">Open its page ›</a>${herdrButton(out.sessionId)}</div>
     <p class="meta">Its page works once the session has written its first lines (a few seconds). This page refreshes by itself.</p>` : ''}</div>`;
   toast('Session started');

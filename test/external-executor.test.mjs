@@ -52,7 +52,7 @@ after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const { readExecutors, executorProblem, readLaunchOutput, buildArgs, externalExecutors } = await import('../src/external.mjs');
 const { providerChoices, executorFor, queueRestriction, screenFor, replyFor, stopFor } = await import('../src/executors.mjs');
-const { startSession } = await import('../src/model.mjs');
+const { startSession, session: sessionPage } = await import('../src/model.mjs');
 const { allRuns, getRun } = await import('../src/store.mjs');
 const { agentByPrefix, agentOf, liveOf } = await import('../src/live.mjs');
 const { Conflict } = await import('../src/write.mjs');
@@ -169,6 +169,13 @@ test('a start saves a run under the provider\'s own id, claims the task and send
   assert.equal(run.status, 'running');
   assert.equal(run.model, 'small');
 
+  const page = await sessionPage(started.sessionId);
+  assert.equal(page.external, true);
+  assert.equal(page.pendingLog, false);
+  assert.equal(page.provider, 'example');
+  assert.equal(page.run.prompt, prompt);
+  assert.equal(page.canStop, false);
+  assert.equal(page.canReply, false);
   const session = saved(started.sessionId);
   assert.equal(session.prompt, prompt, 'the prompt arrives character for character');
   assert.equal(session.folder, cwd);

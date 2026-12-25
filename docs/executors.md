@@ -18,7 +18,7 @@ Nothing else: version 1 has no screen, no answer, no stop and no queue for an ex
 | Queue | yes | no | no |
 | Screen, answer, stop | yes | on the page | no: refused by name |
 | Usage warning and meters | yes | no | no |
-| Session log, "What is it doing?", links | yes | yes | no: there is no log here |
+| Session log, "What is it doing?", links | yes | yes | saved launch only |
 
 ## Three rules
 
@@ -117,7 +117,7 @@ answer names the provider beside the session id.
 - No screen, answer or stop: the dispatcher of `src/executors.mjs` refuses each one by name
   (`This session's provider ("example") does not support a screen.`). It never falls through to Claude's.
 - No queue: a ticket with an external provider is "start it from its ticket panel", as a Codex ticket is.
-- No session log, so no Sessions row, no "What is it doing?", no links from the files it touched, no usage. The MCP
+- The Sessions row opens a read-only launch record with the prompt, folder and last known outcome. No transcript, no "What is it doing?", no links from the files it touched, no usage. The MCP
   answer of a start still ends with `Next: wait …`, and `wait` cannot follow this session: it watches logs. Look at
   the session in the executor itself.
 - No `**Provider:**` line for a plain task line: a task is started with another agent by choosing it in the start

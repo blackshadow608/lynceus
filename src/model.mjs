@@ -64,15 +64,20 @@ function loadSessions(repos) {
   // A turn can be working before its first log is indexed. The owning app-server
   // is authoritative even when a test board watches a separate log directory.
   const seen = new Set(indexed.map((s) => s.id));
-  for (const live of codexLives()) {
-    const run = runs[live.id];
-    if (!run || seen.has(live.id) || !['working', 'waiting'].includes(live.agent)) continue;
+  const pending = new Set(codexLives().filter((l) => ['working', 'waiting'].includes(l.agent)).map((l) => l.id));
+  for (const run of Object.values(runs)) {
+    const id = run.session_id;
+    if (seen.has(id) || run.provider === 'claude') continue;
+    const external = run.provider !== 'codex';
+    if (!external && !pending.has(id)) continue;
+    // External commands have no transcript. Keep their saved launch record available
+    // even after a restart or removal of the local executor configuration.
     indexed.push({
-      id: live.id, nativeId: live.nativeId, provider: 'codex', cwd: run.cwd, model: run.model,
+      id, nativeId: run.native_id, provider: run.provider, cwd: run.cwd, model: run.model,
       startTs: run.started_at, endTs: run.started_at, firstPrompt: run.prompt, prompts: 1,
       tokens: { input: null, output: null }, activeMs: 0, toolCalls: 0, errors: 0,
       filesRead: [], filesWritten: [], signals: [], subagents: [], tools: {}, skills: [], commands: [],
-      pendingLog: true,
+      pendingLog: !external, external,
     });
   }
   return indexed.map((s) => {
@@ -83,7 +88,7 @@ function loadSessions(repos) {
     s.refsM = (s.filesMentioned || []).map((p) => vaultRel(p, s)).filter(Boolean);
     // Claude falls back to recent log activity when its agents list is unavailable.
     // Codex supports actions only when Lynceus owns the active turn.
-    s.live = s.provider === 'codex' ? liveOf(s.id) : null;
+    s.live = s.external ? { kind: 'external', agent: s.run.status === 'finished' ? 'stopped' : 'unknown', canStop: false, canReply: false } : s.provider === 'codex' ? liveOf(s.id) : null;
     const finished = s.codexTurn && (!s.live?.turnId || s.live.turnId === s.codexTurn.id) && s.codexTurn.status !== 'unknown';
     const agent = s.live ? (s.live.agent === 'unknown' && finished ? 'stopped' : s.live.agent) : agentOf(s.id);
     s.agent = agent === undefined && s.provider === 'claude' ? (Date.now() - s.mtime < ACTIVE_MS ? 'working' : null) : (agent ?? null);
@@ -572,13 +577,13 @@ export async function session(id) {
   // A session started from the tool is known by its short id until its log is indexed.
   const s = findSessionById(sessions, id);
   const src = s && sessionSource(s.id);
-  if (!s || (!src && !s.pendingLog)) return null;
+  if (!s || (!src && !s.pendingLog && !s.external)) return null;
   const { summary, steps } = src ? await parseSession(src, { provider: s.provider, withSteps: true }) : { summary: s, steps: [] };
   const features = vault.features.map((f) => ({ key: f.key, title: f.title, kind: f.kind, reasons: reasonsFor(s, f, ctx) })).filter((f) => f.reasons.length);
   return {
     ...sessionBrief(s, []), tokens: summary.tokens, tools: summary.tools, skills: summary.skills, commands: summary.commands,
     subagentList: summary.subagents, filesWritten: summary.filesWritten, filesRead: summary.filesRead, version: summary.version,
-    pendingLog: !src, archived: !!src?.endsWith('.gz'), steps, features, home: os.homedir(), editor: config.editor, prs: summary.prs || [], vaultPath: config.vault,
+    pendingLog: !src && !s.external, external: !!s.external, archived: !!src?.endsWith('.gz'), steps, features, home: os.homedir(), editor: config.editor, prs: summary.prs || [], vaultPath: config.vault,
     run: s.run && { prompt: s.run.prompt, output: s.run.output, item: s.run.item, model: s.run.model, effort: s.run.effort },
     lastMessage: lastMessageOf(steps), signals: summary.signals,
     recent: steps.flatMap((st) => st.actions).slice(-8).reverse().map((a) => ({ text: a.text || a.label, ts: a.ts, error: !!a.error })),
