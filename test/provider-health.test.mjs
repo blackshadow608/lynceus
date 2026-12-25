@@ -204,3 +204,12 @@ test('bad settings are reported without exposing their contents or choosing othe
   assert.equal(c.Diagnostics.status, 'fail');
   assert.equal(fs.existsSync(file('calls')), false);
 });
+
+test('the release interpreter is independent of the profile loader', async t => {
+  const { env, file, report } = await fixture(t);
+  env.PYTHON = file('missing-python');
+  const checks = await report();
+  assert.equal(checks.Python.status, 'pass');
+  assert.equal(checks.pytest.status, 'skip');
+  assert.match(checks.pytest.fix, /PYTHON/);
+});

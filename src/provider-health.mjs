@@ -63,14 +63,19 @@ async function pythonChecks(config) {
   for (const file of candidates) {
     const version = await command(file, ['-B', '-c', 'import sys; print(sys.version_info[0], sys.version_info[1])'], 1500);
     if (!version.ok || !/^\d+ \d+$/.test(version.out.trim()) || isOld(version.out.trim().split(' ').map(Number))) continue;
-    // Do not load pytest, its plugins or conftest.py.
-    const pytest = await command(file, ['-B', '-P', '-c', 'import importlib.util; print(importlib.util.find_spec("pytest") is not None)']);
-    return [pass('Python', 'Meets the profile loader requirement.'), pytest.ok && pytest.out.trim() === 'True'
-      ? pass('pytest', 'Module found for this Python.')
-      : warn('pytest', 'Module unavailable for this Python.', 'Install pytest for the profile tests.')];
+    return pass('Python', 'Meets the profile loader requirement.');
   }
-  return [warn('Python', 'No supported interpreter found.', `Install Python ${MIN_PYTHON.join('.')} or newer for profiles.`),
-    skip('pytest', 'No supported Python.', 'Check Python first.')];
+  return warn('Python', 'No supported interpreter found.', `Install Python ${MIN_PYTHON.join('.')} or newer for profiles.`);
+}
+
+// Match scripts/release.mjs, independently of profile.python. Do not import plugins.
+async function pytestCheck() {
+  const pytest = await command(process.env.PYTHON || 'python3', ['-B', '-P', '-c',
+    'import importlib.util; print(importlib.util.find_spec("pytest") is not None)']);
+  const fix = 'Set PYTHON to an interpreter with pytest for the release tests.';
+  if (!pytest.ok) return skip('pytest', 'Test interpreter unavailable or unsupported.', fix);
+  return pytest.out.trim() === 'True' ? pass('pytest', 'Module found for the test interpreter.')
+    : warn('pytest', 'Module unavailable for the test interpreter.', fix);
 }
 
 function vaultCheck(vault) {
@@ -261,7 +266,7 @@ async function collect() {
       : fail('Node', 'Runtime does not meet the package requirement.', 'Install the Node version required by package.json.'),
     command('git', ['--version']).then(r => r.ok && /^git version \d/.test(r.out)
       ? pass('Git', 'Version available.') : fail('Git', 'Version unavailable.', 'Install Git and check PATH.')),
-    pythonChecks(config), vaultCheck(config.vault), localCheck(config.port, false), localCheck(config.port, true),
+    pythonChecks(config), pytestCheck(), vaultCheck(config.vault), localCheck(config.port, false), localCheck(config.port, true),
     ...providerChecks('Claude', config.claudeBin, 'Claude /usage',
       () => claudeUsage(config.claudeBin), () => claudeCatalog(config.claudeBin, workflow)),
     logCheck('Claude logs', config.claudeProjects, latest.claude),
