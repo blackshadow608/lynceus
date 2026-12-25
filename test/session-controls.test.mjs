@@ -1,4 +1,4 @@
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,14 +10,24 @@ import { execFileSync } from 'node:child_process';
 // builds the dispatcher from a registry Map, so a test builds its own isolated instance (`cloneRegistry` plus a
 // test-only adapter) to exercise a third provider, instead of a production registry mutator (there is none): the
 // module's own dispatcher, built on its own registry, must stay unaware of anything a test adds to a clone.
+//
+// Every path this file's imports can reach (Codex sessions and archive, plugins, local config) is pointed at a
+// scratch folder, with stub binaries for `claude` and `codex`, before the first import of tool code; the scratch
+// root is removed when the tests end.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-session-controls-'));
 const stubClaude = path.resolve('test/stub-claude.mjs');
+const stubCodex = path.resolve('test/stub-codex.mjs');
+const codexHome = path.join(root, 'codex-home');
 Object.assign(process.env, {
   LYNCEUS_VAULT: path.join(root, 'vault'), LYNCEUS_DATA: path.join(root, 'data'),
   LYNCEUS_PROJECTS: path.join(root, 'projects'), LYNCEUS_SESSIONS: path.join(root, 'sessions'),
   LYNCEUS_CLAUDE: stubClaude, STUB_STATE: path.join(root, 'state.json'), STUB_FAIL: '1',
+  LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'),
+  LYNCEUS_CODEX: stubCodex, CODEX_HOME: codexHome,
+  LYNCEUS_CODEX_SESSIONS: path.join(codexHome, 'sessions'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(codexHome, 'archived_sessions'),
 });
 for (const d of ['vault', 'data', 'projects', 'sessions']) fs.mkdirSync(path.join(root, d), { recursive: true });
+after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 // A real waiting session, started with the stub binary directly before any tool module is imported, so its
 // "waiting" state (STUB_FAIL=1: the first session asks and never completes) is there once the list is first read.
