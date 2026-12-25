@@ -1,4 +1,4 @@
-import { test, before, after } from 'node:test';
+import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +28,13 @@ Object.assign(process.env, {
   LYNCEUS_CODEX_SESSIONS: path.join(codexHome, 'sessions'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(codexHome, 'archived_sessions'),
 });
 for (const d of ['vault', 'data', 'projects', 'sessions']) fs.mkdirSync(path.join(root, d), { recursive: true });
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+// The five-second live-list poll can launch a stub that rewrites state.json
+// during teardown. Keep the initial read and explicit liveNow calls real.
+mock.timers.enable({ apis: ['setInterval'] });
+after(() => {
+  mock.timers.reset();
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
 
 // A real waiting session, started with the stub binary directly before any tool module is imported, so its
 // "waiting" state (STUB_FAIL=1: the first session asks and never completes) is there once the list is first read.
