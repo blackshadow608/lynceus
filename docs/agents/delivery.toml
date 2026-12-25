@@ -6,7 +6,7 @@
 base = "main"                     # no remote: the branch the main checkout is on
 
 [checks]
-# source: CLAUDE.md:96 "`node --check` passes on every changed file, `npm test` passes"
+# source: CLAUDE.md:97 "`node --check` passes on every changed file, `npm test` passes"
 # Changed = against the merge base with main (deleted files skipped), plus new files not yet committed.
 run = [
   "{ git diff --name-only --diff-filter=d \"$(git merge-base main HEAD)\" -- '*.mjs' '*.js'; git ls-files --others --exclude-standard -- '*.mjs' '*.js'; } | xargs -n1 node --check",

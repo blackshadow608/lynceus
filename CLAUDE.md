@@ -46,6 +46,7 @@ Plain text, not an import: a docs file loads only when you read it.
 | `src/plugins.mjs` (the run of a plugin script), `src/pty-keys.py` | `docs/external-scripts.md` |
 | `public/plugin-tasks.js`, `src/plugins.mjs`, `plugins/`, `plugin.json`, the plugin routes and pages (`public/app.js`, `page.js`), `data/plugins/` | `docs/plugins.md` |
 | `examples/plugins/`, `plugins/README.md` (the example plugin, the default plugins folder) | `docs/plugins.md` |
+| `src/plugin-check.mjs`, `scripts/plugin-check.mjs` (`npm run plugin:check`) | `docs/extensions.md` |
 | `src/worktree.mjs`, `src/links.mjs`, `src/runs.mjs`, worktree folders, review in two repos | `docs/worktrees.md` |
 | `src/profile.mjs`, `profile-loader/`, `docs/agents/delivery.toml`, `profiles/`, the profile keys | `docs/profiles.md` |
 | `src/config.mjs`, `src/setup.mjs` (`npm run setup`), `src/skills.mjs`, `skills.json` (the skills of the flow and their pin), `config.default.json`, `config.local.json` | `docs/settings.md` |
