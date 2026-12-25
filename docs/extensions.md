@@ -4,10 +4,20 @@ Start with the change a user should see. A plugin produces a note. An executor s
 
 ## Ship a task plugin
 
-1. Start outside the active plugins folder. Copy just `plugin.json` and `example.mjs` from [example-tasks](../examples/plugins/example-tasks). Choose a unique lower-case folder name and a matching note under `Tasks/plugins/`. Review the command and schedule before enabling it. An overdue job may run immediately.
+1. Start outside the active plugins folder. Copy just `plugin.json` and `example.mjs` from [example-tasks](../examples/plugins/example-tasks). Choose a unique lower-case folder name and a matching note under `Tasks/plugins/`. Review the command and schedule before enabling it. An overdue job may run immediately. Run `npm run plugin:check -- <folder>` first (below) to catch a bad manifest before it is in place.
 2. Keep `"page": "builtin:tasks"`. Produce Markdown with stable block IDs. On the next run copy the state and completion date by ID. Write a temporary file beside `{out}`, then rename it to `{out}` as the last successful step. The host publishes the note.
 3. For a custom layout, switch to `"page": "page.js"` and supply the optional files in the example. Use `data.tasks` for checkboxes and `data.text` for other content. Escape both labels and attributes. A custom page runs with the board's privileges. A built-in page still runs a trusted local command on schedule.
 4. Test with a fixture copy in a scratch directory. Check an empty note, a fenced example, quotes in a task, a stale click, and a second run after marking a task done. See [the full contract](plugins.md) and [test setup](testing.md).
+
+## Check a plugin before activation
+
+`npm run plugin:check -- <folder>` (`src/plugin-check.mjs`, `scripts/plugin-check.mjs`) validates a plugin folder — anywhere on disk, not only the active plugins folder — without running its command or writing its note. It reuses the same manifest rule (`check`, `noteOf`, exported from `src/plugins.mjs`) that activation itself runs, so the two checks cannot drift apart.
+
+- A malformed `plugin.json` (missing field, bad `schedule`, bad `retry`, a `note` outside the vault or refused): the same reason `check()` gives on activation.
+- A **duplicate note**: the folder's `note` is already kept by a different, installed plugin (`LYNCEUS_PLUGINS` / `pluginsDir`). Re-checking a plugin already in its own active folder is not a clash with itself.
+- A **custom page** (`page` not `builtin:tasks`): must be a `.js` file that exists inside the folder, with the same escape rules `pluginFile` enforces at runtime (no `..`, no dot part, no backslash, no symlink out of the folder) — checked directly against the given folder, since it may sit outside the active plugins folder where `pluginFile` cannot look.
+
+Exit 0 and `ok` on a clean folder; exit 1 and one line per problem otherwise. Tests: `test/plugin-check.test.mjs`.
 
 ## Add an executor in core
 
@@ -26,7 +36,7 @@ The launch interface is internal. Installing a plugin does not register an execu
 | 1. Consistent plugin recovery · implemented | Checking a stale lock can publish output. Both views now recover before reading history and text. | Either view can be first. A repeat read records no second run. |
 | 2. Built-in task UI · implemented | The example duplicated Markdown parsing. The host now supplies task rows and a reusable page. | Two files suffice. Completing and reopening preserves the block ID. Existing custom pages still receive raw text. |
 | 3. Launch adapters · implemented | Claude CLI parsing and Codex thread bookkeeping moved out of the common launch path. | The queue and launch guard use one admission rule. Unknown providers fail closed. |
-| 4. Plugin author checks · next | Reuse manifest validation and file rules in a read-only check before activation. | Show actionable errors for duplicate notes, missing custom pages and malformed schedules. Never execute a command or touch a note. |
+| 4. Plugin author checks · implemented | `npm run plugin:check` reuses `check()` and `noteOf()` from `src/plugins.mjs` in a read-only command. | Actionable errors for duplicate notes, missing or escaping custom pages and malformed schedules. Never executes a command or touches a note. |
 | 5. Session controls | Screen, reply and stop switch providers independently in server, live and MCP. Route by session identity and explicit capabilities. | A third stub can decline reply without falling through to Claude. Preserve fingerprint, turn and ownership refusals. |
 | 6. Shared launch draft | Browser and MCP compose folder changes and prompt edits separately. Share the transformation alongside public/swapbase.js. | A → B → A preserves manual edits. Both paths produce the same folder, item, prompt and provider choices. No model calls while editing. |
 

@@ -55,7 +55,8 @@ function inPath(cmd) {
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
 // The note as `{ rel, full }` when it is a note the tool may keep (in the vault, `.md`, not a refused note); else a reason.
-function noteOf(note) {
+// Exported for `npm run plugin:check` (`src/plugin-check.mjs`), which reuses this instead of a second note rule.
+export function noteOf(note) {
   if (typeof note !== 'string' || !note.trim()) return { why: '"note" must be a path in the vault' };
   if (!config.vault) return { why: 'no vault is set: set `vault` in config.local.json' };
   const full = path.resolve(config.vault, note);
@@ -67,7 +68,8 @@ function noteOf(note) {
 }
 
 // What `plugin.json` says, or the reason it is broken.
-function check(dir, json) {
+// Exported for `npm run plugin:check` (`src/plugin-check.mjs`), which reuses this instead of a second manifest rule.
+export function check(dir, json) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return 'plugin.json must be a JSON object';
   const missing = FIELDS.filter((f) => json[f] === undefined);
   if (missing.length) return `plugin.json has no ${missing.map((f) => `"${f}"`).join(', ')}`;

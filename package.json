@@ -16,6 +16,7 @@
     "tickets": "node src/tickets.mjs",
     "test": "node --test 'test/*.test.mjs'",
     "preflight": "node scripts/preflight.mjs",
+    "plugin:check": "node scripts/plugin-check.mjs",
     "verify": "node scripts/release.mjs verify",
     "release": "node scripts/release.mjs publish",
     "monitor:stable": "node scripts/monitor-stable.mjs",
