@@ -4,6 +4,8 @@ import { matchNotes } from './notepick.js';
 import { launchPrompt, swapFolder } from './swapbase.js';
 const app = document.getElementById('app');
 const drawer = document.getElementById('drawer');
+// The route is the URL hash: a plain href="#app" would reroute to the Board. Focus main instead.
+document.querySelector('.skip-link').addEventListener('click', (e) => { e.preventDefault(); app.focus(); });
 const opened = new Set(); // open <details> survive a refresh
 const searchOpened = new Map(); // prior state of groups opened by a Board search
 const docCache = new Map();
