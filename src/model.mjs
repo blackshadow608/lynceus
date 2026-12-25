@@ -16,7 +16,8 @@ import { findSessionById, matchesSessionId } from './session-id.mjs';
 import { codexLives } from './codex-runtime.mjs';
 import { promptFor } from '../public/provider.js';
 import { fillPrompt } from '../public/swapbase.js';
-import { executorFor, queueRestriction } from './executors.mjs';
+import { executorFor, queueRestriction, providerChoices } from './executors.mjs';
+import { refreshExternal } from './external.mjs';
 import { config, workflow, today as todayOf, ROOT } from './config.mjs';
 import { act, Conflict, repoFolders, twice, validateTaskClaim, taskLaunchContext } from './write.mjs';
 import { trackerKeys } from './markers.mjs';
@@ -224,7 +225,7 @@ function runningOf(f) {
 }
 
 function launchDefaults() {
-  const rd = { ...runConf(), efforts: EFFORTS };
+  const rd = { ...runConf(), efforts: EFFORTS, providers: providerChoices() };
   rd.stages = Object.fromEntries(Object.entries({ plan: 'plan', ticketReview: 'ticket_review', stage: 'review', deliver: 'deliver', monitor: 'monitor', cleanup: 'cleanup' })
     .map(([kind, step]) => [kind, claudeStageChoice(step, rd)]));
   return rd;
@@ -689,12 +690,20 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
   if (key && item && !dryRun) {
     for (const r of Object.values(allRuns())) {
       if (r.feature_key !== key || r.item !== item) continue;
-      // Claude's live list, not the log index: a session that just started has no log yet.
-      const agent = agentByPrefix(r.session_id);
-      if (r.provider === 'codex' && agent === 'unknown') {
-        const last = allSessions().find((s) => s.id === r.session_id)?.codexTurn;
-        if (!r.turn_id || last?.id !== r.turn_id || !['completed', 'failed', 'interrupted'].includes(last.status))
-          throw new Error('A previous Codex launch for this item has an unknown outcome. Inspect its session before retrying.');
+      // Claude's live list, not the log index: a session that just started has no log yet. An external executor has
+      // no list at all, so it is asked about this one session now (`refreshExternal`, the only caller: a page load
+      // never runs an executor's command).
+      const agent = ['claude', 'codex'].includes(r.provider) ? agentByPrefix(r.session_id) : await refreshExternal(r.session_id);
+      if (agent === 'unknown') {
+        if (r.provider === 'codex') {
+          const last = allSessions().find((s) => s.id === r.session_id)?.codexTurn;
+          if (!r.turn_id || last?.id !== r.turn_id || !['completed', 'failed', 'interrupted'].includes(last.status))
+            throw new Error('A previous Codex launch for this item has an unknown outcome. Inspect its session before retrying.');
+        } else {
+          // An unobserved session of another provider holds the item: this tool cannot see whether it still works,
+          // and a second start would do the work twice.
+          throw new Error(`A previous ${r.provider} launch for this item has an unknown outcome (${r.session_id}). Inspect its session before retrying.`);
+        }
       }
       const young = Date.now() - Date.parse(r.started_at) < 120_000;
       if (agent === 'working' || agent === 'waiting' || (young && !agent)) {

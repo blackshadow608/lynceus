@@ -1,5 +1,5 @@
 import { pluginTasks } from './plugin-tasks.js';
-import { codexChoice, promptFor, startRun } from './provider.js';
+import { buildArgs, codexChoice, promptFor, startRun } from './provider.js';
 import { matchNotes } from './notepick.js';
 import { launchPrompt, swapFolder } from './swapbase.js';
 const app = document.getElementById('app');
@@ -61,8 +61,11 @@ const AGENT = {
 };
 const agentPill = (state) => (AGENT[state] ? `<span class="badge ${AGENT[state][0]}" title="${AGENT[state][2]}">${AGENT[state][1]}</span>` : '');
 const isCodex = (id) => typeof id === 'string' && id.startsWith('codex:');
+// A Claude session key is the bare id Claude printed; every other provider's key starts with `<provider>:`
+// (`sessionIdentity` of src/session-id.mjs). Only Claude has `claude attach` and Herdr.
+const isClaude = (id) => typeof id === 'string' && !id.includes(':');
 const providerName = (id) => isCodex(id) ? 'Codex' : 'Claude';
-const herdrButton = (id) => isCodex(id) ? '' : `<button type="button" class="btn small" data-herdr="${esc(id)}">Open in Herdr</button>`;
+const herdrButton = (id) => isClaude(id) ? `<button type="button" class="btn small" data-herdr="${esc(id)}">Open in Herdr</button>` : '';
 const live = (on) => (on ? agentPill('working') : '');
 
 // What a working agent does now, in plain words, and how long ago. `data-step` is the session id:
@@ -1362,7 +1365,7 @@ function queueView(q) {
     status = `<div class="card pad blue"><div class="bar"><span class="badge b-live">running</span><b>${esc(run.title)}</b><span class="meta mono">${esc(homeDir(run.dir))}</span><span class="meta">${q.plan ? planLine(q.plan) : `${plural(run.left, 'item')} left to do`}</span><span class="spacer"></span>
         <button type="button" class="btn" data-queue="stop">Stop the queue</button></div>
       ${run.waiting ? `<p style="margin-top:10px">${esc(run.waiting)}</p><div class="bar"><button type="button" class="btn small" data-queue="force">Ignore it for this run</button><span class="meta">Use this only when you know that session will not change files in this folder, for example a chat that is only watching. Other sessions still make the queue wait.</span></div>` : ''}
-      ${cur ? `<p class="big" style="margin-top:10px">Now: ${esc(plain(cur.label))}</p>${cur.run ? `<p class="meta">Runs on <b>${esc(cur.run.model)}</b>, effort <b>${esc(cur.run.effort)}</b>: ${esc(cur.run.how)}</p>` : ''}<div class="bar"><a class="btn small" href="#/s/${cur.sessionId}">Open its session ›</a>${herdrButton(cur.sessionId)}${isCodex(cur.sessionId) ? '' : `<span class="meta">or in a terminal: <code>claude attach ${esc(cur.sessionId)}</code></span>`}</div>` : '<p>Starting the next item…</p>'}
+      ${cur ? `<p class="big" style="margin-top:10px">Now: ${esc(plain(cur.label))}</p>${cur.run ? `<p class="meta">Runs on <b>${esc(cur.run.model)}</b>, effort <b>${esc(cur.run.effort)}</b>: ${esc(cur.run.how)}</p>` : ''}<div class="bar"><a class="btn small" href="#/s/${cur.sessionId}">Open its session ›</a>${herdrButton(cur.sessionId)}${isClaude(cur.sessionId) ? `<span class="meta">or in a terminal: <code>claude attach ${esc(cur.sessionId)}</code></span>` : ''}</div>` : '<p>Starting the next item…</p>'}
       <p class="meta">Checked every ${q.pollSeconds} seconds. "Stop the queue" does not stop the running session; it only starts no new one.</p></div>`;
   } else if (run.status === 'paused') {
     status = `<div class="card pad amber"><div class="bar"><span class="badge b-needs-me">Paused</span><b>${esc(run.title)}</b><span class="meta mono">${esc(homeDir(run.dir))}</span>${run.pausedAt ? `<span class="meta">since ${clock(run.pausedAt)} (${ago(run.pausedAt)})</span>` : ''}<span class="spacer"></span>
@@ -2165,37 +2168,47 @@ function startForm(f, options, drafts = new Map(), selected = null) {
   // An empty model or effort inherits the provider's settings (`startRun`: one rule with the server's step list).
   const { provider, model, effort } = startRun(kind, run, f.runDefault, selected, options.estimate);
   const codex = provider === 'codex';
+  // The agents this install offers (`providerChoices` of src/executors.mjs): Claude, Codex and the user's own
+  // external executors. Claude alone has the usage meters, the skills list and the stage recommendations.
+  const agents = f.runDefault?.providers || [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }];
+  const agent = agents.find((a) => a.id === provider) || null;
+  const claude = provider === 'claude';
   // `bases`: `{ <folder>: base }`, the review's base per worktree folder; a change of folder swaps it in the prompt.
   // `rules`: `{ <folder>: { profile, worktree } }`, swapped the same way (`swapRules`: the profile file and the worktree bullet).
-  current.start = { key: f.key, item, items, claim, taskContext, provider, deliver, bases, base: bases?.[f.startDirs[0]] || null, rules, rule: rules?.[f.startDirs[0]] || null };
+  current.start = { key: f.key, item, items, claim, taskContext, provider, agent, deliver, bases, base: bases?.[f.startDirs[0]] || null, rules, rule: rules?.[f.startDirs[0]] || null };
   const rd = f.runDefault || {};
   const opts = (list, v) => [['', 'your setting'], ...[...new Set([...list, v].filter(Boolean))].map((x) => [x, x])]
     .map(([val, label]) => `<option value="${esc(val)}"${val === v ? ' selected' : ''}>${esc(label)}</option>`).join('');
   const runHow = codex && options.estimate ? 'Codex estimate available. You can change the settings for this session.'
-    : !codex && rd.stages?.[kind] ? 'Claude stage recommendation. Change the model or effort for this session, or choose your setting.'
+    : claude && rd.stages?.[kind] ? 'Claude stage recommendation. Change the model or effort for this session, or choose your setting.'
     : kind === 'plan' ? 'A planning session is a talk with you, so it keeps your own model and effort.'
     : selected && selected !== (run?.provider || 'claude') ? 'Using the selected agent’s defaults for this session.'
     : run ? `Chosen: ${run.how || 'set in the note'}.` : 'The default from workflow.json: this item is not an agent task.';
-  showDrawer(codex ? 'Start a Codex session' : 'Start a session', `<span>${esc(f.title)} · ${esc(item)}</span>`, `${codex ? '' : usageWarn()}<div class="form">
-    ${['claude', 'codex'].includes(provider) ? `<div><label class="label" for="start-provider">Agent for this session</label>
-      <select id="start-provider"><option value="claude"${codex ? '' : ' selected'}>Claude Code</option><option value="codex"${codex ? ' selected' : ''}>Codex</option></select>
+  // The model and effort lists: Claude's own, or the lists the executor's own entry names (empty = "your setting").
+  const models = claude ? rd.models || [] : agent?.models || [];
+  const efforts = claude ? rd.efforts || [] : agent?.efforts || [];
+  showDrawer(claude ? 'Start a session' : `Start a ${agent?.label || provider} session`, `<span>${esc(f.title)} · ${esc(item)}</span>`, `${claude ? usageWarn() : ''}<div class="form">
+    ${agent && agents.length > 1 ? `<div><label class="label" for="start-provider">Agent for this session</label>
+      <select id="start-provider">${agents.map((a) => `<option value="${esc(a.id)}"${a.id === provider ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select>
       <p class="meta">Switching keeps separate drafts for each agent.</p></div>` : ''}
     <div><div class="label">Folder it runs in</div><select id="start-dir">${f.startDirs.map((p) => `<option value="${esc(p)}">${esc(homeShort(p, f.home_))}</option>`).join('')}</select></div>
     <div><div class="label">Name</div><input type="text" id="start-name" value="${esc(`${f.title}: ${item}`.slice(0, 70))}" autocomplete="off"></div>
-    <div class="bar"><div><div class="label">Model</div><select id="start-model">${opts(codex ? [] : rd.models || [], model)}</select></div>
-      <div><div class="label">Effort</div><select id="start-effort">${opts(codex ? [] : rd.efforts || [], effort)}</select></div></div>
+    <div class="bar"><div><div class="label">Model</div><select id="start-model">${opts(models, model)}</select></div>
+      <div><div class="label">Effort</div><select id="start-effort">${opts(efforts, effort)}</select></div></div>
     <p class="meta" style="margin-top:-6px">${esc(runHow)}</p>
     ${codex ? `<p class="meta" id="start-model-status">Loading Codex models…</p>${options.estimateId ? `<div class="card pad"><div id="start-estimate-reason">${estimateReason(options.estimate)}</div><div class="bar"><button type="button" class="btn small" id="start-estimate-save" disabled>Save choice</button><button type="button" class="btn small" id="start-estimate-reset" disabled>Reset choice</button></div></div>` : ''}` : ''}
     <div><div class="label">Prompt</div><textarea id="start-prompt" rows="${kind === 'plan' ? 18 : 9}">${esc(promptFor(provider, prompt))}</textarea></div>
     <div><div class="label">Add to the prompt (optional)</div>
       <textarea id="start-extra" rows="3" placeholder="For example: Use the /code-review skill. Look hardest at src/queue.mjs.">${esc(lastExtra(f.key, kind, provider))}</textarea>
-      ${codex ? '' : '<div class="chips" id="start-skills" style="margin-top:6px"><span class="meta">Loading skills…</span></div>'}
+      ${claude ? '<div class="chips" id="start-skills" style="margin-top:6px"><span class="meta">Loading skills…</span></div>' : ''}
       <p class="meta" style="margin:4px 0 0">This text goes at the end of the prompt. The tool remembers it for the next ${kind === 'stage' ? 'session of this stage' : 'session of this kind'} on this feature.</p></div>
     ${deliver ? deliverBox(deliver) : ''}
     ${note}
     ${kind === 'plan' ? `<p class="meta">The prompt holds a resume brief built just now: summary, state, decisions and open questions. The same text comes from <code>npm run -s brief -- ${esc(f.key)}</code> in the Lynceus folder.</p>` : ''}
     <div class="bar"><button type="button" class="btn primary" data-go="start">▶ Start in the background</button><button type="button" class="btn" data-copy="1">Copy as a terminal command</button><button type="button" class="btn" data-copy="prompt">Copy prompt</button><button type="button" class="btn" id="drawer-close2">Cancel</button></div>
-    ${codex ? '<p class="meta">Lynceus starts the turn with your local Codex settings. Follow it under Sessions.</p>' : '<p class="meta"><b>Start in the background</b> runs <code>claude --bg</code> in that folder with your normal Claude Code settings. You talk to it with <code>claude attach</code> or <code>claude agents</code>. It appears here under Sessions after a few seconds.</p>'}
+    ${claude ? '<p class="meta"><b>Start in the background</b> runs <code>claude --bg</code> in that folder with your normal Claude Code settings. You talk to it with <code>claude attach</code> or <code>claude agents</code>. It appears here under Sessions after a few seconds.</p>'
+      : codex ? '<p class="meta">Lynceus starts the turn with your local Codex settings. Follow it under Sessions.</p>'
+      : `<p class="meta">Lynceus runs <code>${esc(agent?.command || provider)}</code> in that folder and saves the session it reports. It has no screen, no answer and no stop here: follow and stop it in ${esc(agent?.label || provider)} itself.</p>`}
     <p class="meta"><b>Copy as a terminal command</b> is better when you want to talk right away (planning): paste it in a terminal and the session opens there. <b>Copy prompt</b> copies only the text the session would get: paste it in a session that is already open.</p></div>`);
   current.start.kind = kind;
   const chooser = document.getElementById('start-provider');
@@ -2204,7 +2217,7 @@ function startForm(f, options, drafts = new Map(), selected = null) {
     const draft = drafts.get(provider);
     if (draft) {
       for (const id of ['dir', 'name', 'prompt', 'extra']) field(id).value = draft[id];
-      for (const id of ['model', 'effort']) field(id).innerHTML = opts(codex ? [] : rd[id === 'model' ? 'models' : 'efforts'] || [], draft[id]);
+      for (const id of ['model', 'effort']) field(id).innerHTML = opts(id === 'model' ? models : efforts, draft[id]);
       current.start.rule = rules?.[draft.dir] || null;
       current.start.base = bases?.[draft.dir] || null;
       if (items?.[draft.dir]) current.start.item = items[draft.dir];
@@ -2224,7 +2237,7 @@ function startForm(f, options, drafts = new Map(), selected = null) {
     };
   }
   if (codex) loadCodexChoices(f, options, opts);
-  else loadSkills();
+  else if (claude) loadSkills();
 }
 
 function estimateReason(estimate) {
@@ -2317,7 +2330,7 @@ function swapMerge(on) {
 }
 
 // The extra text is kept in this browser per feature and kind of session.
-const extraKey = (key, kind, provider) => `lynceus:extra:${key}:${kind}${provider === 'codex' ? ':codex' : ''}`;
+const extraKey = (key, kind, provider) => `lynceus:extra:${key}:${kind}${provider && provider !== 'claude' ? ':' + provider : ''}`;
 function lastExtra(key, kind, provider) { try { return localStorage.getItem(extraKey(key, kind, provider)) || ''; } catch { return ''; } }
 function keepExtra(key, kind, provider, text) { try { text ? localStorage.setItem(extraKey(key, kind, provider), text) : localStorage.removeItem(extraKey(key, kind, provider)); } catch { /* not kept */ } }
 
@@ -2356,15 +2369,19 @@ async function goStart() {
   btn.disabled = true;
   btn.textContent = 'Starting… (a few seconds)';
   keepExtra(current.start.key, current.start.kind, current.start.provider, (document.getElementById('start-extra')?.value || '').trim());
-  const { deliver: _deliver, ...started } = current.start;
+  // `agent` is the chosen agent's own entry, for the form and the command preview only: the server reads the
+  // provider's id, which travels in `provider`.
+  const { deliver: _deliver, agent: _agent, ...started } = current.start;
   const body = { ...started, cwd: val('start-dir'), name: val('start-name'), prompt: fullPrompt(), model: val('start-model'), effort: val('start-effort') };
   let out;
   try { out = await post('/api/start', body); } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '▶ Start in the background'; return; }
   document.getElementById('drawer-body').innerHTML = `<div class="card pad blue"><div class="label">Started</div>
     <p>The session runs in the background in <code>${esc(out.cwd)}</code>, on ${out.model ? `<b>${esc(out.model)}</b>` : 'your model setting'}, effort ${out.effort ? `<b>${esc(out.effort)}</b>` : 'from your setting'}.</p>
-    ${isCodex(out.sessionId) ? '<p>Open the session to follow its turn and answer requests.</p>' : `<p>To talk to it, in a terminal: <code>claude attach ${esc(out.sessionId)}</code> or <code>claude agents</code>.</p>`}
-    <div class="bar"><a class="btn primary" href="#/s/${out.sessionId}">Open its page ›</a>${herdrButton(out.sessionId)}</div>
-    <p class="meta">Its page works once the session has written its first lines (a few seconds). This page refreshes by itself.</p></div>`;
+    ${isClaude(out.sessionId) ? `<p>To talk to it, in a terminal: <code>claude attach ${esc(out.sessionId)}</code> or <code>claude agents</code>.</p>`
+      : isCodex(out.sessionId) ? '<p>Open the session to follow its turn and answer requests.</p>'
+      : `<p>Its session is <code>${esc(out.sessionId)}</code>. Follow and stop it in ${esc(current.start.agent?.label || out.provider)} itself: this tool keeps no log of it.</p>`}
+    ${isClaude(out.sessionId) || isCodex(out.sessionId) ? `<div class="bar"><a class="btn primary" href="#/s/${out.sessionId}">Open its page ›</a>${herdrButton(out.sessionId)}</div>
+    <p class="meta">Its page works once the session has written its first lines (a few seconds). This page refreshes by itself.</p>` : ''}</div>`;
   toast('Session started');
   setTimeout(() => { current.text = null; load(false).catch(() => {}); }, 4000);
 }
@@ -2489,8 +2506,12 @@ document.addEventListener('click', (e) => {
     const model = document.getElementById('start-model').value, effort = document.getElementById('start-effort').value;
     const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
     const codex = current.start.provider === 'codex';
-    const effortFlag = codex ? '-c ' + q(`model_reasoning_effort="${effort}"`) : '--effort ' + q(effort);
-    const command = [codex ? 'codex' : 'claude', model && `--model ${q(model)}`, effort && effortFlag, '--', q(prompt)].filter(Boolean).join(' ');
+    const x = current.start.agent;
+    // An external agent's command line comes from its own entry, filled by the same `buildArgs` the launch uses.
+    const command = x?.command
+      ? [x.command, ...buildArgs(x, { prompt, cwd: dir, name: document.getElementById('start-name').value, item: current.start.item || '', key: current.start.key || '', model, effort })].map(q).join(' ')
+      : [codex ? 'codex' : 'claude', model && `--model ${q(model)}`,
+        effort && (codex ? '-c ' + q(`model_reasoning_effort="${effort}"`) : '--effort ' + q(effort)), '--', q(prompt)].filter(Boolean).join(' ');
     navigator.clipboard.writeText(`cd ${q(dir)} && ${command}`).then(() => toast('Command copied. Paste it in a terminal.'), () => toast('Could not copy.', true));
   } else if ((el = hit('[data-act]'))) doAct(el);
   else if ((el = hit('[data-estimate]'))) {

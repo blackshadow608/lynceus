@@ -3,6 +3,8 @@ import { execFile } from 'node:child_process';
 import { config } from './config.mjs';
 import { notify } from './events.mjs';
 import { sessionSummary } from './store.mjs';
+import { sessionIdentity } from './session-id.mjs';
+import { externalLive, externalAgent } from './external.mjs';
 
 // What Claude Code says about every open session right now. This is the only source for
 // "is an agent working": a task marked in progress in a note says nothing about that.
@@ -61,8 +63,19 @@ export async function liveLookup() {
   return (sessionId) => find(sessionId, map, isKnown);
 }
 
+// The provider of a session key: `claude` for a bare id, else its own `<prefix>:` (`sessionIdentity`). Every lookup
+// below goes through it, so a session of another provider is never looked up in Claude's list: an unknown id would
+// not be there, and "not listed" means "no agent, the item is free", which would let a second start duplicate work.
+const providerOf = (sessionId) => sessionIdentity(String(sessionId || '')).provider;
+
 // Claude's own facts about a session that is listed: { kind, shortId, name } or null. From the last read.
-export const liveOf = (sessionId) => sessionId.startsWith('codex:') ? codexLive(sessionId) : live.get(sessionId) || null;
+// A Codex id goes to Codex's own view, any other prefix to what this tool saved about that run (src/external.mjs).
+export const liveOf = (sessionId) => {
+  const provider = providerOf(sessionId);
+  if (provider === 'codex') return codexLive(sessionId);
+  if (provider !== 'claude') return externalLive(sessionId);
+  return live.get(sessionId) || null;
+};
 
 // Stop a background Claude session: `claude stop` ends it and keeps its log. Only from a click on a Stop button
 // (or the MCP call of it), reached through the dispatcher of `src/executors.mjs` (`stopFor`): a Codex id never
@@ -82,11 +95,19 @@ export async function stopClaudeSession({ id }) {
 
 // The agent state of a session, or null when no agent holds it. `undefined` when the list
 // cannot be read, so callers can fall back to the age of the log.
-export const agentOf = (sessionId) => sessionId.startsWith('codex:') ? codexLive(sessionId).agent : (known ? live.get(sessionId)?.agent || null : undefined);
+export const agentOf = (sessionId) => {
+  const provider = providerOf(sessionId);
+  if (provider === 'codex') return codexLive(sessionId).agent;
+  if (provider !== 'claude') return externalAgent(sessionId);
+  return known ? live.get(sessionId)?.agent || null : undefined;
+};
 
 // The same, by the short id `claude --bg` prints (the start of the session id).
 export function agentByPrefix(id) {
-  if (id.startsWith('codex:')) return codexLive(id).agent;
+  const provider = providerOf(id);
+  if (provider === 'codex') return codexLive(id).agent;
+  // Only Claude prints a short id: another provider's key is already the whole key.
+  if (provider !== 'claude') return externalAgent(id);
   if (!known) return undefined;
   for (const [sid, s] of live) if (sid.startsWith(id)) return s.agent;
   return null;

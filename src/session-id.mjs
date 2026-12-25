@@ -1,10 +1,10 @@
-const CODEX_PREFIX = 'codex:';
-
-// Keep existing Claude keys for saved links, runs and queue state. Codex always uses a full key.
+// Keep existing Claude keys for saved links, runs and queue state. Every other provider (Codex, and an external
+// executor of src/external.mjs) uses a full key, `<provider>:<native id>`, which `sessionIdentity` below reads back.
 export function sessionKey(provider, nativeId) {
-  if (provider === 'codex') return CODEX_PREFIX + nativeId;
   if (provider === 'claude') return nativeId;
-  throw new Error(`Unknown session provider: ${provider}`);
+  if (!/^[a-z][a-z0-9-]*$/.test(String(provider || ''))) throw new Error(`Unknown session provider: ${provider}`);
+  if (String(nativeId || '').includes(':')) throw new Error(`A ${provider} session id cannot hold ":": ${nativeId}`);
+  return `${provider}:${nativeId}`;
 }
 
 // Any `<prefix>:` names its provider (Codex's own `codex:`, or another provider's); a bare id (Claude's own

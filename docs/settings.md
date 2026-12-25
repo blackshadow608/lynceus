@@ -23,6 +23,7 @@
 | `profile.python` | none: the first Python 3.11 or newer on the PATH | none |
 | `profile.loader`, `profile.dir` | `profile-loader/delivery_config.py`, `profiles/` of the repo | `LYNCEUS_PROFILES` (dir) |
 | `rulesEntries` | none | none |
+| `executors` (external agents, `docs/executors.md`) | none | none |
 | `worktreeSetup`, `codex*` | none | see `docs/worktrees.md`, `docs/codex.md` |
 
 `~/` is expanded in every path key and variable.

@@ -79,6 +79,9 @@ export function buildConfig({ dir = ROOT, env = process.env } = {}) {
     // The pattern of a tracker key (`[ABC-123]` in a task line) and an example of it for messages and placeholders.
     ticketKey: ticketKeyOf(raw.ticketKey),
     ticketKeyExample: typeof raw.ticketKeyExample === 'string' && raw.ticketKeyExample ? raw.ticketKeyExample : 'ABC-123',
+    // External executors (`src/external.mjs`, `docs/executors.md`): a list the user writes by hand, one entry per
+    // local agent command. Read as given; `readExecutors` validates it and never runs anything to find one.
+    executors: raw.executors,
     // More places that must point to `Workflow/`: `[{ name, file }]`, checked on the Rules page (`src/rules.mjs`).
     rulesEntries: rulesEntriesOf(raw.rulesEntries, expand),
     pollMs: Number(env.LYNCEUS_POLL) || 20_000,

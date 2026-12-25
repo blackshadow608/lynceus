@@ -20,6 +20,13 @@ Start with the change a user should see. A plugin produces a note. An executor s
 
 Exit 0 and `ok` on a clean folder; exit 1 and one line per problem otherwise. Tests: `test/plugin-check.test.mjs`.
 
+## Register an external executor
+
+A third local agent command needs no core edit: the user names it in the `executors` list of `config.local.json`,
+and it appears in every start form and in `do start_item` beside Claude and Codex. It gets a launch adapter and
+nothing else — no screen, no answer, no stop and no queue. The contract, the command protocol, the validation rules
+and the example (`examples/executors/example-executor`) are in [external executors](executors.md).
+
 ## Add an executor in core
 
 The launch interface is internal. Installing a plugin does not register an executor.
@@ -48,6 +55,7 @@ A started session is not only launched: the page and the MCP tools also read its
 | 3. Launch adapters · implemented | Claude CLI parsing and Codex thread bookkeeping moved out of the common launch path. | The queue and launch guard use one admission rule. Unknown providers fail closed. |
 | 4. Plugin author checks · implemented | `npm run plugin:check` reuses `check()` and `noteOf()` from `src/plugins.mjs` in a read-only command. | Actionable errors for duplicate notes, missing or escaping custom pages and malformed schedules. Never executes a command or touches a note. |
 | 5. Session controls · implemented | Screen, reply and stop switch providers independently in server, live and MCP. Route by session identity and explicit capabilities. | A third stub can decline reply without falling through to Claude. Preserve fingerprint, turn and ownership refusals. |
-| 6. Shared launch draft · implemented | The page and MCP use `swapFolder` for the base, rules and item, and `launchPrompt` for extra instructions. Both functions live in `public/swapbase.js`. | A → B → A preserves a manual edit to the prompt. Both paths produce the same folder, item, prompt and provider choices (the model/effort pick already shared through `startRun`). No model calls while editing: `swapFolder` is pure, reading only the step list's own maps. |
+| 6. External executors · implemented | A third agent came from the settings alone: `readExecutors` validates the list, `startExternal` launches it through `startSession`, and `src/live.mjs` routes its session state by provider. | Reading the list starts no command. No shell sees a prompt. A session with no status answer holds its item. Claude and Codex are unchanged. |
+| 7. Shared launch draft · implemented | The page and MCP use `swapFolder` for the base, rules and item, and `launchPrompt` for extra instructions. Both functions live in `public/swapbase.js`. | A → B → A preserves a manual edit to the prompt. Both paths produce the same folder, item, prompt and provider choices (the model/effort pick already shared through `startRun`). No model calls while editing: `swapFolder` is pure, reading only the step list's own maps. |
 
 Keep Node built-ins and browser modules for this work. A framework would still need these lifecycle and trust rules. Consider a separate build or type-checking step only after measuring recurring contract failures and testing the cost on a fresh install. Before distributing untrusted plugins, design process isolation and permission checks for both commands and pages.

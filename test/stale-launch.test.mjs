@@ -217,7 +217,7 @@ test('a fresh build form claims the task without discarding its completion crite
 test('launch selects only registered providers and checks queue permission even for previews', async () => {
   const preview = provider => ({ provider, cwd, prompt: 'preview', dryRun: true });
   for (const provider of ['constructor', 'other', '__proto__'])
-    await assert.rejects(startSession(preview(provider)), /Choose Claude or Codex/);
+    await assert.rejects(startSession(preview(provider)), /No agent "[^"]+" is registered\. Choose one of: claude, codex\./);
   await assert.rejects(startSession(preview('codex'), { fromQueue: true }), /ticket panel/);
   const claude = await startSession(preview(undefined), { fromQueue: true });
   assert.equal(claude.command, 'claude');

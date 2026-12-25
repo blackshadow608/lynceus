@@ -34,6 +34,7 @@ Read the docs file of the area before you change it (table below). When a behavi
   - Read-only usage and catalog probes are documented separately in `docs/sessions.md`. They may never send model prompts.
   - The uses of `claude -p`, and the two that run by themselves (the feature summary, the model pick): `docs/sessions.md`.
 - **Codex.** A ticket with `**Provider:** codex` is started from its ticket panel only, never by the queue; Lynceus talks to `codex app-server`. Detail and tests: `docs/codex.md`.
+- **External executors.** A third agent comes from the `executors` list of `config.local.json` and nothing else: reading it runs no command, the command and its arguments are a list run with `execFile` (never a shell), and a session the tool cannot observe keeps its item until the executor's own status command says it is over. No screen, no answer, no stop, no queue. Contract, protocol and the example: `docs/executors.md`.
 - **Workflow rules.** Task, plan and handoff rules are in the vault, in `Workflow/README.md` (the `vault` setting names the folder; the starter copy is `vault-template/Workflow/`; repo profile: P21). A repo's own rules and profile come first for work in that repo. The Rules page (`docs/rules-page.md`) checks that this file, the skills and every prompt point to them.
 
 ## Where to read more
@@ -52,6 +53,7 @@ Plain text, not an import: a docs file loads only when you read it.
 | `src/profile.mjs`, `profile-loader/`, `docs/agents/delivery.toml`, `profiles/`, the profile keys | `docs/profiles.md` |
 | `src/config.mjs`, `src/setup.mjs` (`npm run setup`), `src/skills.mjs`, `skills.json` (the skills of the flow and their pin), `config.default.json`, `config.local.json` | `docs/settings.md` |
 | `src/executors.mjs`, launch in `src/model.mjs`, `src/claude.mjs`, `src/doing.mjs`, `src/wording.mjs`, `src/summary.mjs`, `src/pick.mjs` | `docs/sessions.md`, `docs/extensions.md`, `docs/codex.md` |
+| `src/external.mjs`, the `executors` setting, `examples/executors/`, `buildArgs` in `public/provider.js` | `docs/executors.md` |
 | `src/codex-runtime.mjs`, `src/codex-history.mjs`, `src/session-id.mjs`, `public/provider.js`, `test/stub-codex.mjs` | `docs/codex.md` |
 | Stage rules (`stagesOf`), PR, deliver, monitor, clean up, ticket review steps, `src/stagegit.mjs` | `docs/stages.md` |
 | `src/rules.mjs`, prompts in `workflow.json`, `src/brief.mjs`, `public/swapbase.js`, `vault-template/` (the starter vault) | `docs/rules-page.md` |

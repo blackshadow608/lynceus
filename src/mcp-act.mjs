@@ -89,8 +89,9 @@ async function startForm(f, st, args) {
   const { folder, prompt, item } = formFor(brief ? { ...st, prompt: brief.prompt } : st, args.folder, brief ? brief.rules : st.rules);
   if (!prompt) throw new Refusal(`${st.step} has no prompt now. Read "next ${f.key}".`);
   let { provider, model, effort } = st;
-  // Claude queue items get their model pick now. The Codex form already has its saved choice or note settings.
-  if (st.step === 'start_item' && st.provider !== 'codex') {
+  // Claude queue items get their model pick now. A Codex or external form already has its saved choice or the
+  // settings of its note (`startRun` of public/provider.js gives no Claude recommendation to another provider).
+  if (st.step === 'start_item' && (st.provider || 'claude') === 'claude') {
     const q = featureItems(f.key).items.find((i) => i.id === st.id && !i.done);
     if (q?.runInput) ({ provider, model, effort } = startRun(st.kind, await runNow(q.runInput), f.runDefault));
   }
@@ -100,7 +101,7 @@ async function startForm(f, st, args) {
   }));
   return [
     `Started ${st.step} ("${st.label}") of ${f.key}.`,
-    `- session: ${started.sessionId}${provider === 'codex' ? ' (codex)' : ''}`,
+    `- session: ${started.sessionId}${provider && provider !== 'claude' ? ` (${provider})` : ''}`,
     `- folder: ${started.cwd}`,
     `- item: ${item}`,
     `- ${runWords(started.model, started.effort)}`,
@@ -145,7 +146,9 @@ export async function doStep(args) {
   const st = entryOf(f, step, args);
   if (!st?.offered) throw new Refusal(`${step} is not offered now for ${key}: ${st?.why || 'not offered'}. Read "next ${key}".`);
   // The MCP-only usage rule: a driver cannot see the page's warning, so it never starts a session on paid credits.
-  if (SESSION_STEPS.includes(step) && st.provider !== 'codex') {
+  // The meters are Claude meters, so only a Claude session is refused (a step with no form of its own is the queue's,
+  // which is Claude too). Codex and an external executor have their own accounts and are not counted here.
+  if (SESSION_STEPS.includes(step) && (st.provider || 'claude') === 'claude') {
     const spent = limitSpent();
     if (spent) throw new Refusal(`${step} starts a session, and a usage limit is spent: ${spent}. A new session would use paid usage credits. Wait until it resets, or ask the user (the page starts it with a warning).`);
   }

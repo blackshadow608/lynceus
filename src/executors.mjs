@@ -6,6 +6,7 @@ import { EFFORTS } from './pick.mjs';
 import { sessionIdentity } from './session-id.mjs';
 import { screenOf as claudeScreen, reply as claudeReply } from './reply.mjs';
 import { stopClaudeSession } from './live.mjs';
+import { externalExecutors, startExternal } from './external.mjs';
 
 // Queue admission is opt-in. The queue currently observes only Claude background sessions.
 //
@@ -67,7 +68,7 @@ export function createDispatcher(registry) {
 
   function executorFor(provider, fromQueue) {
     const executor = registry.get(provider);
-    if (!executor) throw new Error('Choose Claude or Codex.');
+    if (!executor) throw new Error(`No agent "${provider}" is registered. Choose one of: ${[...registry.keys()].join(', ')}.`);
     const restriction = fromQueue && queueRestriction(provider);
     if (restriction) throw new Error(restriction.why + '.');
     return executor.start;
@@ -81,6 +82,27 @@ const executors = new Map([
   ['codex', { start: startCodexTurn, manual: 'Start this Codex ticket from its ticket panel',
     screen: codexRequest, reply: codexRespond, stop: codexStop, mcpScreen: false, mcpReply: false }],
 ]);
+
+// The user's own executors (`config.local.json`, `docs/executors.md`), registered beside Claude and Codex: a launch
+// adapter and nothing else. No screen, no reply, no stop (the dispatcher above refuses each one by name) and no
+// queue, so the queue still runs Claude only. Reading the settings starts no command.
+const { list: external, problems: executorProblems } = externalExecutors();
+for (const x of external) {
+  executors.set(x.id, { start: startExternal(x), label: x.label, external: x,
+    manual: `Start this ${x.label} ticket from its ticket panel`, mcpScreen: false, mcpReply: false });
+}
+for (const why of executorProblems) console.warn(`config.local.json: ${why}. It is not registered.`);
+
+// The agents the start form and MCP may choose: the id, the name on screen, and the model and effort lists of an
+// external one (empty = "your setting" only). Pure: the page gets this from the settings, never from a probe.
+export const providerChoices = () => [...executors.entries()].map(([id, x]) => ({
+  id, label: x.label || (id === 'claude' ? 'Claude Code' : id === 'codex' ? 'Codex' : id),
+  models: x.external?.models || [], efforts: x.external?.efforts || [],
+  // The command line of an external agent, for the form's "Copy as a terminal command" (`buildArgs` fills it there
+  // with the same function the launch uses). Null for Claude and Codex, whose command the page already knows.
+  command: x.external?.command || null, args: x.external?.args || null,
+  modelArgs: x.external?.modelArgs || null, effortArgs: x.external?.effortArgs || null,
+}));
 
 export const { screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor } = createDispatcher(executors);
 

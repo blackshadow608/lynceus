@@ -10,6 +10,8 @@ How `claude -p` is used, with the two exceptions that run by themselves. Describ
 - the model pick (`src/pick.mjs`): haiku reads a ready task or ticket and picks the model and effort of its session, when a feature or queue page shows it, when the start form of a Tasks page row opens, when the MCP call `do start_item` starts it, or just before the queue starts it. A `model:` / `effort:` sub-line under the task (`**Model:**` / `**Effort:**` in a ticket) wins and skips the call; this holds for the research session of an item too (`staged` in `src/model.mjs` keeps the whole note of the item, source `note`, and the Queue page and the start form show it). With no such line the research session is picked by haiku, never opus (`SYSTEM` in `src/pick.mjs`). Settings: `run` in `workflow.json`.
 - **Through MCP** (`docs/mcp.md`): `job summary_rebuild` runs "Build again" of a feature summary (one call); `do start_item` waits for the model pick as above. No read or note tool of the MCP starts a call.
 
+A session of another provider (an external executor, `docs/executors.md`) runs no `claude -p` call at all: it has no model pick, no feature summary of its own and no usage meter here. `src/live.mjs` routes every state lookup (`liveOf`, `agentOf`, `agentByPrefix`) by the session id's own provider, so only a bare id is looked up in Claude's list.
+
 ## Read-only Claude Code probes
 
 These named exceptions use CLI protocols that the model prompt queue cannot represent. They must never send a user prompt or start a model turn.

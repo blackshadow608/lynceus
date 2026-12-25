@@ -77,7 +77,7 @@ db.exec(`
 db.exec('BEGIN IMMEDIATE');
 try {
   const columns = new Set(db.prepare('PRAGMA table_info(runs)').all().map(({ name }) => name));
-  for (const column of ['model', 'effort', 'turn_id']) {
+  for (const column of ['model', 'effort', 'turn_id', 'status']) {
     if (!columns.has(column)) db.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`);
   }
   db.exec('COMMIT');
@@ -204,8 +204,19 @@ export async function archive() {
 }
 
 export function addRun(r) {
-  db.prepare('INSERT INTO runs (session_id, feature_key, item, prompt, cwd, started_at, output, model, effort, turn_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(r.sessionId, r.featureKey, r.item || null, r.prompt, r.cwd, new Date().toISOString(), r.output || null, r.model || null, r.effort || null, r.turnId || null);
+  db.prepare('INSERT INTO runs (session_id, feature_key, item, prompt, cwd, started_at, output, model, effort, turn_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(r.sessionId, r.featureKey, r.item || null, r.prompt, r.cwd, new Date().toISOString(), r.output || null, r.model || null, r.effort || null, r.turnId || null, r.status || null);
+}
+// `status` is the only thing this tool knows about a session with no log of its own (an external executor's, see
+// src/external.mjs): `running` while it is unobserved, `finished` once its executor says the work is over.
+export function setRunStatus(sessionId, status) {
+  db.prepare('UPDATE runs SET status = ? WHERE session_id = ?').run(status, sessionId);
+}
+export function getRun(sessionId) {
+  const r = db.prepare('SELECT * FROM runs WHERE session_id = ?').get(sessionId);
+  if (!r) return null;
+  const { provider, nativeId } = sessionIdentity(r.session_id);
+  return { ...r, provider, native_id: nativeId };
 }
 export function updateRunTurn(sessionId, turnId) {
   db.prepare('UPDATE runs SET turn_id = ? WHERE session_id = ?').run(turnId, sessionId);
