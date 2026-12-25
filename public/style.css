@@ -379,6 +379,9 @@ pre.screen { background: var(--page); border: 1px solid var(--line); border-radi
 .bulkbar .bar { flex-wrap: wrap; row-gap: 6px; }
 .bulkmsg { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--amber-bg); color: var(--ink); font-weight: 600; }
 
+/* `builtin:view` (docs/plugins.md "Sandboxed plugins"): the note's own text, escaped, not a plugin-supplied layout. */
+.plugin-view { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .plugin-tasks .task-actions { display: flex; gap: 6px; }
 @media (max-width: 560px) {
   .plugin-tasks .row { flex-wrap: wrap; gap: 8px; }

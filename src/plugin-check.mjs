@@ -51,7 +51,7 @@ export function checkPlugin(dir) {
   const clash = noteClash(dir, n.rel);
   if (clash) errors.push(`"note" ${n.rel} is already kept by the plugin "${clash.name}" (${clash.dir})`);
 
-  if (json.page !== 'builtin:tasks') {
+  if (json.page !== 'builtin:tasks' && json.page !== 'builtin:view') {
     const p = pageProblem(dir, json.page);
     if (p) errors.push(`"page" ${p}`);
   }

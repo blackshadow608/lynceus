@@ -1468,7 +1468,7 @@ function pluginListView(d) {
   const row = (p) => {
     const [cls, word, why, bad] = pluginWord(p);
     const next = pluginNext(p);
-    return `<a class="row click" href="#/plugins/${enc(p.name)}" title="${esc(why || p.title)}"><span class="badge ${cls}">${esc(word)}</span><span class="txt one">${esc(p.title)}</span>${p.unseen ? unseenDot : ''}${next ? `<span class="meta">${esc(next)}</span>` : ''}${p.state === 'broken' ? '' : `<span class="meta">${p.open} to do</span>`}</a>${why ? `<div class="plugin-why${bad ? ' bad' : ''}">${esc(why)}</div>` : ''}`;
+    return `<a class="row click" href="#/plugins/${enc(p.name)}" title="${esc(why || p.title)}"><span class="badge ${cls}">${esc(word)}</span><span class="txt one">${esc(p.title)}</span>${p.sandbox === 'wasm' ? '<span class="meta">isolated</span>' : ''}${p.unseen ? unseenDot : ''}${next ? `<span class="meta">${esc(next)}</span>` : ''}${p.state === 'broken' ? '' : `<span class="meta">${p.open} to do</span>`}</a>${why ? `<div class="plugin-why${bad ? ' bad' : ''}">${esc(why)}</div>` : ''}`;
   };
   return `<section>${head('Plugins', d.plugins.length, notifyButton())}${d.plugins.length ? `<div class="card">${d.plugins.map(row).join('')}</div>` : '<p class="empty">No plugins.</p>'}</section>`;
 }
@@ -1490,9 +1490,17 @@ function pluginModule(d) {
   return m;
 }
 
+// `builtin:view`, docs/plugins.md "Sandboxed plugins": the note's own text, shown as it is (escaped, not run), for a
+// plugin whose sandbox allows no custom JS/CSS of its own. The host draws this, not a module the plugin shipped.
+function pluginDeclarativeView(d) {
+  if (!d.text.trim()) return '<p class="empty">No text yet. Press Run again.</p>';
+  return `<div class="card pad"><pre class="plugin-view">${esc(d.text)}</pre></div>`;
+}
+
 function pluginBody(d) {
   if (d.state === 'broken') return '';
   if (d.page === 'builtin:tasks') return pluginTasks(d, { esc, plain, more });
+  if (d.page === 'builtin:view') return pluginDeclarativeView(d);
   const m = pluginModule(d);
   if (m.loading) return '<p class="empty">Loading the page…</p>';
   if (m.error) return redCard(`The page of this plugin could not be loaded: ${m.error}`);
@@ -1505,6 +1513,17 @@ function pluginBody(d) {
 
 const fmtWhen = (ts) => `${dayShort(ts)} ${clock(ts)}`;
 
+const CAP_WORD = { filesystem: 'files', network: 'network', process: 'processes', 'note:read': 'reads its note', 'note:write': 'writes its note' };
+
+// Read-only: what the plugin can touch, derived from its manifest (`capabilitiesOf` in src/plugins.mjs), never a
+// consent control — granting or changing a capability is not a page of this branch (see docs/plugins.md
+// "Sandboxed plugins"). Shown only for `sandbox: "wasm"`: a legacy plugin's page looks exactly as it always has.
+function pluginSandboxBadge(d) {
+  if (d.sandbox !== 'wasm') return '';
+  const caps = (d.capabilities || []).map((c) => CAP_WORD[c] || c).join(', ') || 'nothing beyond running';
+  return `<span class="badge b-blocked" title="Sandboxed: a bounded, isolated run with no filesystem, network or process access of its own. Can touch: ${esc(caps)}.">isolated</span>`;
+}
+
 function pluginPageView(d) {
   const [cls, word, why] = pluginWord({ state: d.state, why: d.why, runningSince: d.runningSince, lastRun: d.runs[0] });
   const running = !!d.runningSince, nx = pluginNext(d, true);
@@ -1513,7 +1532,7 @@ function pluginPageView(d) {
     : d.runs[0] && !d.runs[0].ok ? redCard(`The last run failed: ${d.runs[0].why}`) : '';
   const info = d.state === 'ok' ? `<p class="meta">${d.lastGood ? `Last good run ${esc(ago(d.lastGood.end))}.` : 'No good run yet.'}${running ? ` Running since ${esc(clock(d.runningSince))}.` : ''}${nx ? ` ${esc(nx)}${d.retryUntil ? `, retries until ${esc(clock(d.retryUntil))}` : ''}.` : ''}</p>` : '';
   return `<section class="plugin-page">
-    <div class="sec-head"><a class="btn small" href="#/plugins">‹ Plugins</a><h2>${esc(d.title)}</h2><span class="badge ${cls}">${esc(word)}</span><span class="spacer"></span>
+    <div class="sec-head"><a class="btn small" href="#/plugins">‹ Plugins</a><h2>${esc(d.title)}</h2><span class="badge ${cls}">${esc(word)}</span>${pluginSandboxBadge(d)}<span class="spacer"></span>
       ${d.note ? '<button type="button" class="btn small" data-plugin-open title="Opens the note in Obsidian">Open note</button>' : ''}
       ${d.state === 'ok' ? `<button type="button" class="btn small" data-plugin-run${running ? ' disabled' : ''} title="Runs the plugin again and puts its new note in place">${running ? 'Running…' : 'Run again'}</button>` : ''}</div>
     ${state}${info}

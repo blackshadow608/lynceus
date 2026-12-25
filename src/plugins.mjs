@@ -2,9 +2,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.mjs';
 import { NO_WRITE } from './vault.mjs';
 import { TASK, fenced, wordsOf } from './markers.mjs';
+
+// The trusted shim a `sandbox: "wasm"` plugin runs through (docs/plugins.md "Sandboxed plugins"); never the wasm
+// module itself, which gets no filesystem access of its own.
+const WASM_RUNNER = fileURLToPath(new URL('./plugin-wasm-runner.mjs', import.meta.url));
+// Fixed, not a manifest setting: a wasm plugin's whole point is that its bounds cannot be dialled up by its own
+// author. 16 pages = 1 MiB of sandbox memory (input and output share it); 64 KiB of output, well under that.
+const WASM_MEMORY_PAGES = 16;
+const WASM_MAX_OUTPUT = 65536;
 
 // Plugins: a folder `<pluginsDir>/<name>/` with a `plugin.json`. The core finds them, runs one on "Run again" and puts the
 // new note in place after a good run. The contract and the files: docs/plugins.md.
@@ -19,7 +28,10 @@ const NAME = /^[a-z0-9-]+$/;
 // The reason a plugin's folder name is not valid, or null. Exported so `npm run plugin:check` (`src/plugin-check.mjs`)
 // reads one copy of the rule instead of its own literal regex.
 export const nameProblem = (name) => (NAME.test(name) ? null : 'the folder name must be lower-case letters, digits and "-"');
-const FIELDS = ['title', 'command', 'cwd', 'schedule', 'retry', 'timeoutMs', 'note', 'page'];
+// Fields every plugin needs, whatever its sandbox; `command`/`cwd` (legacy, a trusted local command) or `wasm`
+// (a sandboxed one) are the rest, checked in `check()` below.
+const COMMON_FIELDS = ['title', 'schedule', 'retry', 'timeoutMs', 'note', 'page'];
+const SANDBOXES = ['legacy', 'wasm'];
 const KEEP_RUNS = 10;
 
 const dataDir = () => path.join(config.dataDir, 'plugins');
@@ -77,24 +89,61 @@ export function noteOf(note) {
 
 // What `plugin.json` says, or the reason it is broken.
 // Exported for `npm run plugin:check` (`src/plugin-check.mjs`), which reuses this instead of a second manifest rule.
+// `sandbox` (default `"legacy"`, today's trusted local command) picks the rest of the shape: `"wasm"`
+// (docs/plugins.md "Sandboxed plugins") runs no command of its own, so `command` and `cwd` are refused, a `wasm`
+// file (resolved inside `dir` the same way a custom page is, so a symlink out of the folder is refused too) is
+// required, `page` may only be a built-in identifier (no custom JS/CSS in this sandbox) and `grants` may only ever
+// widen, never narrow, past "nothing": an unset or unrecognised sandbox fails closed as broken, not as legacy.
+const bad = (f, what) => `"${f}" must be ${what}`;
 export function check(dir, json) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return 'plugin.json must be a JSON object';
-  const missing = FIELDS.filter((f) => json[f] === undefined);
+  const sandbox = json.sandbox === undefined ? 'legacy' : json.sandbox;
+  if (!SANDBOXES.includes(sandbox)) return bad('sandbox', '"legacy" or left out, or "wasm"');
+  const fields = [...COMMON_FIELDS, ...(sandbox === 'wasm' ? ['wasm'] : ['command', 'cwd'])];
+  const missing = fields.filter((f) => json[f] === undefined);
   if (missing.length) return `plugin.json has no ${missing.map((f) => `"${f}"`).join(', ')}`;
-  const bad = (f, what) => `"${f}" must be ${what}`;
   if (typeof json.title !== 'string' || !json.title.trim()) return bad('title', 'a text');
-  if (!Array.isArray(json.command) || !json.command.length || json.command.some((w) => typeof w !== 'string')) return bad('command', 'a list of words (the program first)');
-  if (typeof json.cwd !== 'string' || !json.cwd) return bad('cwd', 'a folder');
   if (typeof json.schedule !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(json.schedule)) return bad('schedule', 'a time "HH:MM"');
   const r = json.retry;
   if (!r || typeof r !== 'object' || !(r.everyMin > 0) || !(r.forMin >= 0)) return bad('retry', '{ "everyMin": minutes, "forMin": minutes }');
   if (!(json.timeoutMs > 0)) return bad('timeoutMs', 'a number of milliseconds above 0');
-  if (typeof json.page !== 'string' || !json.page) return bad('page', 'a file name');
+  if (sandbox === 'wasm') {
+    if (json.command !== undefined) return 'a wasm plugin must not set "command": no command of its own runs in this sandbox';
+    if (json.cwd !== undefined) return 'a wasm plugin must not set "cwd": it has no filesystem of its own';
+    if (typeof json.wasm !== 'string' || !json.wasm) return bad('wasm', 'the name of a ".wasm" file in the plugin folder');
+    if (!json.wasm.toLowerCase().endsWith('.wasm')) return bad('wasm', 'a file name that ends with ".wasm"');
+    const w = wasmFileIn(dir, json.wasm);
+    if (!w) return `the "wasm" file ${wasmFileProblem(dir, json.wasm)}`;
+    // Static, not a run: `new WebAssembly.Module` only parses and validates the bytes, so a plugin that asks for
+    // anything beyond the one bounded memory import is broken before it ever runs, not only once its first run's
+    // instantiation fails (`src/plugin-wasm-runner.mjs` enforces the same rule again, at run time, independently).
+    let module;
+    try { module = new WebAssembly.Module(fs.readFileSync(w.file)); } catch (e) { return `the "wasm" file is not a valid WebAssembly module: ${e.message}`; }
+    const imports = WebAssembly.Module.imports(module);
+    if (imports.length !== 1 || imports[0].module !== 'env' || imports[0].name !== 'memory' || imports[0].kind !== 'memory') {
+      return 'the wasm module may import only "env.memory": no file, socket or process access of any kind is allowed in this sandbox';
+    }
+    if (!WebAssembly.Module.exports(module).some((e) => e.name === 'run' && e.kind === 'function')) return 'the wasm module must export a function "run"';
+    if (json.page !== 'builtin:tasks' && json.page !== 'builtin:view') return 'a wasm plugin\'s "page" must be "builtin:tasks" or "builtin:view": no custom page is allowed in this sandbox';
+    if (json.grants !== undefined) {
+      const g = json.grants;
+      if (!g || typeof g !== 'object' || Array.isArray(g) || Object.keys(g).some((k) => k !== 'note') || (g.note !== undefined && g.note !== 'read')) {
+        return bad('grants', '{ "note": "read" } or left out: nothing else can be granted in this sandbox');
+      }
+    }
+  } else {
+    if (!Array.isArray(json.command) || !json.command.length || json.command.some((w) => typeof w !== 'string')) return bad('command', 'a list of words (the program first)');
+    if (typeof json.cwd !== 'string' || !json.cwd) return bad('cwd', 'a folder');
+    if (typeof json.page !== 'string' || !json.page) return bad('page', 'a file name');
+  }
   return noteOf(json.note).why || null;
 }
 
-// The reason a good plugin cannot run on this machine (the first missing path), or null.
+// The reason a good plugin cannot run on this machine (the first missing path), or null. A wasm plugin needs only
+// Node and WebAssembly, which every machine that runs this tool already has (`check()` already proved its `.wasm`
+// file resolves): it has no separate "not set up" state.
 function missingPath(p) {
+  if (p.sandbox === 'wasm') return null;
   const vars = { dir: p.dir };
   const cwd = expand(p.cwd, vars);
   if (!isDir(cwd)) return `the folder ${cwd} was not found`;
@@ -102,6 +151,17 @@ function missingPath(p) {
   if (!cmd.includes('/')) return inPath(cmd) ? null : `the command ${cmd} was not found in PATH`;
   const at = path.resolve(cwd, cmd);
   return fs.existsSync(at) ? null : `the file ${at} was not found`;
+}
+
+// What a plugin can touch, derived from its manifest, never from what it claims about itself: a legacy plugin runs
+// a local command with the rights of whoever runs Lynceus (filesystem, network, any process it can start), same as
+// always; a wasm plugin can only ever write its own note (the one write channel `runWasmPlugin` gives it, the whole
+// point of the sandbox) and can read it back only with an explicit `grants.note: "read"`. Shown, not asked for:
+// the only consent for a legacy plugin today is installing it (docs/plugins.md "Only install a plugin you trust");
+// a wasm one needs none, since there is nothing beyond its own note to consent to.
+export function capabilitiesOf(p) {
+  if (p.sandbox === 'wasm') return p.grants?.note ? ['note:read', 'note:write'] : ['note:write'];
+  return ['filesystem', 'network', 'process', 'note:write'];
 }
 
 function read(name) {
@@ -117,7 +177,9 @@ function read(name) {
   const own = { ...base, title: typeof json?.title === 'string' && json.title.trim() ? json.title : name, note: n.rel || null, notePath: n.full || null };
   const why = check(dir, json);
   if (why) return { ...own, why };
-  const p = { ...own, command: json.command, cwd: json.cwd, schedule: json.schedule, retry: json.retry, timeoutMs: json.timeoutMs, page: json.page };
+  const sandbox = json.sandbox === undefined ? 'legacy' : json.sandbox;
+  const shape = sandbox === 'wasm' ? { wasm: json.wasm, grants: { note: json.grants?.note === 'read' } } : { command: json.command, cwd: json.cwd };
+  const p = { ...own, sandbox, ...shape, schedule: json.schedule, retry: json.retry, timeoutMs: json.timeoutMs, page: json.page };
   const gone = missingPath(p);
   return gone ? { ...p, state: 'not-set-up', why: gone } : { ...p, state: 'ok' };
 }
@@ -238,6 +300,7 @@ export function runningNow(name, now = Date.now()) {
   }
   fs.rmSync(out, { force: true });
   fs.rmSync(file(name, 'lock'), { force: true });
+  fs.rmSync(file(name, 'in'), { force: true }); // only a wasm run leaves one; harmless to remove otherwise
   if (p) record(p, { startedAt: lock.startedAt, ok, why, by: lock.by || 'click', change });
   notify();
   return null;
@@ -263,16 +326,36 @@ export function runPlugin(name, { by = 'click' } = {}) {
   if (runningNow(name)) throw new Error(`The ${p.title} run is already going.`);
 
   fs.mkdirSync(dataDir(), { recursive: true });
-  const out = file(name, 'out'), log = file(name, 'log');
+  const out = file(name, 'out'), log = file(name, 'log'), inFile = file(name, 'in');
   fs.rmSync(out, { force: true });
-  const vars = { dir: p.dir, note: p.notePath, out };
-  const [prog, ...args] = p.command.map((w) => expand(w, vars));
-  const cwd = expand(p.cwd, { dir: p.dir });
+  fs.rmSync(inFile, { force: true });
+
+  // Legacy: the manifest's own command, `{dir}` / `{note}` / `{out}` expanded, inheriting this process's env, same as
+  // ever. Wasm: a fixed runner of this repo's own, never the manifest's choice, with no inherited env at all and its
+  // only two filesystem paths given on the command line — the note's text, when granted, written to `inFile` first
+  // (so the module itself still touches no file: `src/plugin-wasm-runner.mjs` reads it, not the sandboxed code) and
+  // `out`, which it must write itself, by temp file and rename, exactly like a legacy script: that single shared
+  // contract is why `runningNow`'s recovery of a run that outlives a restart needs no sandbox of its own to check.
+  let prog, args, cwd, env;
+  if (p.sandbox === 'wasm') {
+    const w = wasmFileIn(p.dir, p.wasm);
+    if (!w) throw new Error(`The ${p.title} run could not start: its wasm file is missing or was changed since it was checked.`);
+    fs.writeFileSync(inFile, p.grants?.note ? readText(p.notePath) : '');
+    prog = process.execPath;
+    args = ['--max-old-space-size=32', WASM_RUNNER, w.file, String(WASM_MEMORY_PAGES), String(WASM_MAX_OUTPUT), inFile, out];
+    cwd = os.tmpdir();
+    env = {};
+  } else {
+    const vars = { dir: p.dir, note: p.notePath, out };
+    [prog, ...args] = p.command.map((w) => expand(w, vars));
+    cwd = expand(p.cwd, { dir: p.dir });
+    env = process.env;
+  }
   // stderr is a file, not a pipe: after a restart of this server a pipe has no reader, and the next stderr line of the run
   // would kill it with SIGPIPE.
   const err = fs.openSync(log, 'w');
   let child;
-  try { child = spawn(prog, args, { cwd, detached: true, stdio: ['ignore', 'ignore', err], env: process.env }); } finally { fs.closeSync(err); }
+  try { child = spawn(prog, args, { cwd, detached: true, stdio: ['ignore', 'ignore', err], env }); } finally { fs.closeSync(err); }
   const startedAt = Date.now();
   let timedOut = false;
   let killTimer;
@@ -312,6 +395,7 @@ export function runPlugin(name, { by = 'click' } = {}) {
       try { record(p, { startedAt, ok, why: ok ? '' : why, by, change }); } catch (e) { console.error(`plugin ${name}: ${e.message}`); } finally {
         active.delete(name);
         fs.rmSync(file(name, 'lock'), { force: true });
+        fs.rmSync(inFile, { force: true });
         notify();
       }
       resolve(readState(name).runs[0] || { start: new Date(startedAt).toISOString(), end: new Date().toISOString(), ok, why: ok ? '' : why, by });
@@ -413,6 +497,7 @@ export function pluginsView() {
       const { since, state: s, text } = pluginSnapshot(p);
       return {
         name: p.name, title: p.title, state: p.state, why: p.why, note: p.note,
+        sandbox: p.sandbox || null, capabilities: p.state === 'broken' ? [] : capabilitiesOf(p),
         runningSince: since, lastRun: s.runs[0] || null,
         open: openLines(text),
         changedAt: s.changedAt, seenAt: s.seenAt, unseen: isUnseen(s),
@@ -431,17 +516,17 @@ const FILE_TYPES = { '.js': 'text/javascript', '.css': 'text/css' };
 // file as this one. The reason is "a file name" (no usable `rel`), "must stay inside the plugin folder" (a `..`, a dot
 // part, a backslash, or a symlink whose real path ends outside `root`), "was not found" (missing, or not a file) or
 // "is really a different kind of file" (a symlink to a recognised type that is not the one `rel` asks for).
-function resolveFile(root, rel) {
+function resolveFile(root, rel, types = FILE_TYPES) {
   if (typeof rel !== 'string' || !rel) return { reason: 'a file name' };
   const parts = rel.split('/');
   if (parts.some((s) => !s || s.startsWith('.') || /[\\\0]/.test(s))) return { reason: `must stay inside the plugin folder: ${rel}` };
-  const type = FILE_TYPES[path.extname(rel).toLowerCase()];
+  const type = types[path.extname(rel).toLowerCase()];
   if (!type) return { reason: `was not found: ${rel}` };
   try {
     const top = fs.realpathSync(root), real = fs.realpathSync(path.join(root, ...parts)), st = fs.statSync(real);
     if (!st.isFile()) return { reason: `was not found: ${rel}` };
     if (!real.startsWith(top + path.sep)) return { reason: `must stay inside the plugin folder: ${rel}` };
-    if (FILE_TYPES[path.extname(real).toLowerCase()] !== type) return { reason: `is really a different kind of file: ${rel}` };
+    if (types[path.extname(real).toLowerCase()] !== type) return { reason: `is really a different kind of file: ${rel}` };
     return { file: real, type, mtime: st.mtimeMs };
   } catch { return { reason: `was not found: ${rel}` }; }
 }
@@ -460,10 +545,28 @@ export function fileProblem(root, rel) {
   return resolveFile(root, rel).reason || null;
 }
 
+// The same resolver, rooted at a `.wasm` file instead of `.js` / `.css`: a wasm plugin's binary is never reachable
+// over `/plugin-files/` (it is read only by `runPlugin` above and by `check()` at validation time), but it must
+// refuse a symlink escape and a wrong-type swap exactly like a page does, so one rule (`resolveFile`) still covers
+// both kinds of file a plugin folder can offer.
+const WASM_TYPES = { '.wasm': 'application/wasm' };
+export function wasmFileIn(root, rel) {
+  const r = resolveFile(root, rel, WASM_TYPES);
+  return r.reason ? null : r;
+}
+export function wasmFileProblem(root, rel) {
+  return resolveFile(root, rel, WASM_TYPES).reason || null;
+}
+
 // A file of a plugin's own folder for the page: `fileIn`, rooted at its folder. No unknown plugin, no folder: null, and the
-// caller says "not found" for all of them.
+// caller says "not found" for all of them. A wasm-sandboxed plugin serves no file here at all, whatever `rel` asks for and
+// whatever its folder happens to hold: `check()` already refuses it a custom `page`, but this is the route that would
+// actually hand a browser the bytes, so it enforces the same rule a second time, straight from the plugin's own state
+// rather than trusting that nothing slipped through (a stray `page.js` left in the folder, a manifest edited after the
+// last check) — "no custom page in this sandbox" fails closed here even if it somehow did not fail closed earlier.
 export function pluginFile(name, rel) {
   if (typeof name !== 'string' || !NAME.test(name)) return null;
+  if (getPlugin(name)?.sandbox === 'wasm') return null;
   const dir = path.join(config.pluginsDir, name);
   return isDir(dir) ? fileIn(dir, rel) : null;
 }
@@ -484,12 +587,13 @@ export function pluginView(name) {
   const p = getPlugin(name);
   if (!p) return null;
   const { since, state: s, text } = pluginSnapshot(p);
-  const builtin = p.page === 'builtin:tasks';
+  const builtin = p.page === 'builtin:tasks' || p.page === 'builtin:view';
   const mod = builtin || p.state === 'broken' ? null : pluginFile(p.name, p.page);
   const css = builtin || p.state === 'broken' ? null : pluginFile(p.name, 'page.css');
   const runs = withTries(s);
   return {
     name: p.name, title: p.title, state: p.state, why: p.why, note: p.note, vault: config.vaultName,
+    sandbox: p.sandbox || null, capabilities: p.state === 'broken' ? [] : capabilitiesOf(p),
     text,
     tasks: taskLines(text).map(line => {
       const [, , box, , body] = TASK.exec(line);

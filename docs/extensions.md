@@ -9,6 +9,17 @@ Start with the change a user should see. A plugin produces a note. An executor s
 3. For a custom layout, switch to `"page": "page.js"` and supply the optional files in the example. Use `data.tasks` for checkboxes and `data.text` for other content. Escape both labels and attributes. A custom page runs with the board's privileges. A built-in page still runs a trusted local command on schedule.
 4. Test with a fixture copy in a scratch directory. Check an empty note, a fenced example, quotes in a task, a stale click, and a second run after marking a task done. See [the full contract](plugins.md) and [test setup](testing.md).
 
+## Ship a sandboxed (wasm) plugin
+
+For a plugin you cannot fully vouch for — found, downloaded, or written by someone else — `sandbox: "wasm"` runs its logic as a WebAssembly module with no filesystem, network or process access of its own, instead of a trusted local command. Full contract, ABI and threat model: [plugins.md](plugins.md) "Sandboxed plugins". In short:
+
+1. Write the module's logic as a function `run(len: i32): i32` with no import but `env.memory` (a host-provided, fixed-size `WebAssembly.Memory`, 16 pages / 1 MiB): read up to `len` input bytes at offset 0, write the result back at offset 0, return its length. No file, socket or process import is ever granted, so none is available to ask for; asking for one makes the module `broken`, never a security exception to keep reviewing. There is no wasm compiler in this repo: bring your own toolchain, or hand-assemble bytes the way `scripts/wasm-build.mjs` does for the shipped example (a few sections and opcodes; no `wat2wasm` needed).
+2. `plugin.json` sets `"sandbox": "wasm"` and `"wasm": "<file>.wasm"` instead of `"command"` / `"cwd"`; `"grants": { "note": "read" }` only if the module needs its own note as input (left out: it reads nothing, fail-closed); `"page"`: `"builtin:tasks"` or `"builtin:view"` only, never a file of its own.
+3. `npm run plugin:check -- <folder>` (below) validates the manifest and statically parses the `.wasm` file's imports and exports the same way activation does, before anything runs.
+4. Copy `examples/plugins/wasm-shout` as a starting skeleton (`cp -R examples/plugins/wasm-shout plugins/`) and test with a fixture copy in a scratch directory, same as any plugin (below, [testing.md](testing.md)): a good run with the grant, no grant at all, an input too large for the sandbox, and (if your module can loop) a hang caught by `timeoutMs` rather than by anything inside the module.
+
+A legacy plugin (`sandbox` left out, or `"legacy"`) is unchanged by any of this: it stays a trusted local command, opt-in the same way it always was — by choosing to copy it into your active plugins folder.
+
 ## Check a plugin before activation
 
 `npm run plugin:check -- <folder>` (`src/plugin-check.mjs`, `scripts/plugin-check.mjs`) validates a plugin folder — anywhere on disk, not only the active plugins folder — without running its command or writing its note. It reuses the same manifest rule (`check`, `noteOf`), the same folder-name rule (`nameProblem`) and the same file resolver (`fileProblem`, the reason form of `fileIn`, all exported from `src/plugins.mjs`) that activation itself runs, so the two checks cannot drift apart.
@@ -16,9 +27,10 @@ Start with the change a user should see. A plugin produces a note. An executor s
 - A malformed `plugin.json` (missing field, bad `schedule`, bad `retry`, a `note` outside the vault or refused): the same reason `check()` gives on activation.
 - A bad **folder name**: the same reason `nameProblem()` gives on activation.
 - A **duplicate note**: the folder's `note` is already kept by a different, installed plugin (`LYNCEUS_PLUGINS` / `pluginsDir`), compared by real path so a symlink to an installed plugin's own folder is not a clash with itself.
-- A **custom page** (`page` not `builtin:tasks`): must end in `.js`, and resolve inside the folder through `fileProblem` — the same resolver `pluginFile` calls at runtime (no `..`, no dot part, no backslash, no symlink out of the folder, no symlink to a different recognised type such as a `.css` file) — checked directly against the given folder, since it may sit outside the active plugins folder where `pluginFile` cannot look. `fileProblem` names the specific reason: missing, outside the plugin folder (a syntactic `..`/dot part, or a symlink whose real path escapes it), or really a different kind of file (for example a `.js` that is a symlink to a `.css` file).
+- A **custom page** (`page` not `builtin:tasks` or `builtin:view`): must end in `.js`, and resolve inside the folder through `fileProblem` — the same resolver `pluginFile` calls at runtime (no `..`, no dot part, no backslash, no symlink out of the folder, no symlink to a different recognised type such as a `.css` file) — checked directly against the given folder, since it may sit outside the active plugins folder where `pluginFile` cannot look. `fileProblem` names the specific reason: missing, outside the plugin folder (a syntactic `..`/dot part, or a symlink whose real path escapes it), or really a different kind of file (for example a `.js` that is a symlink to a `.css` file).
+- A **`sandbox: "wasm"` plugin** ([plugins.md](plugins.md) "Sandboxed plugins"): `check()` resolves its `wasm` file the same way (`wasmFileIn`, no escape, no wrong type), parses it with `new WebAssembly.Module` and refuses it unless it imports only `env.memory` and exports a function `run` — a module that asks for a file, a socket or a process by any name is reported the same as any other broken manifest, before it is ever copied into the active plugins folder.
 
-Exit 0 and `ok` on a clean folder; exit 1 and one line per problem otherwise. Tests: `test/plugin-check.test.mjs`.
+Exit 0 and `ok` on a clean folder; exit 1 and one line per problem otherwise. Tests: `test/plugin-check.test.mjs`, `test/plugin-wasm.test.mjs`.
 
 ## Add an executor in core
 
