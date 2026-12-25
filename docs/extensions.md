@@ -2,6 +2,15 @@
 
 Start with the change a user should see. A plugin produces a note. An executor starts an agent session for an item. A plugin command runs on a schedule and must never be used to bypass session launch checks.
 
+## Choose a boundary
+
+| Change | Entry point | Check first |
+| --- | --- | --- |
+| Start another trusted agent | [Executors](executors.md) and `examples/executors/` | Launch from a ticket over MCP and from the form. Open the saved launch and check duplicate handling. |
+| Install a plugin | Plugins → Manage, `src/plugin-manager.mjs` | Preview the staged package, change one byte, verify installation refuses the stale preview. |
+| Limit a plugin to its own note | `src/plugin-policy.mjs`, `src/plugin-wasm-runner.mjs` | Use `Tasks/plugins/<folder-name>.md`. Try with and without the read grant. Reject unsafe paths, imports and custom pages. |
+| Change board or feature actions | [Board QA](board-qa.md), [Stages](stages.md) | Verify failures with all tasks done, responsive progress, keyboard focus and the More menu. |
+
 ## Ship a task plugin
 
 1. Start outside the active plugins folder. Copy just `plugin.json` and `example.mjs` from [example-tasks](../examples/plugins/example-tasks). Choose a unique lower-case folder name and a matching note under `Tasks/plugins/`. Review the command and schedule before enabling it. An overdue job may run immediately. Run `npm run plugin:check -- <folder>` first (below) to catch a bad manifest before it is in place.
@@ -16,7 +25,7 @@ For a plugin you cannot fully vouch for — found, downloaded, or written by som
 1. Write the module's logic as a function `run(len: i32): i32` with no import but `env.memory` (a host-provided, fixed-size `WebAssembly.Memory`, 16 pages / 1 MiB): read up to `len` input bytes at offset 0, write the result back at offset 0, return its length. No file, socket or process import is ever granted, so none is available to ask for; asking for one makes the module `broken`, never a security exception to keep reviewing. There is no wasm compiler in this repo: bring your own toolchain, or hand-assemble bytes the way `scripts/wasm-build.mjs` does for the shipped example (a few sections and opcodes; no `wat2wasm` needed).
 2. `plugin.json` sets `"sandbox": "wasm"` and `"wasm": "<file>.wasm"` instead of `"command"` / `"cwd"`; `"grants": { "note": "read" }` only if the module needs its own note as input (left out: it reads nothing, fail-closed); `"page"`: `"builtin:tasks"` or `"builtin:view"` only, never a file of its own.
 3. `npm run plugin:check -- <folder>` (below) validates the manifest and statically parses the `.wasm` file's imports and exports the same way activation does, before anything runs.
-4. Copy `examples/plugins/wasm-shout` as a starting skeleton (`cp -R examples/plugins/wasm-shout plugins/`) and test with a fixture copy in a scratch directory, same as any plugin (below, [testing.md](testing.md)): a good run with the grant, no grant at all, an input too large for the sandbox, and (if your module can loop) a hang caught by `timeoutMs` rather than by anything inside the module.
+4. Copy `examples/plugins/wasm-shout` as a starting skeleton (`cp -R examples/plugins/wasm-shout plugin-staging/`) and test with a fixture copy in a scratch directory, same as any plugin (below, [testing.md](testing.md)): a good run with the grant, no grant at all, an input too large for the sandbox, and (if your module can loop) a hang caught by `timeoutMs` rather than by anything inside the module.
 
 A legacy plugin (`sandbox` left out, or `"legacy"`) is unchanged by any of this: it stays a trusted local command, opt-in the same way it always was — by choosing to copy it into your active plugins folder.
 
@@ -80,4 +89,4 @@ A started session is not only launched: the page and the MCP tools also read its
 | 6. External executors · implemented | A third agent came from the settings alone: `readExecutors` validates the list, `startExternal` launches it through `startSession`, and `src/live.mjs` routes its session state by provider. | Reading the list starts no command. No shell sees a prompt. A session with no status answer holds its item. Claude and Codex are unchanged. |
 | 7. Shared launch draft · implemented | The page and MCP use `swapFolder` for the base, rules and item, and `launchPrompt` for extra instructions. Both functions live in `public/swapbase.js`. | A → B → A preserves a manual edit to the prompt. Both paths produce the same folder, item, prompt and provider choices (the model/effort pick already shared through `startRun`). No model calls while editing: `swapFolder` is pure, reading only the step list's own maps. |
 
-Keep Node built-ins and browser modules for this work. A framework would still need these lifecycle and trust rules. Consider a separate build or type-checking step only after measuring recurring contract failures and testing the cost on a fresh install. Before distributing untrusted plugins, design process isolation and permission checks for both commands and pages.
+Keep Node built-ins and browser modules for this work. A framework would still need these lifecycle and trust rules. Consider a separate build or type-checking step only after measuring recurring contract failures and testing the cost on a fresh install. Use restricted WebAssembly and host-rendered pages for the isolated path. Arbitrary command plugins and custom JavaScript pages still require full trust.

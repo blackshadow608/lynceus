@@ -5,3 +5,5 @@ Read [CLAUDE.md](CLAUDE.md) first. Its repository rules, area reading list, scra
 For plugin or executor changes, start with [Extending Lynceus](docs/extensions.md). Keep plugin scripts and paid agents out of tests. Use an unused loopback port if the documented scratch port is busy. Never stop another server to free that port.
 
 Update the affected guide and decision log with behavior changes. Check changed JavaScript with `node --check`, run `npm test` and verify UI changes in a scratch browser session. Report skipped checks. Leave merging to the user.
+
+For extension tests isolate all three roots with `LYNCEUS_PLUGIN_STAGING`, `LYNCEUS_PLUGIN_MANAGED` and `LYNCEUS_PLUGINS`. Point `LYNCEUS_CONFIG_LOCAL` at a scratch file and register fixture executors only. Test a first installation with an empty active folder, stale approvals and the restricted note boundary. For board changes follow [Board QA](docs/board-qa.md), including keyboard and narrow-screen checks. Keep owner approval for a merge separate from authorization to publish or install a release.

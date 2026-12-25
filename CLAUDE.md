@@ -46,7 +46,7 @@ Plain text, not an import: a docs file loads only when you read it.
 | `data/` files, `src/queue.mjs`, `src/outcomes.mjs`, `src/store.mjs`, `src/picks.mjs` | `docs/data-and-queue-runs.md` |
 | `src/write.mjs`, `src/markers.mjs`, note parser in `src/vault.mjs` | `docs/writes.md` |
 | `src/plugins.mjs` (the run of a plugin script), `src/pty-keys.py` | `docs/external-scripts.md` |
-| `public/plugin-tasks.js`, `src/plugins.mjs`, `plugins/`, `plugin.json`, the plugin routes and pages (`public/app.js`, `page.js`), `data/plugins/`, `src/plugin-manager.mjs`, `plugin-staging/`, `plugin-managed/` | `docs/plugins.md` |
+| `public/plugin-tasks.js`, `src/plugins.mjs`, `plugins/`, `plugin.json`, the plugin routes and pages (`public/app.js`, `page.js`), `data/plugins/`, `src/plugin-manager.mjs`, `src/plugin-policy.mjs`, `src/plugin-wasm-runner.mjs`, `plugin-staging/`, `plugin-managed/` | `docs/plugins.md` |
 | `examples/plugins/`, `plugins/README.md` (the example plugin, the default plugins folder) | `docs/plugins.md` |
 | `src/plugin-check.mjs`, `scripts/plugin-check.mjs` (`npm run plugin:check`) | `docs/extensions.md` |
 | `src/worktree.mjs`, `src/links.mjs`, `src/runs.mjs`, worktree folders, review in two repos | `docs/worktrees.md` |
@@ -84,7 +84,7 @@ Port 4777 (the default) is the user's running tool on the real vault. Test on a 
 ```bash
 S=<scratch dir>   # holds vault/ (copied notes), data/, projects/ (git repos for sessions), sessions/, codex/sessions/, state.json, plugins/
 STUB_STATE=$S/state.json LYNCEUS_CLAUDE=$PWD/test/stub-claude.mjs LYNCEUS_POLL=1000 \
-LYNCEUS_CONFIG_LOCAL=$S/none.json LYNCEUS_PORT=4778 LYNCEUS_VAULT=$S/vault LYNCEUS_DATA=$S/data LYNCEUS_PLUGINS=$S/plugins \
+LYNCEUS_CONFIG_LOCAL=$S/none.json LYNCEUS_PORT=4778 LYNCEUS_VAULT=$S/vault LYNCEUS_DATA=$S/data LYNCEUS_PLUGINS=$S/plugins LYNCEUS_PLUGIN_STAGING=$S/staging LYNCEUS_PLUGIN_MANAGED=$S/managed \
 LYNCEUS_PROJECTS=$S/projects LYNCEUS_SESSIONS=$S/sessions LYNCEUS_USAGE_DIR=$S/usage \
 CODEX_HOME=$S/codex LYNCEUS_CODEX_SESSIONS=$S/codex/sessions node src/server.mjs
 ```

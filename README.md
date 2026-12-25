@@ -76,11 +76,15 @@ The flow calls skills from [mattpocock/skills](https://github.com/mattpocock/ski
 
 The tool has an MCP endpoint (`POST /mcp`) so a Claude Code or Codex session can read the board and drive a feature. Setup shows the registration command; `docs/mcp.md` lists the tools.
 
-## Plugins
+## Plugins and external agents
 
-See [Extending Lynceus](docs/extensions.md) for plugin and executor instructions. Use `"page": "builtin:tasks"` for a task list without writing browser code.
+Open **Plugins → Manage** to install a local package. Put a copy in `plugin-staging/<name>/`, then review the note, schedule and permissions. Installation leaves it disabled. Enable it when you are ready for a scheduled run. Disabling or removing a managed plugin keeps its note. Files placed directly under `plugins/` can run immediately.
 
-A plugin is a folder with a `plugin.json` and a script. It runs by its schedule, writes a note into your vault and gets its own page. `examples/plugins/example-tasks` is a small working example; copy it to `plugins/` to try it. Your own plugins live in `plugins/` (ignored by git) or in the folder the `pluginsDir` setting names. Only install a plugin you trust. Contract: `docs/plugins.md`.
+- [Isolated WebAssembly example](examples/plugins/wasm-shout) uses a built-in page. It can replace its own note and requests permission to read it first.
+- [Trusted task example](examples/plugins/example-tasks) runs a local command with your privileges. Choose `builtin:tasks` for checkboxes or `builtin:view` for plain text. A custom JavaScript page has access to the board.
+- [External executors](docs/executors.md) are trusted local commands registered in `config.local.json`. Restart after editing the list. Choose the agent in the launch form or set the ticket's **Provider** for MCP. Sessions shows the saved launch. Use the executor itself for live controls.
+
+See [Extending Lynceus](docs/extensions.md) for the developer guide and [Plugins](docs/plugins.md) for permissions and limits.
 
 ## Repo profiles
 
