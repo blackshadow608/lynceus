@@ -1488,7 +1488,7 @@ function pmTrustLine(p) {
 }
 
 function pmStagedRow(p) {
-  const key = `install:${p.name}`;
+  const key = `install:${p.name}:${p.signature}`;
   const confirming = pm.confirm === key;
   const action = !p.ok ? ''
     : confirming
@@ -1510,7 +1510,7 @@ function pmManagedRow(p) {
       ? `<button type="button" class="btn small" data-pm-do="disable" data-pm-name="${esc(p.name)}"${pm.busy ? ' disabled' : ''}>Really disable?</button><button type="button" class="btn small" data-pm-cancel>No</button>`
       : `<button type="button" class="btn small" data-pm-confirm="${esc(key)}"${p.running ? ' disabled' : ''} title="${p.running ? 'Its run is going.' : ''}">Disable ›</button>`;
   } else {
-    const enableKey = `enable:${p.name}`, removeKey = `remove:${p.name}`;
+    const enableKey = `enable:${p.name}:${p.sourceSignature}`, removeKey = `remove:${p.name}`;
     if (pm.confirm === enableKey) {
       action = `<label class="meta"><input type="checkbox" data-pm-trust${pm.trustAck ? ' checked' : ''}> I trust its command${p.custom ? ' and its custom page' : ''} completely</label>
         <button type="button" class="btn small" data-pm-do="enable" data-pm-name="${esc(p.name)}"${pm.busy || !pm.trustAck ? ' disabled' : ''}>Really enable?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;

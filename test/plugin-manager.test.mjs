@@ -238,3 +238,21 @@ test('managerView aggregates staged, managed and unmanaged plugins together', ()
   assert.equal(view.managed[0].enabled, false);
   assert.deepEqual(view.unmanaged, ['hand']);
 });
+
+test('approval follows bytes through install and enable, even at unchanged size and mtime', () => {
+  reset();
+  candidate('demo');
+  const file = path.join(staging, 'demo', 'stub.mjs');
+  fs.writeFileSync(file, 'original');
+  const when = new Date('2026-01-02T00:00:00Z');
+  fs.utimesSync(file, when, when);
+  const { signature } = pm.previewCandidate('demo');
+  fs.writeFileSync(file, 'modified');
+  fs.utimesSync(file, when, when);
+  assert.throws(() => pm.install('demo', { signature, confirm: true }), /changed/);
+  fs.writeFileSync(file, 'original');
+  pm.install('demo', { signature, confirm: true });
+  fs.writeFileSync(path.join(managed, 'demo', 'plugin', 'stub.mjs'), 'modified');
+  assert.throws(() => pm.enable('demo', { trustAck: true, confirm: true }), /changed/);
+  assert.equal(fs.existsSync(path.join(plugins, 'demo')), false);
+});

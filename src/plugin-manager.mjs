@@ -39,41 +39,44 @@ function writeJsonAtomic(file, obj) {
 // The name is a folder name, never a path: the same rule `src/plugins.mjs` runs on activation. Every entry point below
 // validates it before building a path from it.
 function validName(name) {
+  if (typeof name !== 'string') throw Error('Expected a plugin folder name.');
   const why = nameProblem(name);
   if (why) throw new Error(why);
   return name;
 }
 
-// Every entry (file or folder) under `dir`, relative paths, posix-joined. Never follows a symlink into a subfolder: the
-// caller decides what a symlink anywhere in the tree means (here, always "refuse the folder outright").
-function walk(dir, rel = '') {
-  const abs = rel ? path.join(dir, rel) : dir;
-  const out = [];
-  for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
-    const r = rel ? `${rel}/${e.name}` : e.name;
-    out.push({ rel: r, abs: path.join(abs, e.name), entry: e });
-    if (e.isDirectory() && !e.isSymbolicLink()) out.push(...walk(dir, r));
-  }
-  return out;
-}
-
-// The relative path of the first symlink anywhere under `dir` (the folder itself included), or null. A candidate with a
-// symlink in its own tree is an unsafe path: a link could make a copy, or a later file read, reach outside the folder.
-function symlinkIn(dir) {
-  if (isSymlink(dir)) return '.';
-  const hit = walk(dir).find((e) => e.entry.isSymbolicLink());
-  return hit ? hit.rel : null;
-}
-
-// A content signature of a folder: every file's relative path, size and modified time, hashed. Unchanged source between
-// two looks gives the same signature; any edit (including turning a file into a symlink) changes it. `install` compares
-// this against what `preview` showed, so a staging source that changed between the two is never silently installed.
+// Bind approval to the actual bytes and names, including the executable bit. Recompute
+// after each copy before the private temporary directory becomes visible.
 function signatureOf(dir) {
-  const parts = walk(dir).filter((e) => !e.entry.isDirectory()).map((e) => {
-    const st = fs.lstatSync(e.abs);
-    return `${e.rel}:${st.size}:${Math.round(st.mtimeMs)}:${st.isSymbolicLink() ? 'link' : 'file'}`;
-  }).sort();
-  return crypto.createHash('sha256').update(parts.join('\n')).digest('hex');
+  const hash = crypto.createHash('sha256');
+  let bytes = 0, entries = 0;
+  function visit(base, depth) {
+    if (depth > 32) throw Error('Plugin folders are too deeply nested.');
+    for (const name of fs.readdirSync(base).sort()) {
+      if (++entries > 4096) throw Error('Too many files in plugin.');
+      const file = path.join(base, name);
+      const st = fs.lstatSync(file);
+      if (st.isSymbolicLink()) throw Error('An unsafe path: the plugin contains a symlink.');
+      if (st.isDirectory()) {
+        hash.update(JSON.stringify(['dir', path.relative(dir, file)]));
+        visit(file, depth + 1);
+        continue;
+      }
+      if (!st.isFile() || name === MARKER) throw Error('Unexpected plugin file: ' + name);
+      bytes += st.size;
+      if (bytes > 32 * 1024 * 1024) throw Error('Plugin exceeds 32 MiB.');
+      hash.update(JSON.stringify(['file', path.relative(dir, file), st.mode & 0o111, st.size]));
+      hash.update(fs.readFileSync(file));
+    }
+  }
+  if (isSymlink(dir)) throw Error('An unsafe path: the plugin folder is a symlink.');
+  visit(dir, 0);
+  return hash.digest('hex');
+}
+
+function copyApproved(src, dest, signature) {
+  fs.cpSync(src, dest, { recursive: true });
+  if (signatureOf(dest) !== signature) throw Error('Plugin changed while copying. Preview it again.');
 }
 
 function readManifest(dir) { return readJson(path.join(dir, 'plugin.json')); }
@@ -90,12 +93,13 @@ export function previewCandidate(name) {
   if (nameWhy) return { name, ok: false, errors: [nameWhy] };
   const dir = path.join(config.pluginStagingDir, name);
   if (!isDir(dir)) return { name, ok: false, errors: ['not found in the staging folder'] };
-  const link = symlinkIn(dir);
-  if (link) return { name, ok: false, errors: [`an unsafe path: the candidate folder has a symlink (${link})`] };
+  let signature;
+  try { signature = signatureOf(dir); }
+  catch (e) { return { name, ok: false, errors: [e.message] }; }
   const { ok, errors } = checkPlugin(dir);
   const json = readManifest(dir) || {};
   return {
-    name, ok, errors, signature: signatureOf(dir),
+    name, ok, errors, signature,
     title: typeof json.title === 'string' && json.title.trim() ? json.title : name,
     command: Array.isArray(json.command) ? json.command : null,
     cwd: json.cwd ?? null, schedule: json.schedule ?? null, retry: json.retry ?? null, note: json.note ?? null,
@@ -116,6 +120,7 @@ const readManageMeta = (name) => readJson(manageMetaFile(name));
 // Was `activeDir(name)` put there by this manager, for this name? Only then may enable/disable/remove touch it; any other
 // folder there — no marker, or a marker for a different name — is a plugin the user installed by hand and is preserved.
 function ownsActive(name) {
+  if (isSymlink(activeDir(name))) return false;
   const m = readJson(markerFile(activeDir(name)));
   return !!m && m.managedBy === 'lynceus-plugin-manager' && m.name === name;
 }
@@ -159,10 +164,8 @@ export const managerView = () => ({ staged: stagedNames().map(previewCandidate),
 function atomicBuild(parentDir, dest, build) {
   fs.mkdirSync(parentDir, { recursive: true });
   if (fs.existsSync(dest)) throw new Error(`"${path.basename(dest)}" already exists.`);
-  const tmp = path.join(parentDir, `.tmp-${path.basename(dest)}-${process.pid}-${Date.now()}`);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  const tmp = fs.mkdtempSync(path.join(parentDir, '.tmp-'));
   try {
-    fs.mkdirSync(tmp, { recursive: true });
     build(tmp);
     fs.renameSync(tmp, dest);
   } catch (e) {
@@ -174,7 +177,7 @@ function atomicBuild(parentDir, dest, build) {
 // Removes `dir` (which must exist): a rename out of the way first, so the name disappears from a directory listing in
 // one step, then the delete of the renamed copy.
 function atomicRemove(dir) {
-  const tmp = `${dir}.removing-${process.pid}-${Date.now()}`;
+  const tmp = path.join(path.dirname(dir), '.removing-' + crypto.randomUUID());
   fs.renameSync(dir, tmp);
   fs.rmSync(tmp, { recursive: true, force: true });
 }
@@ -198,7 +201,7 @@ export function install(name, { signature, confirm } = {}) {
     throw new Error(`A plugin named "${name}" already exists in the active plugins folder and was not installed by the manager.`);
   const src = path.join(config.pluginStagingDir, name);
   atomicBuild(config.pluginManagedDir, managedDir(name), (tmp) => {
-    fs.cpSync(src, path.join(tmp, 'plugin'), { recursive: true });
+    copyApproved(src, path.join(tmp, 'plugin'), signature);
     writeJsonAtomic(path.join(tmp, 'manage.json'), { source: src, sourceSignature: signature, installedAt: new Date().toISOString(), trustAcceptedAt: null });
   });
   return managedView(name);
@@ -223,10 +226,11 @@ export function enable(name, { trustAck, confirm } = {}) {
     throw new Error(`A plugin named "${name}" already exists in the active plugins folder and was not installed by the manager.`);
   }
   const pdir = managedPluginDir(name);
+  if (signatureOf(pdir) !== meta.sourceSignature) throw Error('Installed plugin changed. Remove it and review a fresh copy.');
   const { ok, errors } = checkPlugin(pdir);
   if (!ok) throw new Error(`The installed copy of "${name}" is no longer valid: ${errors.join('; ')}`);
   atomicBuild(config.pluginsDir, activeDir(name), (tmp) => {
-    fs.cpSync(pdir, tmp, { recursive: true });
+    copyApproved(pdir, tmp, meta.sourceSignature);
     writeJsonAtomic(markerFile(tmp), { managedBy: 'lynceus-plugin-manager', name });
   });
   writeJsonAtomic(manageMetaFile(name), { ...meta, trustAcceptedAt: new Date().toISOString() });
