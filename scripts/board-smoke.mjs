@@ -21,9 +21,14 @@ try {
     await target.press('Enter');
   };
   page.on('pageerror', (e) => failures.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error') failures.push('console: ' + m.text()); });
+  let injectingFailure = false;
+  page.on('console', (m) => {
+    if (injectingFailure && m.location().url.endsWith('/api/rules') && m.text().includes('503')) return;
+    if (m.type() === 'error') failures.push('console: ' + m.text());
+  });
   page.on('response', (r) => {
     const path = new URL(r.url()).pathname;
+    if (injectingFailure && path === '/api/rules' && r.status() === 503) return;
     if (r.status() >= 400 && path !== '/favicon.ico') failures.push(r.status() + ' ' + path);
   });
   // Keep the scratch server read-only. Add a crowded group to its Queue response in this browser only.
@@ -103,5 +108,24 @@ try {
       }
     }
   }
+  // The old action must disappear immediately, even when the new route fails.
+  await activate(page.locator('[data-nav="queue"]'));
+  await page.locator('.sec-head').first().waitFor();
+  let release;
+  const delayed = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/rules', async (route) => {
+    await delayed;
+    injectingFailure = true;
+    await route.fulfill({ status: 503, body: 'Test failure' });
+  }, { times: 1 });
+  try {
+    await activate(page.locator('[data-nav="rules"]'));
+    await page.locator('#app[aria-busy="true"]').waitFor();
+    if (await page.locator('#app a[href^="#/queue?"]').count()) failures.push('stale Queue links during navigation');
+  } finally { release(); }
+  await page.locator('#retry-page').waitFor();
+  injectingFailure = false;
+  await activate(page.locator('#retry-page'));
+  await page.locator('#app h2').first().waitFor();
 } finally { await browser.close(); }
 if (failures.length) throw new Error(failures.join('\n'));

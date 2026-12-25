@@ -53,3 +53,5 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-25 Preserve failed checks until a successful retry and display the same recovery action in MCP and the queue — why: a clean checkout does not prove a check passed.
 - 2026-12-25 Validate a submitted task line before provider dispatch and lock the Add task button until the response arrives — why: a stale or repeated request can start obsolete work or create duplicate entries.
 - 2026-12-25 Distinguish active session counts from active feature counts and show Closed on archived rows — why: one feature can have several sessions, and a historical stage does not mean work is active.
+- 2026-12-25 Require the saved branch and configured checks on a queue retry and verify worktree ancestry for tagged releases — why: success on a different revision cannot verify the intended change.
+- 2026-12-25 Keep cleanup available on closed features and disable planning in both interfaces — why: an archived feature may still own a worktree but should not start a new planning session.

@@ -31,9 +31,10 @@ function walkMd(rel, out = []) {
 const titleOf = (md, fallback) => md.match(/^# +(.+)$/m)?.[1].trim() || fallback;
 
 function headOf(md) {
-  const body = md.replace(/^# .*$/m, '');
-  const i = body.search(/^## /m);
-  return i < 0 ? body : body.slice(0, i);
+  const lines = md.replace(/^# .*$/m, '').split('\n');
+  const code = fenced(lines);
+  const i = lines.findIndex((line, n) => !code[n] && /^## /.test(line));
+  return (i < 0 ? lines : lines.slice(0, i)).join('\n');
 }
 
 // `**Key:** value` lines above the first section: Goal, Status, Stage, ...
@@ -284,7 +285,8 @@ function stagesOf(f) {
   // A stage can also be named by an old word (`aliases`): `**Stage:** Review` is Build and review.
   const explicit = said ? defs.findIndex((s) => [s.id, s.label.toLowerCase(), ...(s.aliases || [])].some((w) => said.startsWith(w))) : -1;
   const checkDirect = direct && explicit < 0 && !closedNote && built && clean;
-  const release = checkDirect && evidence.length === 1 && singleRepo(f) ? verifiedRelease(mainOf(f.repo), evidence[0]) : null;
+  const release = checkDirect && evidence.length === 1 && singleRepo(f)
+    ? verifiedRelease(mainOf(f.repo), evidence[0], f.worktrees.map((w) => w.branch).filter(Boolean)) : null;
   let delivery = null;
   // An old monitor result must not hide a withdrawn release when the worktree is gone.
   const dl = () => (delivery ||= deliveryOf(f, { delivered: (monitoredOk && !direct) || closedNote }));

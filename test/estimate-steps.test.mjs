@@ -234,3 +234,10 @@ test('stale edits and malformed MCP choices are refused before estimation', asyn
   assert.doesNotMatch(scope, /Cancelled task|Cancelled ticket/);
   assert.match(scope, /Stream one million/);
 });
+
+test('a closed feature keeps planning unavailable in MCP and the form', () => {
+  const closed = feature('app/shut', { visit: false });
+  const plan = featureSteps(closed).find((s) => s.step === 'plan');
+  assert.equal(plan.offered, false);
+  assert.match(plan.why, /closed/);
+});

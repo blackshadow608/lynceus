@@ -76,6 +76,14 @@ const branchesOf = async (dir) => Object.fromEntries((await run('git', ['for-eac
 const currentBranch = async (dir) => (await run('git', ['branch', '--show-current'], dir)).out;
 const DEFAULT_BRANCHES = ['main', 'master'];
 
+async function workBranchProblem(cur) {
+  if (!cur.git) return null;
+  if (!cur.workBranch || DEFAULT_BRANCHES.includes(cur.workBranch)) return `The queue has no saved work branch for "${cur.label}". Check the item before starting a new run.`;
+  const here = await currentBranch(cur.dir);
+  if (here !== cur.workBranch) return `${cur.dir} is on ${here || 'no branch'}. Check out the item's work branch ${cur.workBranch} first.`;
+  return null;
+}
+
 // Branches the item's own session worked on: the branches in its log, and the branches of the
 // worktrees it was in. A branch that another session made in the same repo is not in this set.
 const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
@@ -109,7 +117,7 @@ async function checkedOutElsewhere(dir) {
 async function adopt(cur) {
   cur.mergeable = [];
   const now = await branchesOf(cur.dir);
-  const here = await currentBranch(cur.dir);
+  const here = cur.workBranch;
   const contains = async (outer, inner) => (await run('git', ['merge-base', '--is-ancestor', inner, outer], cur.dir)).ok;
   // Branches that are new or moved since the item started, and hold a commit this folder lacks.
   // An agent often leaves two names: the branch its worktree was made with (no commit on it)
@@ -141,6 +149,8 @@ async function adopt(cur) {
     cur.mergeable = fresh.map((branch) => ({ branch, into: here }));
     return `"${cur.label}" left work on ${fresh.length} branches that go different ways (${fresh.join(', ')}). Merge what you want into ${here}, then continue.`;
   }
+  const problem = await workBranchProblem(cur);
+  if (problem) return problem;
   const merge = await run('git', ['merge', '--ff-only', top], cur.dir);
   if (!merge.ok) {
     cur.mergeable = [{ branch: top, into: here }];
@@ -212,6 +222,7 @@ async function clearStalePause(s) {
   if (s.status !== 'paused' || !cur || s.pauseKind === 'check_failed' || busy.has(s)) return;
   if (!result(s, cur).done) return;
   if (cur.git && cur.dir) {
+    if (await workBranchProblem(cur)) return;
     // Files the item left uncommitted are the work that is not in the folder yet: the pause holds until they are committed.
     if ((await repoState(cur.dir)).dirty.length) return;
     const now = await branchesOf(cur.dir);
@@ -261,10 +272,13 @@ async function startNext(s) {
   if (others.length) return wait(s, `Waiting: another session is working in ${item.dir} (${others.join(', ')}).`);
   const repo = await repoState(item.dir);
   if (repo.dirty.length) return stop(s, 'paused', `Not started: ${item.dir} has ${repo.dirty.length} uncommitted change${repo.dirty.length === 1 ? '' : 's'} (${repo.dirty.slice(0, 3).map((l) => l.slice(3)).join(', ')}). Commit or discard them, so the item starts from a clean state.`);
-  if (repo.git && DEFAULT_BRANCHES.includes(await currentBranch(item.dir))) {
+  let workBranch = repo.git ? await currentBranch(item.dir) : null;
+  if (repo.git && !workBranch) return stop(s, 'paused', `Not started: ${item.dir} is on no branch. Check out a work branch first.`);
+  if (DEFAULT_BRANCHES.includes(workBranch)) {
     const name = branchName(config.branchPrefix, `queue-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`);
     const made = await run('git', ['checkout', '-b', name], item.dir);
     if (!made.ok) return stop(s, 'paused', `Could not make a work branch in ${item.dir}: ${made.err.slice(0, 200)}`);
+    workBranch = name;
     say(s, `${item.dir} was on the default branch. The queue made the work branch ${name}; main is not touched.`);
   }
   try {
@@ -278,7 +292,7 @@ async function startNext(s) {
     s.waiting = null;
     const { runInput, ...rest } = item;
     record(() => addQueueRun({ sessionId: started.sessionId, scope: s.scope, itemId: item.id, label: item.label, phase: research ? 'research' : 'build', model: run.model, effort: run.effort, source: run.source, startedAt: new Date().toISOString() }));
-    s.current = { ...rest, run, sessionId: started.sessionId, startedAt: Date.now(), idlePolls: 0, git: repo.git, base: repo.head, branches: repo.git ? await branchesOf(item.dir) : {} };
+    s.current = { ...rest, run, sessionId: started.sessionId, startedAt: Date.now(), idlePolls: 0, git: repo.git, workBranch, base: repo.head, branches: repo.git ? await branchesOf(item.dir) : {} };
     say(s, `Started${research ? ' research' : ''}: ${item.label} · ${run.model}, effort ${run.effort} (${run.how})${repo.git ? ` · from commit ${repo.head}` : ' · no git in this folder'}`, started.sessionId);
   } catch (e) {
     stop(s, 'paused', `Could not start a session for "${item.label}": ${e.message}`);
@@ -288,8 +302,11 @@ async function startNext(s) {
 // After an item: the folder must be clean and the repo's own check must pass.
 // Returns null, or `{ kind, text }`: kind is the outcome (branch, dirty, check_failed).
 const CHECK_MS = 600_000;
-async function gate(cur) {
+async function gate(cur, retry = false) {
+  const branchProblem = await workBranchProblem(cur);
+  if (branchProblem) return { kind: 'branch', text: branchProblem };
   let repo = await repoState(cur.dir);
+  if (repo.git !== cur.git) return { kind: 'branch', text: `The git state of ${cur.dir} changed since "${cur.label}" started. Check the item before continuing.` };
   if (repo.git && !repo.dirty.length) {
     const problem = await adopt(cur);
     if (problem) return { kind: 'branch', text: problem };
@@ -299,10 +316,27 @@ async function gate(cur) {
   // Checks are per repo: `[checks] run` of the repo's profile (a worktree finds the profile of its main repo),
   // else `checks.<repo>` of workflow.json. A feature worktree `<repo>-<slug>` runs the check of its repo.
   const name = cur.repo || path.basename(cur.dir);
-  for (const check of checksOf(cur.dir, name, await profileNow(cur.dir)).run) {
+  const checks = checksOf(cur.dir, name, await profileNow(cur.dir));
+  // Saved commands identify what must still be configured. Only the live profile or workflow supplies executable commands.
+  const required = cur.requiredChecks;
+  if (retry && (!Array.isArray(required) || !required.length)) {
+    return { kind: 'check_failed', text: `The queue has no saved required checks for "${cur.label}". Check the item before starting a new run.` };
+  }
+  if (required?.length &&
+      ((cur.checkSource === 'profile' && checks.from !== 'profile') || required.some((check) => !checks.run.includes(check)))) {
+    return { kind: 'check_failed', text: `Cannot retry the checks of ${name} after "${cur.label}": the required checks are unavailable. Restore the check configuration and retry.` };
+  }
+  cur.requiredChecks = checks.run;
+  cur.checkSource = checks.from;
+  save();
+  for (const check of checks.run) {
+    const problem = await workBranchProblem(cur);
+    if (problem) return { kind: 'branch', text: problem };
     const res = await run('sh', ['-c', check], cur.dir, CHECK_MS);
     if (!res.ok) return { kind: 'check_failed', text: `The check of ${name} fails after "${cur.label}": ${check} → ${(res.err || res.out).split('\n').slice(-3).join(' ').slice(0, 300)}` };
   }
+  const problem = await workBranchProblem(cur);
+  if (problem) return { kind: 'branch', text: problem };
   cur.head = repo.head;
   return null;
 }
@@ -328,7 +362,7 @@ function finish(s, cur, res) {
 // Complete a paused item through the same gate as a running item. The caller holds busy
 // and leaves the run paused until the gate succeeds, including if the tool restarts mid-check.
 async function finishPaused(s, cur) {
-  const problem = await gate(cur);
+  const problem = await gate(cur, s.pauseKind === 'check_failed');
   if (s.status !== 'paused' || s.current !== cur) return false;
   if (problem) { stop(s, 'paused', problem.text, problem.kind); return false; }
   const res = result(s, cur);
@@ -350,11 +384,15 @@ async function mergeBranch(s, branch) {
   if (busy.has(s)) throw new Error('The queue is busy. Try again in a moment.');
   busy.add(s);
   try {
-    const here = await currentBranch(cur.dir);
-    if (!here || DEFAULT_BRANCHES.includes(here)) throw new Error(`${cur.dir} is on ${here || 'no branch'}. The tool never merges into the default branch. Check out the work branch first.`);
+    const problem = await workBranchProblem(cur);
+    if (problem) throw new Error(problem);
+    const here = cur.workBranch;
+    if (!here) throw new Error('The tool cannot merge without a saved work branch.');
     const repo = await repoState(cur.dir);
     if (repo.dirty.length) throw new Error(`${cur.dir} has uncommitted changes (${repo.dirty.slice(0, 3).map((l) => l.slice(3)).join(', ')}). Commit or discard them first.`);
     const before = repo.head;
+    const branchProblem = await workBranchProblem(cur);
+    if (branchProblem) throw new Error(branchProblem);
     const merged = await run('git', ['merge', '--no-edit', branch], cur.dir);
     if (!merged.ok) {
       const files = (await run('git', ['diff', '--name-only', '--diff-filter=U'], cur.dir)).out.split('\n').filter(Boolean);

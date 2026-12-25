@@ -756,7 +756,7 @@ function featureView(f) {
     ${f.closed ? '' : `<button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>
     ${stageStartButton(f)}${deliverButton(f)}${monitorButton(f)}${offered(f, 'plan') ? `<button type="button" class="btn small${stageStartButton(f) || offered(f, 'deliver') || offered(f, 'monitor') ? '' : ' primary'}" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>` : ''}`}
     ${obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : ''}
-    ${!f.closed && f.worktree ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : ''}
+    ${f.worktree && (!f.closed || offered(f, 'worktree_remove')) ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : ''}
     ${f.home && f.closed ? '<button type="button" class="btn small" data-act="key" data-key="Closed" data-value="" title="Removes the Closed line from the home note">Reopen</button>' : offered(f, 'close') ? '<button type="button" class="btn small" data-stage="_close">Close feature</button>' : ''}</div>
   ${f.homeMissing ? `<p class="meta" style="margin-top:10px">This feature has tickets but no plan note yet. The first change you make here (stage, close, Now / Next, a decision or a task) creates <code>${esc(f.home)}</code>.</p>` : ''}
   ${f.finished && !f.closed ? `<div class="card pad" style="margin-top:12px">${badge('done')} This feature is done: its last stage is reached.${f.stageMoved ? ` It moved from ${esc(f.stageMoved.from)} to ${esc(f.stageMoved.to)} by itself, because every check of ${esc(f.stageMoved.from)} is ticked.` : ''} It is under "Done and closed" on the Board.</div>` : ''}
@@ -1714,9 +1714,11 @@ async function load(fresh) {
     current = { ...current, ...r, pluginPage: r.pluginPage || null, text: null, data: null, tab: r.tab || 'overview', stageOpen: current.openWorktree ? '_worktree' : null, openWorktree: false, planDoc: null, jump: null, workView: 'open', answering: null, addingDecision: false, addingTask: false, addingFeature: false, addingRound: false, editing: null, taskPanel: null };
     for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === r.nav);
   }
+  const route = current;
   const res = await fetch(r.url);
   const text = await res.text();
-  if (r.url !== current.url) return; // the route changed while loading
+  if (route !== current || r.url !== current.url) return;
+  if (!res.ok && res.status !== 404) throw new Error('Request failed (' + res.status + ')'); // the route changed while loading
   showStatus();
   if (text === current.text) return;
   current.text = text;
@@ -2078,11 +2080,11 @@ async function openBoardStart(row, btn) {
   btn.textContent = 'Reading the task…';
   try {
     const out = await post('/api/task-start', { file: row.file, line: row.line });
-    const i = out.item, research = i.phase === 'research';
+    const i = out.item, research = i.phase === 'research', taskContext = out.taskContext;
     // A research session leaves the task line open: the build takes it later.
-    const claim = row.state === 'todo' && !research ? { file: row.file, line: row.line } : null;
+    const claim = taskContext.state === 'todo' && !research ? { file: taskContext.file, line: taskContext.line } : null;
     startForm({ key: out.key, title: out.title, startDirs: out.startDirs, runDefault: out.runDefault, home_: out.home_ },
-      { kind: 'task', item: `${research ? 'Research: ' : ''}${i.label}`, claim, run: i.run, prompt: i.prompt, estimateId: i.estimateId, estimateRevision: i.estimateRevision, estimate: i.estimate });
+      { kind: 'task', item: `${research ? 'Research: ' : ''}${i.label}`, claim, taskContext, run: i.run, prompt: i.prompt, estimateId: i.estimateId, estimateRevision: i.estimateRevision, estimate: i.estimate });
   } catch (e) { toast(e.message, true); }
   btn.disabled = false;
   btn.textContent = 'Start ›';
@@ -2109,7 +2111,7 @@ async function openStart(kind, d) {
     rules = out.rules;
     if (out.dir) note = `<p class="meta">The repo rules in the prompt (profile file, worktree rule) are filled for <code>${esc(out.dir)}</code>. When you change the folder, the profile file changes with it.</p>`;
   }
-  startForm(startFrom, { kind, item: s.item, claim: s.claim, run: s.run, prompt, deliver: kind === 'deliver' ? f.deliver : null, note, bases: s.bases || null, rules, items: s.items || null, estimateId: s.estimateId, estimateRevision: s.estimateRevision, estimate: s.estimate });
+  startForm(startFrom, { kind, item: s.item, claim: s.claim, taskContext: s.taskContext, run: s.run, prompt, deliver: kind === 'deliver' ? f.deliver : null, note, bases: s.bases || null, rules, items: s.items || null, estimateId: s.estimateId, estimateRevision: s.estimateRevision, estimate: s.estimate });
 }
 
 const estimating = new Set();
@@ -2148,14 +2150,14 @@ async function batchEstimate(btn) {
 // The start form itself. `f` needs key, title, startDirs, runDefault, home_; the feature page and the Tasks page both give them.
 // `note`: HTML shown above the buttons (the profile's warnings of the monitor step).
 function startForm(f, options, drafts = new Map(), selected = null) {
-  const { kind, item, claim, prompt, deliver, note = '', bases = null, rules = null, items = null } = options;
+  const { kind, item, claim, taskContext, prompt, deliver, note = '', bases = null, rules = null, items = null } = options;
   const run = options.run;
   // An empty model or effort inherits the provider's settings (`startRun`: one rule with the server's step list).
   const { provider, model, effort } = startRun(kind, run, f.runDefault, selected, options.estimate);
   const codex = provider === 'codex';
   // `bases`: `{ <folder>: base }`, the review's base per worktree folder; a change of folder swaps it in the prompt.
   // `rules`: `{ <folder>: { profile, worktree } }`, swapped the same way (`swapRules`: the profile file and the worktree bullet).
-  current.start = { key: f.key, item, items, claim, provider, deliver, bases, base: bases?.[f.startDirs[0]] || null, rules, rule: rules?.[f.startDirs[0]] || null };
+  current.start = { key: f.key, item, items, claim, taskContext, provider, deliver, bases, base: bases?.[f.startDirs[0]] || null, rules, rule: rules?.[f.startDirs[0]] || null };
   const rd = f.runDefault || {};
   const opts = (list, v) => [['', 'your setting'], ...[...new Set([...list, v].filter(Boolean))].map((x) => [x, x])]
     .map(([val, label]) => `<option value="${esc(val)}"${val === v ? ' selected' : ''}>${esc(label)}</option>`).join('');
@@ -2590,6 +2592,7 @@ async function navigate() {
   drawer.hidden = true;
   const route = location.hash;
   app.setAttribute('aria-busy', 'true');
+  app.innerHTML = '<p class="empty" role="status">Loading…</p>';
   try {
     await load(true);
   } catch (error) {

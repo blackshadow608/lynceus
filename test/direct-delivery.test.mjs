@@ -133,6 +133,32 @@ test('an old monitor result cannot conceal a moved tag or rolled back main, even
   }
 });
 
+test('the release covers the recorded branch tip, including changes within the tag cache window', () => {
+  const branch = 'feature/ship';
+  const trees = `## Worktrees\n- app: ${at('projects/app-ship')} — branch ${branch}`;
+  assert.equal(scan().current, 'Monitor', 'cache a release without a recorded branch');
+  home(`${direct}\n${trees}`);
+  try {
+    git('branch', branch, tip);
+    assert.equal(scan().current, 'Build and review', 'the older tag does not contain the feature tip');
+    home(`**Delivery:** direct v1.2.4 ${tip}\n${trees}`);
+    assert.equal(scan().current, 'Monitor', 'the newer annotated tag contains the tip');
+    home(`${direct}\n${trees}`);
+    git('branch', '-f', branch, base);
+    assert.equal(scan().current, 'Monitor', 'the feature tip is an ancestor of the tag');
+    git('branch', '-f', branch, commit);
+    assert.equal(scan().current, 'Monitor', 'the feature tip is the tagged commit');
+    git('branch', '-f', branch, tip);
+    assert.equal(scan().current, 'Build and review', 'advancing the branch invalidates cached proof');
+    git('branch', '-f', branch, commit);
+    assert.equal(scan().current, 'Monitor');
+    git('branch', '-D', branch);
+    assert.equal(scan().current, 'Build and review', 'a recorded branch with a missing ref cannot be verified');
+  } finally {
+    if (git('branch', '--list', branch)) git('branch', '-D', branch);
+  }
+});
+
 test('only completed single-repo work with a clean code round qualifies, and manual stages still win', () => {
   ticket('ready-for-agent');
   assert.equal(row().workState, 'Ready to start');
@@ -180,5 +206,26 @@ test('default remote rules and any recorded PR still require approval and merge'
     scan();
     await settle();
     assert.equal(scan().current, expected);
+  }
+});
+
+test('only real header PR and delivery fields count across fenced headings', async () => {
+  const url = 'https://github.com/example/app/pull/42';
+  const example = `\`\`\`markdown\n## Example\n**PR:** ${url}\n**Delivery:** direct invalid\n\`\`\``;
+  home(`${example}\n${direct}\n## Notes\n**PR:** pending`);
+  assert.equal(scan().current, 'Monitor', 'the real delivery follows a fenced example');
+  home(`${direct}\n${example}\n**PR:** pending`);
+  assert.equal(scan().current, 'Build and review', 'the real PR field follows the fenced example');
+  home(`${direct}\n~~~markdown\n## Another example\n~~~\n**PR:** ${url}`);
+  for (const [state, reviewDecision, expected] of [
+    ['OPEN', 'REVIEW_REQUIRED', 'Build and review'], ['OPEN', 'APPROVED', 'Deliver'], ['MERGED', '', 'Monitor'],
+  ]) {
+    forget();
+    put(at('gh.json'), JSON.stringify({ [url]: { state, reviewDecision } }));
+    fs.rmSync(at('data/pr.json'), { force: true });
+    scan();
+    await settle();
+    assert.equal(scan().current, expected);
+    assert.equal(scan().release, null);
   }
 });

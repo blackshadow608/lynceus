@@ -98,7 +98,7 @@ async function startForm(f, st, args) {
   const extra = String(args.extra || '').trim();
   const text = extra ? `${prompt.trimEnd()}\n\nAlso:\n${extra}` : prompt;
   const started = await asButton(() => startSession({
-    key: f.key, item, claim: st.claim, provider, kind: st.kind, cwd: folder, name: `${f.title}: ${item}`.slice(0, 70), prompt: text, model, effort,
+    key: f.key, item, claim: st.claim, taskContext: st.taskContext, provider, kind: st.kind, cwd: folder, name: `${f.title}: ${item}`.slice(0, 70), prompt: text, model, effort,
   }));
   return [
     `Started ${st.step} ("${st.label}") of ${f.key}.`,

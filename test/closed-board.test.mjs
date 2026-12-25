@@ -52,18 +52,19 @@ test('Board search opens matching groups and restores their previous state', () 
 test('closed feature keeps historical stages and hides the estimate action', () => {
   const local = {
     ...context, current: {}, TABS: [], enc: encodeURIComponent,
-    offered: () => false, stageStartButton: () => '', deliverButton: () => '',
+    offered: (_, name) => name === 'worktree_remove', stageStartButton: () => '', deliverButton: () => '',
     monitorButton: () => '', cleanupCard: () => '', driverBox: () => '',
     agentsPill: () => '', failedPill: () => '', me: () => '', featureTab: () => '',
     stagePanel: () => '', count: () => '',
   };
   const view = runInNewContext('(' + section('function featureView(', '\n// ---- session ') + ')', local);
   const html = view({ title: 'Example', repo: 'repo', home: 'example.md', vaultName: 'vault',
-    closed: '2026-12-25', kind: 'feature', progress: {}, questions: [], sessionList: [],
+    worktree: { list: [{ repo: 'repo' }] }, closed: '2026-12-25', kind: 'feature', progress: {}, questions: [], sessionList: [],
     review: {}, decisions: [], docs: [], outputs: { files: [] }, failed: [],
     stages: [{ id: 'monitor', label: 'Monitor', state: 'current' }] });
   assert.doesNotMatch(html, /Estimate with Codex|data-start="monitor"|the stage now/);
   assert.match(html, /Historical pipeline/);
   assert.match(html, /data-stage="monitor"/);
   assert.match(html, /Reopen/);
+  assert.match(html, /data-stage="_worktree"/);
 });

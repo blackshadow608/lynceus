@@ -43,3 +43,5 @@ This records a release that already happened. Lynceus never publishes, fetches o
 - The next scan reads the refs again, even during the 30-second Git cache window. Moving or removing a tag or rolling main back past the release invalidates the proof. Normal PR or branch checks then apply. The Board shows Release unverified when a completed, reviewed feature is held at Build and review. Remove the Delivery line to opt out.
 
 `test/direct-delivery.test.mjs` exercises these rules with disposable Git history and local stubs, including the Board row, feature actions and the MCP `next` handler.
+
+A recorded worktree branch must resolve locally and its tip must be an ancestor of the tagged commit. A newer branch tip invalidates older release evidence immediately. The check uses committed code only. A heading inside a fenced example does not terminate the note header, so PR lines below examples still apply.

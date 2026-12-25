@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { config, today } from './config.mjs';
-import { ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE } from './vault.mjs';
+import { ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo } from './vault.mjs';
 import { pluginOfNote, runningNow } from './plugins.mjs';
 import { PR_URL } from './stagegit.mjs';
 import { TASK, fenced, subLines, checkPriority, setPriority, setDoneDate, setWeek, setDue, checkWeek, checkDue, setWords, checkWords, setKey, setOwner, checkKey, ownerOf } from './markers.mjs';
@@ -116,13 +117,27 @@ function findTask(lines, line) {
   return i;
 }
 
-// A start form must still be able to claim its task before a provider starts real work.
-export function validateTaskClaim({ file, line }) {
+// The task context shown by a start form, including research sessions that leave the box open.
+export function taskLaunchContext(t) {
+  return {
+    file: t.file, line: t.line, state: t.state, blockedWhy: t.blockedWhy || null,
+    repo: t.sub ? taskRepo(t) : null, doneWhen: (t.sub || []).filter((s) => s.key === 'done when').map((s) => s.value),
+    research: t.research || null,
+  };
+}
+
+// Check the original task and its launch context before a provider starts real work.
+// `claim` is independent: only a build of a todo task changes its box after dispatch.
+export function validateTaskClaim(claim, context = null) {
   try {
+    const { file, line } = context ?? claim;
     if (typeof file !== 'string' || !file.trim()) throw new Conflict('The page sent no note. Reload and try again.');
+    if (claim && (claim.file !== file || claim.line !== line)) throw new Conflict('The task claim changed. Reload and try again.');
     edit(file, (lines) => {
-      const i = findTask(lines, line);
-      if (/[xX/-]/.test(lines[i].match(TASK)[2])) throw new Conflict('This task is no longer open to start. Reload and try again.');
+      findTask(lines, line);
+      const task = tasksOf(lines.join('\n'), file).find((t) => t.line === line);
+      if (claim && task.state !== 'todo') throw new Conflict('This task is no longer open to start. Reload and try again.');
+      if (context && !isDeepStrictEqual(context, taskLaunchContext(task))) throw new Conflict('This task changed since the page loaded. Reload and try again.');
     }, { plugin: true, readOnly: true });
   } catch (error) {
     if (error instanceof Conflict) throw error;

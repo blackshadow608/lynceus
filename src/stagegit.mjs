@@ -55,32 +55,36 @@ export function branchDelivered(main, branch) {
 }
 
 // A direct release is evidence about the tagged commit, independent of the checked-out
-// branch or files. Re-read both refs on every scan so a rollback takes effect at once.
+// branch or files. Re-read the tag, main and recorded feature refs on every scan so changes take effect at once.
 const releases = new Map();
-export function verifiedRelease(main, evidence) {
+export function verifiedRelease(main, evidence, branches = []) {
   const match = /^direct (v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)) ([0-9a-f]{40}(?:[0-9a-f]{24})?)$/.exec(evidence);
   if (!match || !isGitMain(main)) return null;
   const [, tag, commit] = match;
   const tagRef = `refs/tags/${tag}`;
+  const branchRefs = branches.map((branch) => `refs/heads/${branch}`);
   const git = (...args) => execFileSync('git', ['--git-dir=.git', '--no-replace-objects', ...args], {
     cwd: main, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
     env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
   }).trim();
   try {
-    const refs = git('for-each-ref', '--format=%(refname) %(objectname)', tagRef, 'refs/remotes/origin/main', 'refs/heads/main');
+    const refs = git('for-each-ref', '--format=%(refname) %(objectname)', tagRef, 'refs/remotes/origin/main', 'refs/heads/main', ...branchRefs);
     const ids = new Map(refs.split('\n').map((line) => line.split(' ')));
     const target = ids.get(tagRef);
     const tip = ids.get('refs/remotes/origin/main') || ids.get('refs/heads/main');
-    if (!target || !tip) return null;
+    const featureTips = branchRefs.map((ref) => ids.get(ref));
+    if (!target || !tip || featureTips.some((id) => !id)) return null;
+    const revisions = featureTips.join(' ');
     const key = `${main}\0${tag}`;
     const hit = releases.get(key);
-    if (hit?.target === target && hit.tip === tip && Date.now() - hit.at < GIT_TTL_MS) {
+    if (hit?.target === target && hit.tip === tip && hit.revisions === revisions && Date.now() - hit.at < GIT_TTL_MS) {
       return hit.commit === commit ? { tag, commit } : null;
     }
     if (git('rev-parse', '--verify', `${target}^{commit}`) !== commit) return null;
     git('merge-base', '--is-ancestor', commit, tip);
+    for (const revision of featureTips) git('merge-base', '--is-ancestor', revision, commit);
     if (JSON.parse(git('cat-file', 'blob', `${commit}:package.json`)).version !== tag.slice(1)) return null;
-    releases.set(key, { target, tip, commit, at: Date.now() });
+    releases.set(key, { target, tip, revisions, commit, at: Date.now() });
     return { tag, commit };
   } catch { return null; } // Missing history, malformed manifest, unavailable git or timeout.
 }

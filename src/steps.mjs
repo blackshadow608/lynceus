@@ -6,6 +6,7 @@ import { runOrder } from './runs.mjs';
 import { feature, fixRounds } from './model.mjs';
 import { runInfo } from './queue.mjs';
 import { attachEstimates } from './estimate-steps.mjs';
+import { taskLaunchContext } from './write.mjs';
 
 // The steps a feature offers now: one list for the feature page (its step buttons and start form) and for the MCP
 // (`next` and `do`). The fields of an entry: docs/mcp.md ("Step list").
@@ -61,7 +62,7 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
   }
 
   // Planning: the prompt is the resume brief, built at the start (`planPrompt` of src/brief.mjs, GET /api/brief).
-  out.push(step('plan', !!f.home, 'this feature has no home note', { label: 'New planning session', ...form('plan', { item: 'planning', prompt: null }), brief: true }));
+  out.push(step('plan', !closed && !!f.home, closed ? 'the feature is closed' : 'this feature has no home note', { label: 'New planning session', ...form('plan', { item: 'planning', prompt: null }), brief: true }));
 
   const review = f.ticketReview;
   out.push(!review ? step('ticket_review', false, 'only a feature has a ticket review', { label: 'Review tickets ›' })
@@ -103,6 +104,7 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
         item: `${research ? 'Research: ' : ''}${t.label}`, run: q?.run || null,
         // A research session leaves the task line open: the build takes it later.
         claim: t.state === 'todo' && !research ? { file: t.file, line: t.line } : null,
+        taskContext: taskLaunchContext(t),
         prompt: q?.prompt || t.startPrompt, rules: q ? null : f.startRules,
       }),
     }));

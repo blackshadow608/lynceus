@@ -18,7 +18,7 @@ import { promptFor } from '../public/provider.js';
 import { fillPrompt } from '../public/swapbase.js';
 import { updateRunTurn, removeRun } from './store.mjs';
 import { config, workflow, today as todayOf, ROOT } from './config.mjs';
-import { act, repoFolders, twice, validateTaskClaim } from './write.mjs';
+import { act, Conflict, repoFolders, twice, validateTaskClaim, taskLaunchContext } from './write.mjs';
 import { trackerKeys } from './markers.mjs';
 import { agentOf, agentByPrefix, liveOf } from './live.mjs';
 import { summaryOf } from './summary.mjs';
@@ -323,7 +323,7 @@ export async function taskStart(file, line) {
     item = { ...item, estimateId: step.estimateId, estimateRevision: step.estimateRevision, estimate: step.estimate, run: step.run || item.run };
   }
   const dirs = [...new Set([item.dir, ...(f ? startDirs(f) : [])])];
-  return { item: forPage(item), title: f?.title || path.basename(file, '.md'), key: item.featureKey, startDirs: dirs, runDefault: { ...runConf(), efforts: EFFORTS }, home_: os.homedir() };
+  return { item: forPage(item), taskContext: taskLaunchContext(t), title: f?.title || path.basename(file, '.md'), key: item.featureKey, startDirs: dirs, runDefault: { ...runConf(), efforts: EFFORTS }, home_: os.homedir() };
 }
 
 // The facts `busyWhy` (`src/busy.mjs`) needs for one task line: its state, its agent mark, its id in a queue.
@@ -652,7 +652,12 @@ export async function startSession(opts, callbacks = {}) {
   try { return await launch(opts, callbacks); } finally { launching.delete(identity); }
 }
 
-async function launch({ key, cwd, prompt, name, item, claim, provider, model, effort, dryRun }, callbacks) {
+async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, provider, model, effort, dryRun }, callbacks) {
+  if (!dryRun && kind === 'task' && !taskContext) throw new Conflict('This task form needs to be reopened. Reload and try again.');
+  const validateTask = () => {
+    if (!dryRun && (claim != null || taskContext != null)) validateTaskClaim(claim, taskContext);
+  };
+  validateTask();
   // Older tabs send only the item label. Honor an explicit provider in the ticket there too.
   if (key && item && !provider) {
     const feature = scanVault().features.find((f) => f.key === key);
@@ -690,13 +695,13 @@ async function launch({ key, cwd, prompt, name, item, claim, provider, model, ef
       }
     }
   }
-  if (!dryRun && claim != null) validateTaskClaim(claim);
+  validateTask();
   if (provider === 'codex') {
     if (model || effort) {
       const models = await codexModels();
       const selected = model ? models.find((m) => m.model === model) : models.find((m) => m.isDefault);
       if (!selected || (effort && !selected.efforts.includes(effort))) throw new Error('Choose a model and effort supported by your installed Codex.');
-      if (!dryRun && claim != null) validateTaskClaim(claim);
+      validateTask();
     }
     const args = [...(model ? ['--model', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--', text];
     if (dryRun) return { dryRun: true, cwd: dir, command: 'codex', args };
@@ -705,12 +710,12 @@ async function launch({ key, cwd, prompt, name, item, claim, provider, model, ef
       const result = await startCodex({ cwd: dir, prompt: text, model, effort,
         onThread: async (thread) => {
           // Thread setup awaits the provider. Recheck just before it dispatches the turn.
-          if (claim != null) validateTaskClaim(claim);
+          validateTask();
           addRun({ sessionId: thread.id, featureKey: key, item, prompt: text, cwd: dir, model, effort });
           savedId = thread.id;
           if (callbacks.onThread) {
             await callbacks.onThread(thread);
-            if (claim != null) validateTaskClaim(claim);
+            validateTask();
           }
         },
         onTurn: async (turn) => {
@@ -718,7 +723,7 @@ async function launch({ key, cwd, prompt, name, item, claim, provider, model, ef
           await callbacks.onTurn?.(turn);
         },
       });
-      if (claim) { try { act({ action: 'task', file: claim.file, line: claim.line, to: 'doing' }); } catch { /* The turn may already have edited this line. */ } }
+      if (claim) { try { validateTask(); act({ action: 'task', file: claim.file, line: claim.line, to: 'doing' }); } catch { /* The turn may already have edited this task. */ } }
       return { sessionId: result.id, turnId: result.turnId, provider, cwd: dir, model, effort };
     } catch (e) {
       if (savedId && !e.uncertain) removeRun(savedId);
@@ -737,7 +742,7 @@ async function launch({ key, cwd, prompt, name, item, claim, provider, model, ef
     if (!sessionId) return reject(new Error(`Claude started, but printed no session id: ${stdout.trim().slice(0, 200)}`));
     addRun({ sessionId, featureKey: key, item, prompt: text, cwd: dir, output: stdout.trim(), model, effort });
     // Mark the task line as in progress, as the /next-ai-task skill does when it takes a task.
-    if (claim) { try { act({ action: 'task', file: claim.file, line: claim.line, to: 'doing' }); } catch { /* the line changed: the session still runs */ } }
+    if (claim) { try { validateTask(); act({ action: 'task', file: claim.file, line: claim.line, to: 'doing' }); } catch { /* the task changed: the session still runs */ } }
     resolve({ sessionId, output: stdout.trim(), cwd: dir, model, effort });
   }));
 }
