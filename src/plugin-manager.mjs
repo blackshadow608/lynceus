@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from './config.mjs';
-import { nameProblem, runningNow } from './plugins.mjs';
+import { nameProblem, runningNow, capabilitiesOf } from './plugins.mjs';
 import { checkPlugin } from './plugin-check.mjs';
 
 // The plugin manager: preview, install, enable, disable and remove a local plugin from the board. Contract and user guide:
@@ -103,7 +103,8 @@ export function previewCandidate(name) {
     title: typeof json.title === 'string' && json.title.trim() ? json.title : name,
     command: Array.isArray(json.command) ? json.command : null,
     cwd: json.cwd ?? null, schedule: json.schedule ?? null, retry: json.retry ?? null, note: json.note ?? null,
-    page: json.page ?? null, custom: typeof json.page === 'string' && json.page !== 'builtin:tasks',
+    page: json.page ?? null, custom: typeof json.page === 'string' && !['builtin:tasks', 'builtin:view'].includes(json.page),
+    sandbox: json.sandbox || 'legacy', capabilities: capabilitiesOf(json),
   };
 }
 
@@ -139,7 +140,8 @@ export function managedView(name) {
     title: typeof json.title === 'string' && json.title.trim() ? json.title : name,
     command: Array.isArray(json.command) ? json.command : null,
     cwd: json.cwd ?? null, schedule: json.schedule ?? null, retry: json.retry ?? null, note: json.note ?? null,
-    page: json.page ?? null, custom: typeof json.page === 'string' && json.page !== 'builtin:tasks',
+    page: json.page ?? null, custom: typeof json.page === 'string' && !['builtin:tasks', 'builtin:view'].includes(json.page),
+    sandbox: json.sandbox || 'legacy', capabilities: capabilitiesOf(json),
     running: !!runningNow(name),
   };
 }
@@ -220,7 +222,7 @@ export function install(name, { signature, confirm } = {}) {
 export function enable(name, { trustAck, confirm, signature } = {}) {
   validName(name);
   ensureConfirm(confirm);
-  if (trustAck !== true) throw new Error('Acknowledge full trust for its command and any custom page before you enable it.');
+  if (trustAck !== true) throw new Error('Confirm that you trust the displayed permissions before enabling this plugin.');
   const meta = readManageMeta(name);
   if (!meta) throw new Error(`"${name}" is not installed by the manager.`);
   if (signature !== undefined && signature !== meta.sourceSignature) throw Error('Installed plugin changed. Review it again.');
@@ -233,7 +235,7 @@ export function enable(name, { trustAck, confirm, signature } = {}) {
   }
   const pdir = managedPluginDir(name);
   if (signatureOf(pdir) !== meta.sourceSignature) throw Error('Installed plugin changed. Remove it and review a fresh copy.');
-  const { ok, errors } = checkPlugin(pdir);
+  const { ok, errors } = checkPlugin(pdir, name);
   if (!ok) throw new Error(`The installed copy of "${name}" is no longer valid: ${errors.join('; ')}`);
   atomicBuild(config.pluginsDir, activeDir(name), (tmp) => {
     copyApproved(pdir, tmp, meta.sourceSignature);

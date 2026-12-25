@@ -1491,7 +1491,9 @@ function pluginListView(d) {
 const pm = { confirm: null, trustAck: false, busy: false };
 
 function pmTrustLine(p) {
-  const bits = [`runs <code>${esc((p.command || []).join(' '))}</code>`];
+  const bits = p.sandbox === 'wasm'
+    ? ['<b>Isolated WebAssembly</b>', p.capabilities.includes('note:read') ? 'reads and replaces its note' : 'replaces its note without reading it']
+    : ['<b>Full access</b> to files, network and processes', `runs <code>${esc((p.command || []).join(' '))}</code>`];
   if (p.custom) bits.push('loads a custom page with the board\'s own rights');
   if (p.schedule) bits.push(`scheduled ${esc(p.schedule)} daily`);
   if (p.note) bits.push(`keeps <code>${esc(p.note)}</code>`);
@@ -1523,7 +1525,7 @@ function pmManagedRow(p) {
   } else {
     const enableKey = `enable:${p.name}:${p.sourceSignature}`, removeKey = `remove:${p.name}`;
     if (pm.confirm === enableKey) {
-      action = `<label class="meta"><input type="checkbox" data-pm-trust${pm.trustAck ? ' checked' : ''}> I trust its command${p.custom ? ' and its custom page' : ''} completely</label>
+      action = `<label class="meta"><input type="checkbox" data-pm-trust${pm.trustAck ? ' checked' : ''}> ${p.sandbox === 'wasm' ? 'Allow the note access shown above' : p.custom ? 'Trust this command and its custom page with full access' : 'Trust this command with full access'}</label>
         <button type="button" class="btn small" data-pm-do="enable" data-pm-sig="${esc(p.sourceSignature)}" data-pm-name="${esc(p.name)}"${pm.busy || !pm.trustAck ? ' disabled' : ''}>Really enable?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;
     } else if (pm.confirm === removeKey) {
       action = `<button type="button" class="btn small" data-pm-do="remove" data-pm-name="${esc(p.name)}"${pm.busy ? ' disabled' : ''}>Really remove?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;
@@ -1606,8 +1608,7 @@ const fmtWhen = (ts) => `${dayShort(ts)} ${clock(ts)}`;
 const CAP_WORD = { filesystem: 'files', network: 'network', process: 'processes', 'note:read': 'reads its note', 'note:write': 'writes its note' };
 
 // Read-only: what the plugin can touch, derived from its manifest (`capabilitiesOf` in src/plugins.mjs), never a
-// consent control — granting or changing a capability is not a page of this branch (see docs/plugins.md
-// "Sandboxed plugins"). Shown only for `sandbox: "wasm"`: a legacy plugin's page looks exactly as it always has.
+// consent control. The manager asks for consent before enabling a package. Shown only for `sandbox: "wasm"`: a legacy plugin's page looks exactly as it always has.
 function pluginSandboxBadge(d) {
   if (d.sandbox !== 'wasm') return '';
   const caps = (d.capabilities || []).map((c) => CAP_WORD[c] || c).join(', ') || 'nothing beyond running';

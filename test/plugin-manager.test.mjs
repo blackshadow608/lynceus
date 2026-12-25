@@ -256,3 +256,21 @@ test('approval follows bytes through install and enable, even at unchanged size 
   assert.throws(() => pm.enable('demo', { trustAck: true, confirm: true }), /changed/);
   assert.equal(fs.existsSync(path.join(plugins, 'demo')), false);
 });
+
+test('the manager retains restricted permissions and checks the logical plugin name on enable', async () => {
+  reset();
+  const { buildShout } = await import('../scripts/wasm-build.mjs');
+  const dir = candidate('limited', { command: undefined, cwd: undefined, timeoutMs: 2000,
+    sandbox: 'wasm', wasm: 'run.wasm', page: 'builtin:view', grants: { note: 'read' } });
+  fs.writeFileSync(path.join(dir, 'run.wasm'), buildShout());
+  const preview = pm.previewCandidate('limited');
+  assert.equal(preview.ok, true, preview.errors.join(', '));
+  assert.deepEqual(preview.capabilities, ['note:read', 'note:write']);
+  assert.equal(preview.custom, false);
+  const { signature } = preview;
+  pm.install('limited', { signature, confirm: true });
+  assert.throws(() => pm.enable('limited', { signature: 'stale', confirm: true, trustAck: true }), /changed/);
+  const enabled = pm.enable('limited', { signature, confirm: true, trustAck: true });
+  assert.equal(enabled.sandbox, 'wasm');
+  assert.equal(getPlugin('limited').state, 'ok');
+});
