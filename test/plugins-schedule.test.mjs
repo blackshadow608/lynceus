@@ -44,7 +44,14 @@ const PAST = { schedule: '00:00', retry: { everyMin: 1, forMin: 3 } };
 
 // ---- part 1: ticks in this process ---------------------------------------------------------------
 
-test('a plugin whose time has passed runs once as "schedule"; the next ticks find the good run and start nothing', async () => {
+// Keep same-day ticks on the same local date even when the suite runs
+// just before midnight. Leave real timers and the server tests alone.
+const sameDay = (name, fn) => test(name, async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 0, 15, 12).getTime() });
+  await fn();
+});
+
+sameDay('a plugin whose time has passed runs once as "schedule"; the next ticks find the good run and start nothing', async () => {
   reset();
   put('stub', PAST);
   mode('ok');
@@ -105,7 +112,7 @@ test('a good click run after the time counts as today\'s run; a click run that f
   assert.equal(readState('stub').runs[0].by, 'schedule');
 });
 
-test('a failed scheduled run tries again every N minutes, stops at the end of the window; the runs carry the tries of the day', async () => {
+sameDay('a failed scheduled run tries again every N minutes, stops at the end of the window; the runs carry the tries of the day', async () => {
   reset();
   put('stub', PAST); // every 1 minute for 3 minutes
   mode('fail');
@@ -141,7 +148,7 @@ test('a failed scheduled run tries again every N minutes, stops at the end of th
   assert.deepEqual(await tick(), []);
 });
 
-test('a retry that works: the good run ends the retries', async () => {
+sameDay('a retry that works: the good run ends the retries', async () => {
   reset();
   put('stub', PAST);
   mode('fail');
@@ -153,7 +160,7 @@ test('a retry that works: the good run ends the retries', async () => {
   assert.deepEqual(pluginView('stub').runs.map((r) => [r.ok, r.tries]), [[true, 2], [false, 2]]);
 });
 
-test('a run lost by a restart (no {out}) counts as a failed try: no second run at once; the retry comes after the wait', async () => {
+sameDay('a run lost by a restart (no {out}) counts as a failed try: no second run at once; the retry comes after the wait', async () => {
   reset();
   put('stub', PAST);
   // The run of the old server: a live process that holds the lock.
