@@ -1,20 +1,30 @@
-/* Board toolbar and feature cards. Loaded alongside style.css: every rule here targets `.fcard`
-   and its own child classes, never the bare structural selectors (`.frow > :nth-child(n)`) that
-   style.css's narrow-screen rules use, so there is no specificity race to win regardless of link
-   order. No new colour tokens: it reuses the variables of style.css, so a foundation change to
-   those values reaches the board for free. */
-
-/* ---- toolbar: title row stays put (style.css), this owns the row below it ---- */
-.board-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
-.board-toolbar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.board-toolbar-row h2 { flex: none; margin-right: 4px; }
-.board-toolbar-row input[type=search] { flex: 1 1 220px; min-width: 160px; max-width: 360px; margin-left: auto; }
-.board-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Board filters and feature cards. Use the available workspace width after navigation. */
+.board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.board-head .meta { margin-top: 4px; }
+.board-head .primary { padding: 7px 14px; }
+.board-head .primary span { font-size: 17px; line-height: 1; }
+.board-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 20px; }
+.board-search { display: flex; position: relative; align-items: center; color: var(--meta); flex: 1 1 190px; }
+.board-search svg { position: absolute; left: 12px; }
+.board-search #filter { width: 100%; padding: 7px 34px; color: var(--ink); }
+.board-search kbd { position: absolute; right: 10px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font: 12px/18px var(--mono); }
+.board-search:focus-within kbd, .board-search:has(input:not(:placeholder-shown)) kbd { display: none; }
+.board-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.board-chips .btn { border-color: transparent; background: transparent; box-shadow: none; color: var(--meta); padding: 6px 8px; }
+.board-chips .btn:hover { color: var(--ink); background: var(--wash); }
+.board-chips .btn.on { background: var(--blue-bg); color: var(--link); }
+.board-chips .on .count { background: color-mix(in srgb, currentColor 12%, transparent); }
+@media (max-width: 700px) {
+  .board-head { align-items: flex-start; }
+  .board-head .primary { padding: 6px 10px; }
+  .board-chips .btn { padding: 6px 5px; }
+  .board-head ~ section { margin-top: 18px; }
+}
 
 /* ---- cards: one feature per row, aligned columns, a status glyph up front ---- */
 a.frow.fcard {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) 120px 112px 74px 72px 12px;
+  grid-template-columns: 10px minmax(0, 1fr) 144px 104px 62px 56px 12px;
   gap: 16px;
   align-items: center;
   padding: 13px 16px;
@@ -54,11 +64,11 @@ a.frow.fcard .meter { height: 6px; border-radius: 3px; background: var(--track);
 a.frow.fcard .meter i { display: block; height: 100%; background: var(--blue); border-radius: 3px; }
 a.frow.fcard .meter.full i { background: var(--good); }
 a.frow.fcard[data-failed="1"] { box-shadow: inset 3px 0 var(--red); }
-a.frow.fcard[data-failed="1"] .fcard-main { white-space: normal; overflow-wrap: anywhere; }
+a.frow.fcard .fcard-main { white-space: normal; overflow-wrap: anywhere; }
 
 /* Columns, left to right: glyph, main (title + next step), stage, progress, needs-you, last
    activity, arrow. On a narrow screen the row becomes two (then three, for progress) lines. */
-@media (max-width: 800px) {
+@container (max-width: 765px) {
   a.frow.fcard { grid-template-columns: 10px minmax(0, 1fr) auto 12px; gap: 6px; padding: 12px; }
   a.frow.fcard .fglyph { grid-row: 1 / 3; grid-column: 1; align-self: start; margin-top: 5px; }
   a.frow.fcard .fcard-main { grid-row: 1; grid-column: 2 / 4; }
@@ -66,9 +76,13 @@ a.frow.fcard[data-failed="1"] .fcard-main { white-space: normal; overflow-wrap: 
   a.frow.fcard .fcard-stage .strip { display: none; }
   a.frow.fcard .fcard-needs { display: block; grid-row: 2; grid-column: 3; }
   a.frow.fcard::after { grid-column: 4; grid-row: 1 / 3; }
-  a.frow.fcard .fcard-progress, a.frow.fcard .fcard-ago { display: none; }
-}
-@media (max-width: 600px) {
+  a.frow.fcard .fcard-ago { display: none; }
   a.frow.fcard .fcard-progress:not(:empty) { display: block; grid-row: 3; grid-column: 2 / 4; }
   a.frow.fcard .meter { display: inline-block; width: 45%; margin-left: 8px; }
 }
+
+#app:has(.board-head) { container-type: inline-size; }
+a.frow.fcard .fcard-main .meta.one { white-space: normal; overflow-wrap: anywhere; }
+a.frow.fcard .fcard-stage { font-size: 13px; }
+.board-head ~ section .group { margin-top: 20px; }
+.board-search input::placeholder { color: var(--meta); }

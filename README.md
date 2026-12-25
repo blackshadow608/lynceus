@@ -4,7 +4,11 @@ A local board for agent work. For each feature it shows the stage, the plan, the
 
 It runs on your machine, reads your notes and your session logs, and has no dependencies beyond Node.
 
-![A feature page: stage strip, tickets, next step and open work](docs/images/feature-page.png)
+![Board with filters, failed checks and task progress](docs/images/board.png)
+
+Press `/` to search features. Open a card to see the next action, pending checks and work history. **More** holds secondary actions. Select a provider in the sidebar for usage details. On small screens the navigation moves above the workspace and shows the five-hour limits. Open either meter for the weekly view.
+
+[Feature page preview](docs/images/feature-page.png) · [Interface guide](docs/design.md) · [Browser checks](docs/board-qa.md)
 
 ## What you need
 

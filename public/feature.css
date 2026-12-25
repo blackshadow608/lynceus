@@ -12,7 +12,7 @@
 .f-crumb-sep { color: var(--line-strong); }
 .f-crumb-repo { font-weight: 600; color: var(--meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .bar.f-head-row { align-items: flex-start; gap: 16px; row-gap: 12px; }
-.f-head-main { display: flex; flex-direction: column; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.f-head-main { display: flex; flex-direction: column; gap: 8px; flex: 1 1 220px; min-width: 0; }
 .f-title { font-size: 27px; font-weight: 650; line-height: 1.2; letter-spacing: -0.015em; margin: 0; overflow-wrap: anywhere; }
 .f-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .f-pills:empty { display: none; }
@@ -30,14 +30,14 @@
 .f-failed .row { padding: 10px 16px; }
 
 /* ---- stage: a slim stepper, not a row of full-size pill buttons ---- */
-.stages.f-stepper { margin-top: 20px; gap: 4px; }
-.f-stepper .stage { padding: 5px 10px; font-size: 12.5px; border-radius: 8px; gap: 5px; }
+.stages.f-stepper { margin-top: 20px; gap: 6px; }
+.f-stepper .stage { padding: 5px 8px; font-size: 12.5px; border-radius: 8px; gap: 5px; }
 .f-stepper .stage.current { box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 22%, transparent); }
 .f-stepper .mark { font-size: 11px; }
 .f-stepper .arrow { width: 14px; height: 1px; background: var(--line-strong); font-size: 0; flex: none; align-self: center; }
 
 /* ---- tabs: understated, an underline rather than a segmented control ---- */
-.tabs.f-tabs { background: none; padding: 0; border-radius: 0; border-bottom: 1px solid var(--line); gap: 20px; margin-top: 20px; }
+.tabs.f-tabs { background: none; padding: 0; border-radius: 0; border-bottom: 1px solid var(--line); gap: 20px; margin: 20px 0 16px; }
 .f-tabs .tab { padding: 8px 1px 9px; border-radius: 0; color: var(--meta); position: relative; }
 .f-tabs .tab:hover { background: none; color: var(--ink); }
 .f-tabs .tab.on { background: none; box-shadow: none; color: var(--ink); font-weight: 650; }
@@ -54,4 +54,22 @@
 @media (max-width: 480px) {
   .f-head-main { flex-basis: 100%; }
   .f-crumb-repo { max-width: 60vw; }
+}
+
+.f-head-row > .spacer { display: none; }
+.f-head-row > [data-start] { padding: 6px 12px; }
+.f-stepper > .meta { margin: 0 4px; }
+.f-failed-head { flex-wrap: wrap; }
+.f-failed-head .label { flex-basis: 110px; color: var(--red); }
+.f-failed-head .btn { background: var(--surface); color: var(--ink); border-color: var(--line-strong); }
+.f-failed-head .btn:hover { background: var(--raised); }
+@media (max-width: 600px) {
+  .bar.f-head-row { gap: 10px; }
+  .f-head-row .f-head-main { flex-basis: 100%; }
+  .feature-toolbar.f-head-row > [data-start] { order: 0; width: auto; flex: 1 1 150px; white-space: normal; }
+  .f-head-row > details { margin-left: auto; }
+  .f-title { font-size: 23px; }
+  .f-failed-head { gap: 6px; }
+  .f-failed-head .label { text-transform: none; letter-spacing: 0; font-size: 13px; }
+  .progress:has(+ .f-tabs) { flex-wrap: wrap; gap: 6px; }
 }

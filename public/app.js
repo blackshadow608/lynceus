@@ -254,17 +254,18 @@ function boardView(b) {
   const recent = live.filter(f => !f.failedChecks && !f.quiet), quiet = live.filter(f => !f.failedChecks && f.quiet);
   const block = (title, list) => (list.length ? `<div data-wrap><div class="group">${title}</div><div class="card">${list.map(boardRow).join('')}</div></div>` : '');
   const setup = b.setup && b.setup.state !== 'ok' ? `<div class="card pad amber" id="setup-box"><p><b>Set up first.</b> ${esc(b.setup.text)}</p><p>Run <code>${esc(b.setup.command)}</code> in the Lynceus folder, then restart the tool.</p></div>` : '';
-  const noFeatures = b.totals.features || b.planFiles.length ? '' : '<p class="empty" id="no-features">No features yet. Press "New feature ›" to start one.</p>';
-  return `<div class="bar board-head"><h1>Board</h1><span class="spacer"></span><span class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</span></div>
+  const noFeatures = b.totals.features || b.planFiles.length ? '' : '<p class="empty" id="no-features">No features yet. Press "New feature" to start one.</p>';
+  return `<div class="board-head">
+    <div><h1>Board</h1><div class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</div></div>
+    ${current.addingFeature ? '' : '<button type="button" class="btn primary" data-form="feature"><span aria-hidden="true">＋</span> New feature</button>'}
+  </div>
   ${setup}
   ${total ? `<section>${head('<span class="badge b-needs-me">!</span> Needs you', total)}<div class="card amber">${needs}</div></section>` : ''}
   <section>
   <div class="board-toolbar">
-    <div class="board-toolbar-row">
-      <h2>Features</h2>
-      ${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}
-      <input type="search" id="filter" aria-label="Filter features" placeholder="Filter by name (press /)" autocomplete="off">
-    </div>
+    <label class="board-search"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.8"/><path d="m13 13 4.5 4.5"/></svg>
+      <input type="search" id="filter" aria-label="Filter features" placeholder="Search features" aria-keyshortcuts="/" autocomplete="off"><kbd>/</kbd>
+    </label>
     <div class="board-chips">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}" aria-pressed="${current.chip === id}">${label} ${count(n)}</button>`).join('')}</div>
   </div>
   ${current.addingFeature ? `<div class="card pad form" style="margin-bottom:16px"><div class="label">New feature</div>
@@ -772,7 +773,7 @@ function featureView(f) {
     questions: f.questions.filter((q) => !q.answered).length || '', sessions: f.sessionList.filter((s) => s.prompts > 0).length || '', files: f.docs.length + f.outputs.files.length,
   };
   const guess = f.stageSource === 'files'
-    ? `<span class="meta" title="The stage is a guess from the files (rules in workflow.json).${f.stageAhead?.length ? ' Files for a later stage also exist: ' + f.stageAhead.join(', ') + '.' : ''} To set it yourself, add a line **Stage:** to the home note.">guess${f.stageAhead?.length ? ' ⚠' : ''}</span>` : '';
+    ? `<span class="meta" title="The stage is a guess from the files (rules in workflow.json).${f.stageAhead?.length ? ' Files for a later stage also exist: ' + f.stageAhead.join(', ') + '.' : ''} To set it yourself, add a line **Stage:** to the home note.">Inferred${f.stageAhead?.length ? ' ⚠' : ''}</span>` : '';
   const obsidian = f.home && !f.homeMissing ? `obsidian://open?vault=${enc(f.vaultName)}&file=${enc(f.home.replace(/\.md$/, ''))}` : null;
   const p = f.progress;
   const stageTip = (s) => (s.tab ? `Open ${s.tab === 'plan' ? 'the plan' : s.tab === 'review' ? 'the review rounds' : s.view === 'all' ? 'all tickets and tasks' : 'the open work and its sessions'}` : s.files.length === 1 ? 'Open ' + docName(s.files[0], f.folder) : 'Show what this stage needs');
@@ -1517,7 +1518,7 @@ function pluginListView(d) {
     const next = pluginNext(p);
     return `<a class="row click" href="#/plugins/${enc(p.name)}" title="${esc(why || p.title)}"><span class="badge ${cls}">${esc(word)}</span><span class="txt one">${esc(p.title)}</span>${p.sandbox === 'wasm' ? '<span class="meta">isolated</span>' : ''}${p.unseen ? unseenDot : ''}${next ? `<span class="meta">${esc(next)}</span>` : ''}${p.state === 'broken' ? '' : `<span class="meta">${p.open} to do</span>`}</a>${why ? `<div class="plugin-why${bad ? ' bad' : ''}">${esc(why)}</div>` : ''}`;
   };
-  return `<section>${head('Plugins', d.plugins.length, `<a class="btn small" href="#/manage-plugins">Manage ›</a>${notifyButton()}`)}${d.plugins.length ? `<div class="card">${d.plugins.map(row).join('')}</div>` : '<p class="empty">No plugins.</p>'}</section>`;
+  return `<section class="plugin-library"><div class="sec-head"><h1>Plugins</h1>${count(d.plugins.length)}<span class="spacer"></span>${notifyButton()}<a class="btn primary" href="#/manage-plugins">Manage plugins</a></div>${d.plugins.length ? `<div class="card">${d.plugins.map(row).join('')}</div>` : '<p class="card pad meta">No active plugins. Open Manage plugins to review a staged plugin or enable an installed one.</p>'}</section>`;
 }
 
 // ---- manage plugins on the board (install, enable, disable, remove; docs/plugins.md) -------------------------------
@@ -1545,7 +1546,7 @@ function pmStagedRow(p) {
       : `<button type="button" class="btn small" data-pm-confirm="${esc(key)}">Install ›</button>`;
   return `<div class="row"><span class="badge ${p.ok ? 'b-blocked' : 'b-failed'}">${p.ok ? 'staged' : 'broken'}</span><span class="txt one">${esc(p.title)}</span><span class="meta">${esc(p.name)}</span></div>
     <div class="plugin-why${p.ok ? '' : ' bad'}">${p.ok ? pmTrustLine(p) : esc(p.errors.join('; '))}</div>
-    <div class="bar" style="padding:0 14px 10px">${action}</div>`;
+    <div class="bar">${action}</div>`;
 }
 
 function pmManagedRow(p) {
@@ -1571,18 +1572,19 @@ function pmManagedRow(p) {
   }
   return `<div class="row"><span class="badge ${cls}">${word}</span><span class="txt one">${esc(p.title)}</span><span class="meta">${esc(p.name)}</span></div>
     <div class="plugin-why">${pmTrustLine(p)}</div>
-    <div class="bar" style="padding:0 14px 10px">${action}</div>`;
+    <div class="bar">${action}</div>`;
 }
 
 function pluginManagerView(d) {
-  return `<section>
-    <div class="sec-head"><a class="btn small" href="#/plugins">‹ Plugins</a><h2>Manage plugins</h2></div>
+  return `<section class="plugin-library">
+    <a class="meta" href="#/plugins">‹ Plugins</a>
+    <h1>Manage plugins</h1>
     <p class="meta">Put a candidate plugin folder in <code>plugin-staging/</code>, then preview and install it here. It stays disabled until you enable it.</p>
-    <h3>Staged</h3>
+    <h2>Staged</h2>
     ${d.staged.length ? `<div class="card">${d.staged.map(pmStagedRow).join('')}</div>` : '<p class="empty">No candidate in the staging folder.</p>'}
-    <h3>Installed</h3>
+    <h2>Installed</h2>
     ${d.managed.length ? `<div class="card">${d.managed.map(pmManagedRow).join('')}</div>` : '<p class="empty">No plugin installed here yet.</p>'}
-    ${d.unmanaged.length ? `<h3>Installed by hand</h3><div class="card">${d.unmanaged.map((n) => `<div class="row"><span class="txt one">${esc(n)}</span><span class="meta">not managed here</span></div>`).join('')}</div>` : ''}
+    ${d.unmanaged.length ? `<h2>Installed by hand</h2><div class="card">${d.unmanaged.map((n) => `<div class="row"><span class="txt one">${esc(n)}</span><span class="meta">not managed here</span></div>`).join('')}</div>` : ''}
   </section>`;
 }
 
@@ -1871,7 +1873,12 @@ async function load(fresh) {
     docCache.clear();
     if (!r.pluginPage) document.getElementById('plugin-css')?.remove();
     current = { ...current, ...r, pluginPage: r.pluginPage || null, text: null, data: null, tab: r.tab || 'overview', stageOpen: current.openWorktree ? '_worktree' : null, openWorktree: false, planDoc: null, jump: null, workView: 'open', answering: null, addingDecision: false, addingTask: false, addingFeature: false, addingRound: false, editing: null, taskPanel: null };
-    for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === r.nav);
+    for (const a of document.querySelectorAll('[data-nav]')) {
+      const selected = a.dataset.nav === r.nav;
+      a.classList.toggle('on', selected);
+      if (selected) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
   }
   const route = current;
   const res = await fetch(r.url);
@@ -2846,7 +2853,9 @@ const shortSource = (source) => ({ 'status line file': 'status file', 'claude -p
 const remainingText = (m) => m.none ? 'No data' : meterExpired(m) ? 'Expired' : `${meterOld(m) ? 'Last ' : ''}${m.remainingPct ?? Math.max(0, 100 - m.pct)}%`;
 
 function meterHtml(m, label) {
-  return `<span class="usage-window ${meterLevel(m)}"><span class="usage-window-main"><span>${esc(label)}</span> <b>${esc(remainingText(m))}</b></span>
+  const available = Number(m.remainingPct ?? 100 - m.pct);
+  const width = m.none || meterExpired(m) || !Number.isFinite(available) ? 0 : Math.min(100, Math.max(0, available));
+  return `<span class="usage-window ${meterLevel(m)}" style="--left:${width}%"><span class="usage-window-main"><span>${esc(label)}</span> <b>${esc(remainingText(m))}</b></span>
     <small>${m.resetsAt ? `Reset ${esc(resetText(m))}` : 'Reset unknown'}</small>
     <small>${m.none ? 'No source' : `${esc(shortSource(m.source))} · ${esc(usageAge(m.at))}`}</small></span>`;
 }
@@ -2859,7 +2868,7 @@ function showUsage() {
   box.innerHTML = usageProviders.map((key) => {
     const u = providerUsage(key);
     const find = (name) => u?.meters?.find((m) => m.key === name) || { none: true };
-    return `<button type="button" class="ulim" data-usage="open" title="${usageProviderName(key)} account limits. Click for details."><span class="usage-provider-name">${usageProviderName(key)} <small>remaining</small></span>
+    return `<button type="button" class="ulim" data-usage="open" aria-label="${usageProviderName(key)} remaining, 5h ${esc(remainingText(find('session')))}, 7d ${esc(remainingText(find('week')))}. Open details" title="${usageProviderName(key)} account limits. Click for details."><span class="usage-provider-name">${usageProviderName(key)} <small>remaining</small></span>
       <span class="usage-windows">${meterHtml(find('session'), '5h')}${meterHtml(find('week'), '7d')}</span></button>`;
   }).join('');
   const updated = box.querySelectorAll('[data-usage]');

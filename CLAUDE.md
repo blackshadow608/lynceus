@@ -63,12 +63,12 @@ Plain text, not an import: a docs file loads only when you read it.
 
 ## UI rules
 
-Each new screen follows these.
+Read [Interface guide](docs/design.md) and [Board QA](docs/board-qa.md) for UI changes. Each new screen follows these rules.
 
 - **First screen:** now, next, needs you, open work. All other detail sits behind a tab or a click.
 - **One line per item.** One-line text shows words only: the markers `#ai`, `[DEV]`, `✅ date`, `**`, backticks are stripped.
 - **Clickable looks clickable:** a button, or a row with `›` and a hover.
-- **Colour carries meaning:** blue box = next step, amber = needs you, green = done, red = stalled. A state is always a word in a box.
+- **Colour carries meaning:** violet box = next step, amber = needs you, green = done, red = stalled. A state is always a word in a box.
 - **Words on screen:** short plain sentences, common words, no idioms or slang. Many users do not read English as a first language.
 
 ## Running
