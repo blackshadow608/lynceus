@@ -220,7 +220,7 @@ function boardRow(f) {
   const pos = at < 0 ? f.stages.length : at + 1;
   const n = f.nextStep;
   const nextLine = f.closed ? '' : f.failedChecks ? '<span class="next-word failed">Review failed checks</span>' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
-    : p.total && p.done === p.total ? '<span class="next-word done">All done</span>' : '';
+    : p.total && p.done === p.total ? `<span class="next-word done">All ${esc(p.unit)} done</span>` : '';
   return `<a class="frow" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
       data-failed="${!f.closed && f.failedChecks ? 1 : 0}" data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
     <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks, f.passedCheck)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
@@ -243,7 +243,8 @@ function boardView(b) {
   const live = b.features.filter((f) => !f.closed && !f.finished), closed = b.features.filter((f) => f.closed || f.finished);
   // Only a closed feature leaves the lists. One with all tasks done still has stages to go
   // (review, deliver), so it stays where its last activity puts it.
-  const recent = live.filter((f) => !f.quiet), quiet = live.filter((f) => f.quiet);
+  const blocked = live.filter(f => f.failedChecks);
+  const recent = live.filter(f => !f.failedChecks && !f.quiet), quiet = live.filter(f => !f.failedChecks && f.quiet);
   const block = (title, list) => (list.length ? `<div data-wrap><div class="group">${title}</div><div class="card">${list.map(boardRow).join('')}</div></div>` : '');
   const setup = b.setup && b.setup.state !== 'ok' ? `<div class="card pad amber" id="setup-box"><p><b>Set up first.</b> ${esc(b.setup.text)}</p><p>Run <code>${esc(b.setup.command)}</code> in the Lynceus folder, then restart the tool.</p></div>` : '';
   const noFeatures = b.totals.features || b.planFiles.length ? '' : '<p class="empty" id="no-features">No features yet. Press "New feature ›" to start one.</p>';
@@ -262,9 +263,10 @@ function boardView(b) {
     <p class="meta">This writes one plan note, <code>Plans/&lt;repo&gt;/&lt;name&gt;.md</code>, with a "Kind: feature" line; its stage is worked out from the notes and files. The feature then opens; start a planning session there. <code>/to-spec</code> and <code>/to-tickets</code> later add its spec and tickets.</p>
     <p class="meta" id="nf-wt">${newFeatureWorktreeLine(b)}</p></div>` : ''}
   <div class="bar">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}" aria-pressed="${current.chip === id}">${label} ${count(n)}</button>`).join('')}</div>
-  ${noFeatures}${block('Moved in the last 2 weeks', recent)}${block('Quiet for 2 weeks or more', quiet)}
+  ${noFeatures}${block('Failed checks', blocked)}${block('Moved in the last 2 weeks', recent)}${block('Quiet for 2 weeks or more', quiet)}
   ${closed.length ? `<div data-wrap style="margin-top:16px">${more('closed', `Done and closed ${count(closed.length)}`, `<div class="card">${closed.map(boardRow).join('')}</div>`)}</div>` : ''}
-  ${b.planFiles.length ? `<div style="margin-top:16px">${more('plan-files', `${plural(b.planFiles.length, 'single plan file')}`, `<div class="card">${b.planFiles.map(boardRow).join('')}</div>`)}</div>` : ''}
+  <div id="no-matches" class="empty" role="status" hidden>No matching features. <button type="button" class="btn small" data-reset-board>Clear filters</button></div>
+  ${b.planFiles.length ? `<div data-wrap style="margin-top:16px">${more('plan-files', `${plural(b.planFiles.length, 'single plan file')}`, `<div class="card">${b.planFiles.map(boardRow).join('')}</div>`)}</div>` : ''}
   </section>`;
 }
 
@@ -1778,6 +1780,8 @@ function applyFilter() {
     if (!searchOpened.has(k)) searchOpened.set(k, opened.has(k));
     group.open = true;
   }
+  const empty = document.getElementById('no-matches');
+  if (empty) empty.hidden = !app.querySelectorAll('[data-text]').length || !!app.querySelectorAll('[data-text]:not([hidden])').length;
   // A group with no visible row is noise.
   for (const w of app.querySelectorAll('[data-wrap]')) {
     const rows = [...w.querySelectorAll('[data-text]')];
@@ -2670,6 +2674,12 @@ document.addEventListener('click', (e) => {
     else if (s.files.length === 1 && current.stageOpen !== s.id) openDoc(s.files[0]);
     else { current.stageOpen = current.stageOpen === s.id ? null : s.id; paint(true); }
   } else if ((el = hit('[data-tab]'))) setTab(el.dataset.tab);
+  else if (hit('[data-reset-board]')) {
+    current.chip = 'all';
+    document.getElementById('filter').value = '';
+    paint(true);
+    document.getElementById('filter').focus();
+  }
   else if ((el = hit('[data-chip]'))) { current.chip = el.dataset.chip; paint(true); app.querySelector('[data-chip].on')?.focus({ preventScroll: true }); }
   else if ((el = hit('[data-view]'))) { current.workView = el.dataset.view; paint(true); }
   else if ((el = hit('[data-plandoc]'))) { current.planDoc = el.dataset.plandoc; paint(true); }

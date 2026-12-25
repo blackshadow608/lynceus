@@ -136,6 +136,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 
 /* board */
 .frow { display: grid; grid-template-columns: minmax(0, 1fr) 120px 112px 74px 72px 12px; gap: 16px; align-items: center; padding: 13px 16px; border-top: 1px solid var(--line); color: var(--ink); }
+#setup-box, .plugin-why, .feature-toolbar { overflow-wrap: anywhere; }
 .frow .meta.one { margin-top: 3px; }
 .tag { font-size: 11px; color: var(--meta); background: var(--grey-bg); border-radius: 5px; padding: 1px 6px; margin: 0 4px; font-weight: 600; vertical-align: 1px; }
 .b-new { background: var(--blue-bg); color: var(--link); }

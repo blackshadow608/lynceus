@@ -68,3 +68,5 @@ The [integrity matrix](board-integrity.md) covers request conflicts, simultaneou
 ## Failure triage on a narrow board
 
 Use an open feature with completed tasks and a long failed validation message. Select **Failed checks** and search for the project. Confirm the row shows the blocker alongside progress. Open the feature at 320, 360, 768 and 1280 pixels. Read the full reason without hover. The current stage should be visible before horizontal scrolling. Open **More** with Enter, dismiss with Escape and check that focus returns to its summary. Verify that planning remains available alongside review and that selecting Set stage dismisses the menu before the panel opens. Repeat in light and dark themes.
+
+Open failures appear above recent and quiet work. Combine a status filter with a search that matches nothing. Clear filters should restore all rows and return focus to search. Check that long setup paths wrap inside their card.
