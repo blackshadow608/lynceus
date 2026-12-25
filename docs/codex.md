@@ -31,7 +31,7 @@ Header percentages show remaining capacity. Click a provider to inspect window r
 - The project folder must be an absolute path and the prompt not empty.
 - **Only the process that started the turn is listened to.** Another app-server may read the same rollout and report an active turn as interrupted; its events do not count. When the connection closes before the turn ended, the session is `lost` (agent state `unknown`).
 - `codexLive(id)` gives `agent`: `working`, `waiting` (a pending request or a waiting flag), `stopped` (an outcome: completed, failed, interrupted) or `unknown`. `canStop` and `canReply` are true only while this tool owns the open turn. A Codex session this tool did not start has `kind: 'external'` and no actions.
-- `src/live.mjs` (`liveOf`, `agentOf`, stop) and `src/server.mjs` (`/api/screen`, `/api/reply`) send ids that start with `codex:` to this module.
+- `src/live.mjs` (`liveOf`, `agentOf`) sends ids that start with `codex:` to this module directly. Screen, reply and stop (`src/server.mjs` `/api/screen`, `/api/reply`, `/api/stop`, and the MCP tools) go through the session-control dispatcher of `src/executors.mjs` (`screenFor`, `replyFor`, `stopFor`), which reads the provider from the id (`sessionIdentity` of `src/session-id.mjs`) and calls Codex's own capability (`codexRequest`, `codexRespond`, `codexStop`) for a `codex:` id.
 
 ## Stop and answer
 

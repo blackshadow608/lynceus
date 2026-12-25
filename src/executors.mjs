@@ -1,29 +1,88 @@
 import { execFile } from 'node:child_process';
 import { config } from './config.mjs';
-import { startCodex, codexModels } from './codex-runtime.mjs';
+import { startCodex, codexModels, codexRequest, codexRespond, codexStop } from './codex-runtime.mjs';
 import { addRun, updateRunTurn, removeRun } from './store.mjs';
 import { EFFORTS } from './pick.mjs';
+import { sessionIdentity } from './session-id.mjs';
+import { screenOf as claudeScreen, reply as claudeReply } from './reply.mjs';
+import { stopClaudeSession } from './live.mjs';
 
 // Queue admission is opt-in. The queue currently observes only Claude background sessions.
+//
+// Session controls (screen, reply, stop) dispatch the same way: `screenFor` / `replyFor` / `stopFor` below read the
+// provider from the session id (`sessionIdentity`) and call that provider's own capability function, or refuse
+// when the provider is unknown or does not have the capability. No call falls through to Claude by default: a
+// provider with no `screen` / `reply` / `stop` entry, or no entry in the registry at all (an unknown id prefix),
+// is refused, not guessed. `mcpReply` and `mcpScreen` are extra booleans only the MCP tools read (`src/mcp-tools.mjs`,
+// `src/mcp-supervise.mjs`): the MCP `agent_reply` and `agents` schemas are narrower than the page's, so a provider can
+// support the page's reply/screen and still decline the MCP ones. `canMcpScreen` / `canMcpReply` are true only when
+// the registry entry both sets the flag and has the matching function: a flag with no function behind it (a broken
+// entry) is never taken as support, so the MCP tools' guidance comes from what a provider can actually do.
+//
+// `createDispatcher(registry)` is the dispatcher itself, built from a registry (a `Map` of provider name → entry).
+// Production code below builds the real registry and keeps the one dispatcher built on it. A test builds its own
+// registry, with only its own test adapters (never a copy of this module's Map: its entry objects are shared by
+// reference, so a shallow copy still lets a test mutate a production entry), and its own dispatcher from it with
+// `createDispatcher`; it exercises real Claude and Codex through this module's own exports instead.
+export function createDispatcher(registry) {
+  function capabilityFor(id, name, label) {
+    const { provider } = sessionIdentity(String(id || ''));
+    const fn = registry.get(provider)?.[name];
+    if (!fn) throw new Error(`This session's provider ("${provider}") does not support ${label}.`);
+    return fn;
+  }
+  const hasCapability = (id, name) => typeof registry.get(sessionIdentity(String(id || '')).provider)?.[name] === 'function';
+
+  // `async`, so an unknown provider or a missing capability is a rejection like any other refusal, never a sync throw.
+  const screenFor = async (args, opts) => capabilityFor(args.id, 'screen', 'a screen')(args, opts);
+  const replyFor = async (args) => capabilityFor(args.id, 'reply', 'a reply')(args);
+  const stopFor = async (args) => capabilityFor(args.id, 'stop', 'stop')(args);
+
+  // Whether the session's provider has the capability at all (on the page, through `screenFor` / `replyFor`),
+  // regardless of the MCP flag: the guidance for a provider with none of these must not point at the page either.
+  const canScreen = (id) => hasCapability(id, 'screen');
+  const canReply = (id) => hasCapability(id, 'reply');
+
+  // For the MCP tools, who ask before trying: true only with both the flag and the function it promises.
+  const canMcpScreen = (id) => canScreen(id) && !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpScreen;
+  const canMcpReply = (id) => canReply(id) && !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpReply;
+
+  // `agent_reply`'s refusal when the provider does not take it through MCP; null when the provider does. A provider
+  // with its own `reply` (version 1: Codex, which needs a `turnId`, `requestId` and `token` the MCP schema does not
+  // carry) is pointed at the page; a provider with none at all has no page reply either, so the message says so
+  // instead of pointing somewhere that does not help.
+  function mcpReplyRefusal(id) {
+    if (canMcpReply(id)) return null;
+    const { provider } = sessionIdentity(String(id || ''));
+    if (!canReply(id)) return `A ${provider} session has no reply control in this version: it cannot be answered through MCP or on the page.`;
+    return `A ${provider} session is not answered through MCP in version 1: answer it on the page ("Answer the agent").`;
+  }
+
+  function queueRestriction(provider) {
+    const executor = registry.get(provider || 'claude');
+    if (!executor) return { why: `Unknown provider "${provider}" in the note` };
+    if (executor.queue) return null;
+    return { manualStart: true, why: executor.manual || 'Start this ticket from its ticket panel' };
+  }
+
+  function executorFor(provider, fromQueue) {
+    const executor = registry.get(provider);
+    if (!executor) throw new Error('Choose Claude or Codex.');
+    const restriction = fromQueue && queueRestriction(provider);
+    if (restriction) throw new Error(restriction.why + '.');
+    return executor.start;
+  }
+
+  return { screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor };
+}
+
 const executors = new Map([
-  ['claude', { start: startClaude, queue: true }],
-  ['codex', { start: startCodexTurn, manual: 'Start this Codex ticket from its ticket panel' }],
+  ['claude', { start: startClaude, queue: true, screen: claudeScreen, reply: claudeReply, stop: stopClaudeSession, mcpScreen: true, mcpReply: true }],
+  ['codex', { start: startCodexTurn, manual: 'Start this Codex ticket from its ticket panel',
+    screen: codexRequest, reply: codexRespond, stop: codexStop, mcpScreen: false, mcpReply: false }],
 ]);
 
-export function queueRestriction(provider) {
-  const executor = executors.get(provider || 'claude');
-  if (!executor) return { why: `Unknown provider "${provider}" in the note` };
-  if (executor.queue) return null;
-  return { manualStart: true, why: executor.manual || 'Start this ticket from its ticket panel' };
-}
-
-export function executorFor(provider, fromQueue) {
-  const executor = executors.get(provider);
-  if (!executor) throw new Error('Choose Claude or Codex.');
-  const restriction = fromQueue && queueRestriction(provider);
-  if (restriction) throw new Error(restriction.why + '.');
-  return executor.start;
-}
+export const { screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor } = createDispatcher(executors);
 
 const MODEL_RE = /^[a-z][\w.[\]-]{1,60}$/i;
 
