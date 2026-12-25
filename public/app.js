@@ -223,15 +223,20 @@ function boardRow(f) {
   const n = f.nextStep;
   const nextLine = f.closed ? '' : f.failedChecks ? '<span class="next-word failed">Review failed checks</span>' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
     : p.total && p.done === p.total ? `<span class="next-word done">All ${esc(p.unit)} done</span>` : '';
-  return `<a class="frow" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
+  // One glyph for the card's overall state, in the same priority the colour groups below use it.
+  // It never stands alone: every state it names is also a word in a badge or the stage pill beside it.
+  const glyph = f.closed ? 'done' : f.failedChecks ? 'failed' : f.needsMe ? 'needs' : f.agents?.working ? 'live' : f.stalled ? 'stalled' : f.unseen ? 'new' : 'quiet';
+  const GLYPH_WORD = { done: 'Closed', failed: 'Failed checks', needs: 'Needs you', live: 'Agent working', stalled: 'Stalled', new: 'Changed', quiet: 'Quiet' };
+  return `<a class="frow fcard" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
       data-failed="${!f.closed && f.failedChecks ? 1 : 0}" data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
-    <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks, f.passedCheck)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
+    <span class="fglyph g-${glyph}" title="${esc(GLYPH_WORD[glyph])}" aria-hidden="true"></span>
+    <span class="one fcard-main"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks, f.passedCheck)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
       ${nextLine ? `<div class="meta one">${nextLine}</div>` : ''}${!f.closed && f.agents?.working ? stepLine(f.doing, f.doing?.id) : ''}</span>
-    <span>${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.closed ? 'Closed' : f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
+    <span class="fcard-stage">${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.closed ? 'Closed' : f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
       <div class="strip" title="${esc(f.stages.map((s) => `${s.state === 'done' ? '✓' : s.state === 'current' && !f.closed ? '●' : '○'} ${s.label}`).join('  '))}">${f.stages.map((s) => `<i class="${s.state === 'current' && f.closed ? '' : s.state === 'current' && s.final ? 'done' : s.state}"></i>`).join('')}</div>`}</span>
-    <span title="${p.done} of ${p.total} ${p.unit} done">${!doc && p.total ? `<b class="num">${p.done}/${p.total}</b> <span class="meta">${p.unit}</span><div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div>` : !doc ? '<span class="meta">no tickets yet</span>' : ''}</span>
-    <span>${f.needsMe ? `<span class="badge b-needs-me" title="${plural(f.needsMe, 'item')} wait for you">${f.needsMe} for you</span>` : ''}</span>
-    <span class="meta num" title="Last activity">${ago(f.lastActivity)}</span>
+    <span class="fcard-progress" title="${p.done} of ${p.total} ${p.unit} done">${!doc && p.total ? `<b class="num">${p.done}/${p.total}</b> <span class="meta">${p.unit}</span><div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div>` : !doc ? '<span class="meta">no tickets yet</span>' : ''}</span>
+    <span class="fcard-needs">${f.needsMe ? `<span class="badge b-needs-me" title="${plural(f.needsMe, 'item')} wait for you">${f.needsMe} for you</span>` : ''}</span>
+    <span class="meta num fcard-ago" title="Last activity">${ago(f.lastActivity)}</span>
   </a>`;
 }
 
@@ -250,10 +255,18 @@ function boardView(b) {
   const block = (title, list) => (list.length ? `<div data-wrap><div class="group">${title}</div><div class="card">${list.map(boardRow).join('')}</div></div>` : '');
   const setup = b.setup && b.setup.state !== 'ok' ? `<div class="card pad amber" id="setup-box"><p><b>Set up first.</b> ${esc(b.setup.text)}</p><p>Run <code>${esc(b.setup.command)}</code> in the Lynceus folder, then restart the tool.</p></div>` : '';
   const noFeatures = b.totals.features || b.planFiles.length ? '' : '<p class="empty" id="no-features">No features yet. Press "New feature ›" to start one.</p>';
-  return `<div class="bar"><h1>Board</h1><span class="spacer"></span><span class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</span></div>
+  return `<div class="bar board-head"><h1>Board</h1><span class="spacer"></span><span class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</span></div>
   ${setup}
   ${total ? `<section>${head('<span class="badge b-needs-me">!</span> Needs you', total)}<div class="card amber">${needs}</div></section>` : ''}
-  <section>${head('Features', '', `${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}<input type="search" id="filter" aria-label="Filter features" placeholder="Filter by name (press /)" autocomplete="off">`)}
+  <section>
+  <div class="board-toolbar">
+    <div class="board-toolbar-row">
+      <h2>Features</h2>
+      ${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}
+      <input type="search" id="filter" aria-label="Filter features" placeholder="Filter by name (press /)" autocomplete="off">
+    </div>
+    <div class="board-chips">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}" aria-pressed="${current.chip === id}">${label} ${count(n)}</button>`).join('')}</div>
+  </div>
   ${current.addingFeature ? `<div class="card pad form" style="margin-bottom:16px"><div class="label">New feature</div>
     <div class="two"><div><div class="label">Repo it belongs to</div><select id="nf-repo">${b.repoNames.map((r) => `<option>${esc(r)}</option>`).join('')}<option value="">Another repo…</option></select>
         <input type="text" id="nf-repo-other" placeholder="Folder name under ~/projects" autocomplete="off" hidden style="margin-top:8px"></div>
@@ -264,7 +277,6 @@ function boardView(b) {
     <div class="bar"><button type="button" class="btn primary" data-newfeature="1">Create the feature</button><button type="button" class="btn" data-form="">Cancel</button></div>
     <p class="meta">This writes one plan note, <code>Plans/&lt;repo&gt;/&lt;name&gt;.md</code>, with a "Kind: feature" line; its stage is worked out from the notes and files. The feature then opens; start a planning session there. <code>/to-spec</code> and <code>/to-tickets</code> later add its spec and tickets.</p>
     <p class="meta" id="nf-wt">${newFeatureWorktreeLine(b)}</p></div>` : ''}
-  <div class="bar">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}" aria-pressed="${current.chip === id}">${label} ${count(n)}</button>`).join('')}</div>
   ${noFeatures}${block('Failed checks', blocked)}${block('Moved in the last 2 weeks', recent)}${block('Quiet for 2 weeks or more', quiet)}
   ${closed.length ? `<div data-wrap style="margin-top:16px">${more('closed', `Done and closed ${count(closed.length)}`, `<div class="card">${closed.map(boardRow).join('')}</div>`)}</div>` : ''}
   <div id="no-matches" class="empty" role="status" hidden>No matching features. <button type="button" class="btn small" data-reset-board>Clear filters</button></div>
