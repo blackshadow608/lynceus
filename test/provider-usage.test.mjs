@@ -163,13 +163,13 @@ test('usage header and details render both providers, missing data and indexed t
   const stats = observedSessionStats([{ id: 'codex:a', provider: 'codex', tokens: { input: 1234 } }], at);
   const view = usageView(at, files, { limits, stats });
   const elements = {
-    usage: { innerHTML: '', removeAttribute() {} },
+    usage: { innerHTML: '', removeAttribute() {}, querySelectorAll: () => [] },
     'drawer-title': { textContent: 'Provider usage limits' },
     'drawer-body': { innerHTML: '' },
     'usage-refresh': {},
   };
   const context = vm.createContext({ view, document: { getElementById: (id) => elements[id] }, drawer: { hidden: false }, esc: String, clock: () => '12:00' });
-  vm.runInContext(`${section}\nusage = view; showUsage(); renderUsageDrawer();`, context);
+  vm.runInContext(`let drawerOpener;\n${section}\nusage = view; showUsage(); renderUsageDrawer();`, context);
   const header = elements.usage.innerHTML, body = elements['drawer-body'].innerHTML;
   assert.match(header, /Claude.*remaining/s);
   assert.match(header, /64%/);

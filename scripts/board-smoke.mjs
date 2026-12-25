@@ -50,6 +50,37 @@ try {
     await route.fulfill({ response, json: data });
   });
   await page.goto(board.href);
+  // Browsers may skip favicon requests in headless mode. Decode it at tab size.
+  const icon = await page.locator('link[rel~="icon"]').first().evaluate(async (link) => {
+    const url = new URL(link.href);
+    if (url.origin !== location.origin) return 'Expected a local favicon';
+    const response = await fetch(url);
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('image/svg+xml')) return 'Expected SVG favicon';
+    const image = new Image();
+    image.src = url.href;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 16;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0, 16, 16);
+    const pixels = new Uint32Array(context.getImageData(0, 0, 16, 16).data.buffer);
+    return new Set(pixels).size > 1 ? '' : 'Blank favicon at 16px';
+  });
+  if (icon) failures.push(icon);
+  // Opening the drawer normally requests a provider refresh. Replay the cached GET instead.
+  await page.route('**/api/usage', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await page.request.get(new URL('/api/usage', board).href);
+    await route.fulfill({ response });
+  });
+  const usage = page.locator('#usage [data-usage]:visible').first();
+  await usage.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#usage-refresh').waitFor();
+  await page.keyboard.press('/');
+  if (!await page.locator('#drawer :focus').count()) failures.push('Usage drawer lost focus');
+  await page.keyboard.press('Escape');
+  if (!await usage.evaluate((el) => document.activeElement === el)) failures.push('Usage did not regain focus');
   const nav = page.getByRole('link', { name: 'Queue', exact: true });
   await nav.focus();
   const queueResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/tasks');
@@ -60,7 +91,7 @@ try {
   if (!populated) failures.push('Queue fixture has no populated group');
   for (const width of [1440, 1024, 800, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const tab of ['board', 'tasks', 'queue', 'rules', 'sessions']) {
+    for (const tab of ['board', 'tasks', 'queue', 'plugins', 'rules', 'sessions']) {
       const selector = '[data-nav="' + tab + '"]';
       await activate(page.locator(selector));
       await page.locator(selector + '.on').waitFor();

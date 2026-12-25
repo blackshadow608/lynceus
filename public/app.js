@@ -1870,13 +1870,24 @@ async function load(fresh) {
   if (fresh && r.comment) openComment(r.comment);
 }
 
+let drawerOpener;
+function dismissDrawer() {
+  if (drawer.hidden) return;
+  drawer.hidden = true;
+  if (drawerOpener?.isConnected) drawerOpener.focus({ preventScroll: true });
+  drawerOpener = null;
+}
+
 function showDrawer(title, metaHtml, bodyHtml) {
+  const opening = drawer.hidden;
+  if (opening) drawerOpener = document.activeElement;
   current.taskPanel = null;
   aiReset();
   document.getElementById('drawer-title').textContent = title;
   document.getElementById('drawer-meta').innerHTML = metaHtml;
   document.getElementById('drawer-body').innerHTML = bodyHtml;
   drawer.hidden = false;
+  if (opening) document.getElementById('drawer-close').focus({ preventScroll: true });
   document.getElementById('drawer-body').scrollTop = 0;
 }
 
@@ -2726,7 +2737,8 @@ document.addEventListener('click', (e) => {
     pmAction(action, name, action === 'install' ? { signature: el.dataset.pmSig } : action === 'enable' ? { trustAck: pm.trustAck, signature: el.dataset.pmSig } : {});
   }
   else if ((el = hit('[data-doc]'))) openDoc(el.dataset.doc);
-  else if (e.target.id === 'drawer-close' || e.target.id === 'drawer-close2' || (!drawer.hidden && !hit('#drawer') && document.contains(e.target))) drawer.hidden = true;
+  else if (e.target.id === 'drawer-close' || e.target.id === 'drawer-close2') dismissDrawer();
+  else if (!drawer.hidden && !hit('#drawer') && document.contains(e.target)) drawer.hidden = true;
 });
 document.addEventListener('toggle', (e) => {
   const k = e.target.dataset?.k;
@@ -2764,12 +2776,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const menu = app.querySelector('.feature-toolbar details[open]');
     if (drawer.hidden && menu) { menu.open = false; menu.querySelector('summary').focus(); }
-    else drawer.hidden = true;
+    else dismissDrawer();
   }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.agents) { e.preventDefault(); e.target.click(); }
   // "/" jumps to the filter box, as on GitHub, unless you are typing.
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
-  if (e.key === '/' && !inField && !e.metaKey && !e.ctrlKey && document.getElementById('filter')) { e.preventDefault(); document.getElementById('filter').focus(); }
+  if (drawer.hidden && e.key === '/' && !inField && !e.metaKey && !e.ctrlKey && document.getElementById('filter')) { e.preventDefault(); document.getElementById('filter').focus(); }
 });
 // A reload can interrupt a pending fetch. A failed navigation must never leave
 // controls from the previous route under the newly selected tab.
@@ -2821,12 +2833,18 @@ function meterHtml(m, label) {
 
 function showUsage() {
   const box = document.getElementById('usage');
+  const buttons = [...box.querySelectorAll('[data-usage]')];
+  const opener = buttons.indexOf(drawerOpener);
+  const focused = buttons.indexOf(document.activeElement);
   box.innerHTML = usageProviders.map((key) => {
     const u = providerUsage(key);
     const find = (name) => u?.meters?.find((m) => m.key === name) || { none: true };
     return `<button type="button" class="ulim" data-usage="open" title="${usageProviderName(key)} account limits. Click for details."><span class="usage-provider-name">${usageProviderName(key)} <small>remaining</small></span>
       <span class="usage-windows">${meterHtml(find('session'), '5h')}${meterHtml(find('week'), '7d')}</span></button>`;
   }).join('');
+  const updated = box.querySelectorAll('[data-usage]');
+  if (opener >= 0) drawerOpener = updated[opener];
+  if (focused >= 0) updated[focused]?.focus({ preventScroll: true });
   if (usageError) box.title = usageError;
   else box.removeAttribute('title');
 }
