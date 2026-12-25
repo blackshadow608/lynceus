@@ -23,7 +23,7 @@ const { feature, featureItems, fixItems, fixRounds, looseItems, forPage, TREE_RU
 const { workflow } = await import('../src/config.mjs');
 const { profileNow } = await import('../src/profile.mjs');
 const { rulesView, pointsTo, sayNoActTools, NO_ACT_EXEMPT, PROMPT_PARTS } = await import('../src/rules.mjs');
-const { swapProfile, swapRules, fillPrompt } = await import('../public/swapbase.js');
+const { swapProfile, swapRules, swapFolder, launchPrompt, fillPrompt } = await import('../public/swapbase.js');
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
 const put = (rel, text) => {
@@ -231,4 +231,34 @@ test('swapRules: a folder change swaps the profile file and adds, drops or keeps
   assert.equal(swapRules(a, inT, other), fillPrompt(tpl, { ...vars, ...other }));
   assert.equal(swapRules(a, null, out), a);
   assert.equal(swapRules(a, inT, inT), a);
+});
+
+test('swapFolder: A → B → A keeps a manual edit', () => {
+  const tpl = workflow().prompts.review;
+  const inT = { profile: profileFile, worktree: TREE_RULE }, out = { profile: 'none: defaults', worktree: '' };
+  const vars = { title: 'T', path: '/p', round: 2, folder: '/f', reviewsDir: '/r', vault };
+  const maps = { bases: { A: 'aaa111', B: 'bbb222' }, rules: { A: inT, B: out }, items: { A: 'item-a', B: 'item-b' } };
+  const a = fillPrompt(tpl, { ...vars, base: maps.bases.A, ...inT });
+  const b = fillPrompt(tpl, { ...vars, base: maps.bases.B, ...out });
+
+  // A -> B: base, rules and item all take B's. No paid call, no DOM: a pure function of the maps.
+  const toB = swapFolder({ prompt: a, base: maps.bases.A, rule: inT, item: maps.items.A }, 'B', maps);
+  assert.equal(toB.prompt, b);
+  assert.equal(toB.item, 'item-b');
+  assert.equal(toB.base, maps.bases.B);
+  assert.deepEqual(toB.rule, out);
+
+  // A hand edit while in B must survive the trip back.
+  const edited = { ...toB, prompt: `${toB.prompt}\n\nHand-added note.` };
+  const back = swapFolder(edited, 'A', maps);
+  assert.equal(back.prompt, `${a}\n\nHand-added note.`);
+  assert.equal(back.item, 'item-a');
+  assert.equal(back.base, maps.bases.A);
+  assert.deepEqual(back.rule, inT);
+});
+
+test('launchPrompt preserves edits and appends only nonempty instructions', () => {
+  assert.equal(launchPrompt('  edited\n\n', '   '), '  edited');
+  assert.equal(launchPrompt('edited\n'), 'edited');
+  assert.equal(launchPrompt('edited\n', '  extra\nline  '), 'edited\n\nAlso:\nextra\nline');
 });

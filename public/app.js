@@ -1,7 +1,7 @@
 import { pluginTasks } from './plugin-tasks.js';
 import { codexChoice, promptFor, startRun } from './provider.js';
 import { matchNotes } from './notepick.js';
-import { swapBase, swapRules } from './swapbase.js';
+import { launchPrompt, swapFolder } from './swapbase.js';
 const app = document.getElementById('app');
 const drawer = document.getElementById('drawer');
 const opened = new Set(); // open <details> survive a refresh
@@ -2333,9 +2333,7 @@ async function loadSkills() {
 
 // The prompt that is sent: the prompt field, then the extra text.
 function fullPrompt() {
-  const base = document.getElementById('start-prompt').value.trimEnd();
-  const extra = (document.getElementById('start-extra')?.value || '').trim();
-  return extra ? `${base}\n\nAlso:\n${extra}` : base;
+  return launchPrompt(document.getElementById('start-prompt').value, document.getElementById('start-extra')?.value);
 }
 
 // Save the comments as the next round note. "Open the fix queue" then goes to the queue page.
@@ -2568,11 +2566,12 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'nf-repo') { document.getElementById('nf-repo-other').hidden = e.target.value !== ''; nfRefresh(); }
   if (e.target.id === 'start-dir') {
     loadSkills();
-    const st = current.start, box = document.getElementById('start-prompt'), to = st?.bases?.[e.target.value];
-    if (box && to && st.base) { box.value = swapBase(box.value, st.base, to); st.base = to; }
-    if (st?.items?.[e.target.value]) st.item = st.items[e.target.value];
-    const rl = st?.rules?.[e.target.value];
-    if (box && rl && st.rule) { box.value = swapRules(box.value, st.rule, rl); st.rule = rl; }
+    const st = current.start, box = document.getElementById('start-prompt');
+    if (st && box) {
+      const next = swapFolder({ prompt: box.value, base: st.base, rule: st.rule, item: st.item }, e.target.value, st);
+      box.value = next.prompt;
+      st.base = next.base; st.rule = next.rule; st.item = next.item;
+    }
   }
   if (e.target.id === 'start-merge') swapMerge(e.target.checked);
   if (e.target.id === 'nt-owner') {

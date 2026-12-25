@@ -87,7 +87,7 @@ LYNCEUS_PROJECTS=$S/projects LYNCEUS_SESSIONS=$S/sessions LYNCEUS_USAGE_DIR=$S/u
 CODEX_HOME=$S/codex LYNCEUS_CODEX_SESSIONS=$S/codex/sessions node src/server.mjs
 ```
 
-- Never `pkill -f "node src/server.mjs"`: it also kills the real tool on port 4777. Stop the scratch server by the PID from `lsof -iTCP:4778 -sTCP:LISTEN -t`.
+- If 4778 is busy, choose an unused loopback port and use it throughout the check. Keep the child process handle or PID from startup. Confirm that child owns the listener before testing or stopping it. If startup failed, leave the existing listener alone. Never stop a server by port or process name alone.
 - Set `LYNCEUS_PROJECTS` to a scratch folder for every test start: the stub writes files and commits only there. A real `claude --bg` session costs money and acts in a repo; never start one in a test. One exception: the "Answer the agent" test, with real haiku sessions in an empty trusted scratch folder (`docs/testing.md`).
 - Never run a real plugin job in a test, and never in the scratch server without the user's OK; use the fixtures and stubs.
 - Set `LYNCEUS_PLUGINS` to a scratch folder for every test start (a copy of `test/fixtures/plugins`, or a missing folder). Never point it at the repo's own `plugins/`: a plugin there runs by its schedule and writes into the vault.

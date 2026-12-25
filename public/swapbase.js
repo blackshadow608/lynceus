@@ -32,3 +32,25 @@ export function swapRules(prompt, from, to) {
 export function fillPrompt(tpl, vars) {
   return String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? '').replace(/^[ \t]*-[ \t]*(\n|$)/gm, '');
 }
+
+// A folder change on the start form: swap the base and the repo rules last put into `draft.prompt`, and take the
+// folder's own item when the step names one. `maps` (`{ bases, rules, items }`) names each folder's own base, rules
+// and item; a folder with nothing to swap leaves the prompt as the person edited it. One rule for the page (the
+// `start-dir` change handler of public/app.js) and `do`'s start form (`formFor` in src/mcp-act.mjs), so a folder
+// change composes the same prompt and item in both, and a manual edit survives a folder change and back.
+export function swapFolder(draft, folder, maps) {
+  let { prompt, base, rule, item } = draft;
+  const to = maps?.bases?.[folder];
+  if (to && base) { prompt = swapBase(prompt, base, to); base = to; }
+  const rl = maps?.rules?.[folder];
+  if (rl && rule) { prompt = swapRules(prompt, rule, rl); rule = rl; }
+  if (maps?.items?.[folder]) item = maps.items[folder];
+  return { prompt, base, rule, item };
+}
+
+// The page preview, clipboard and MCP start all append instructions in the same format.
+export function launchPrompt(prompt, extra) {
+  const base = prompt.trimEnd();
+  const note = String(extra || '').trim();
+  return note ? `${base}\n\nAlso:\n${note}` : base;
+}

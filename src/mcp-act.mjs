@@ -14,7 +14,7 @@ import { limitSpent, usageOp } from './usage.mjs';
 import { listPlugins, getPlugin, runPlugin } from './plugins.mjs';
 import { rebuild } from './summary.mjs';
 import { featureWithSteps, STEPS } from './steps.mjs';
-import { swapBase, swapRules } from '../public/swapbase.js';
+import { launchPrompt, swapFolder } from '../public/swapbase.js';
 import { startRun } from '../public/provider.js';
 import { Refusal, fit, asButton, keyOf, oneLine, meterText } from './mcp-tools.mjs';
 
@@ -68,16 +68,14 @@ function entryOf(f, step, args) {
   return all[0];
 }
 
-// The folder of the start form, and the prompt and item for it: the page swaps the base, the repo rules and the item when
-// the folder changes (the "change" handler of `start-dir` in public/app.js).
+// The folder of the start form, and the prompt and item for it: `swapFolder` (public/swapbase.js) composes them, the
+// same as the "change" handler of `start-dir` in public/app.js.
 function formFor(st, folder, rules) {
-  let { prompt, item } = st;
+  const { prompt, item } = st;
   if (!folder || folder === st.folder) return { folder: st.folder, prompt, item };
   if (!st.folders.includes(folder)) throw new Refusal(`${st.step} runs only in: ${st.folders.join(', ')}.`);
-  if (st.bases?.[st.folder] && st.bases?.[folder]) prompt = swapBase(prompt, st.bases[st.folder], st.bases[folder]);
-  if (rules?.[st.folder] && rules?.[folder]) prompt = swapRules(prompt, rules[st.folder], rules[folder]);
-  if (st.items?.[folder]) item = st.items[folder];
-  return { folder, prompt, item };
+  const next = swapFolder({ prompt, base: st.bases?.[st.folder], rule: rules?.[st.folder], item }, folder, { bases: st.bases, rules, items: st.items });
+  return { folder, prompt: next.prompt, item: next.item };
 }
 
 const runWords = (model, effort) => `model ${model || 'your setting'}, effort ${effort || 'your setting'}`;
@@ -96,8 +94,7 @@ async function startForm(f, st, args) {
     const q = featureItems(f.key).items.find((i) => i.id === st.id && !i.done);
     if (q?.runInput) ({ provider, model, effort } = startRun(st.kind, await runNow(q.runInput), f.runDefault));
   }
-  const extra = String(args.extra || '').trim();
-  const text = extra ? `${prompt.trimEnd()}\n\nAlso:\n${extra}` : prompt;
+  const text = launchPrompt(prompt, args.extra);
   const started = await asButton(() => startSession({
     key: f.key, item, claim: st.claim, taskContext: st.taskContext, provider, kind: st.kind, cwd: folder, name: `${f.title}: ${item}`.slice(0, 70), prompt: text, model, effort,
   }));
