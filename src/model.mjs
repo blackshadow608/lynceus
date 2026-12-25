@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { workState } from './work-state.mjs';
+import { attachEstimates } from './estimate-steps.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -294,8 +295,16 @@ export async function taskStart(file, line) {
   let item = startLookup(vault)(t, f);
   if (!item) throw new Error('The queue does not list this task: an agent task needs a repo and a done when.');
   if (!item.ready) throw new Error(`This task cannot start now: ${item.why || 'it is done'}.`);
-  await runNow(item.runInput);
-  item = startLookup(vault)(t, f);
+  // The Tasks tab must launch the same settings as the feature panel and MCP.
+  const task = f?.tasks.findIndex((x) => x.file === file && x.line === line) ?? -1;
+  const step = task < 0 ? null : attachEstimates(f, [{ step: 'start_item', kind: 'task', task }])[0];
+  if (step?.provider !== 'codex') {
+    await runNow(item.runInput);
+    item = startLookup(vault)(t, f);
+  }
+  if (step?.estimateId) {
+    item = { ...item, estimateId: step.estimateId, estimate: step.estimate, run: step.run || item.run };
+  }
   const dirs = [...new Set([item.dir, ...(f ? startDirs(f) : [])])];
   return { item: forPage(item), title: f?.title || path.basename(file, '.md'), key: item.featureKey, startDirs: dirs, runDefault: { ...runConf(), efforts: EFFORTS }, home_: os.homedir() };
 }

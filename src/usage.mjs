@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config } from './config.mjs';
+import { createLocalUsageCache } from './codex-usage.mjs';
 
 // Claude usage limits, from two sources, no login token:
 //  1. the status line files (one JSON per session, written after every reply): fast, session and week.
@@ -16,10 +17,12 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 // Two shapes: the collector's `used_percent` + ISO time, and Claude's raw `used_percentage` + epoch seconds.
 const windowOf = (w) => {
   if (!w || typeof w !== 'object') return null;
-  const pct = Number(w.used_percent ?? w.used_percentage);
+  const used = w.used_percent ?? w.used_percentage;
+  if (used == null || used === '') return null;
+  const pct = Number(used);
   const r = w.resets_at;
   const resetsAt = typeof r === 'number' ? r * 1000 : Date.parse(r);
-  return Number.isFinite(pct) && Number.isFinite(resetsAt) ? { pct, resetsAt } : null;
+  return Number.isFinite(pct) && pct >= 0 && Number.isFinite(resetsAt) ? { pct, resetsAt } : null;
 };
 
 export function readStatusFiles(dir = DIR) {
@@ -29,6 +32,7 @@ export function readStatusFiles(dir = DIR) {
   for (const n of names) {
     let j;
     try { j = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch { continue; }
+    if (!j || typeof j !== 'object') continue;
     const rl = j.rate_limits || j;
     const at = typeof j.captured_at === 'number' ? j.captured_at * 1000 : Date.parse(j.captured_at);
     const session = windowOf(rl.five_hour), week = windowOf(rl.seven_day);
@@ -85,6 +89,15 @@ export function parseUsageText(text, now = Date.now()) {
 let last = null;      // { at, ...parsed } of the last good /usage run
 let lastError = null;
 let running = null;
+let lastAttempt = -Infinity;
+
+const local = createLocalUsageCache({
+  async readSessions() {
+    const { allSessions, sessionSource } = await import('./store.mjs');
+    return allSessions().map((session) => session.provider === 'codex'
+      ? { ...session, file: sessionSource(session.id) } : session);
+  },
+});
 
 function runUsage() {
   return new Promise((resolve, reject) => {
@@ -107,8 +120,9 @@ function runUsage() {
 // One call at a time. Not more often than every 10 minutes, unless forced (the panel opens): then every 30 s.
 export function refreshUsage({ force = false } = {}) {
   if (running) return running;
-  const age = last ? Date.now() - last.at : Infinity;
+  const age = Date.now() - Math.max(lastAttempt, last?.at ?? -Infinity);
   if (age < (force ? MIN_FORCED_MS : EVERY_MS)) return Promise.resolve();
+  lastAttempt = Date.now();
   running = runUsage()
     .then((p) => { last = { at: Date.now(), ...p }; lastError = null; })
     .catch((e) => { lastError = e.message; })
@@ -118,16 +132,22 @@ export function refreshUsage({ force = false } = {}) {
 
 const FILE_NOTE = 'The status line files that Claude Code sessions write after each reply (~/.local/share/agent-deck/context-usage).';
 const CMD_NOTE = 'The command claude -p "/usage" (runs locally, costs nothing).';
+const LOG_NOTE = 'Account rate-limit snapshots in indexed local Codex rollout logs. New data appears when Codex records another snapshot.';
+const ESTIMATE_NOTE = 'Token quota estimates are unavailable: indexed token totals do not establish how the provider calculates its account limits.';
+const OLD_MS = 30 * 60_000;
 
 // A meter: the newest of the sources for this window. A window whose reset time has passed is stale.
 function meter(key, label, cands, now) {
   const c = cands.filter(Boolean).sort((a, b) => b.at - a.at)[0];
-  if (!c) return { key, label, none: true };
+  if (!c) return { key, label, none: true, remainingPct: null, estimatedTokensRemaining: null };
   const stale = c.resetsAt != null && c.resetsAt <= now;
-  return { key, label, pct: Math.round(c.pct), resetsAt: c.resetsAt, at: c.at, source: c.source, stale };
+  const ageMs = Math.max(0, now - c.at);
+  const remainingPct = stale ? null : Math.max(0, Math.round((100 - c.pct) * 10) / 10);
+  return { key, label, pct: Math.round(c.pct), remainingPct, estimatedTokensRemaining: null,
+    resetsAt: c.resetsAt, at: c.at, source: c.source, stale, ageMs, aged: ageMs > OLD_MS };
 }
 
-export function usageView(now = Date.now(), files = readStatusFiles()) {
+function claudeView(now, files) {
   const f = (w) => w && files && { ...w, at: files.at, source: 'status line file' };
   const c = (w) => w && last && { ...w, at: last.at, source: 'claude -p "/usage"' };
   const model = last?.models[0];
@@ -144,6 +164,26 @@ export function usageView(now = Date.now(), files = readStatusFiles()) {
   };
 }
 
+export function usageView(now = Date.now(), files = readStatusFiles(), indexed = local.view()) {
+  const claude = claudeView(now, files);
+  const codexMeters = [
+    meter('session', 'Session', [indexed.limits?.session], now),
+    meter('week', 'Week', [indexed.limits?.week], now),
+  ];
+  return {
+    ...claude,
+    providers: {
+      claude: { ...claude, stats: indexed.stats?.claude ?? null, estimateNote: ESTIMATE_NOTE },
+      codex: {
+        meters: codexMeters, stats: indexed.stats?.codex ?? null, estimateNote: ESTIMATE_NOTE,
+        sources: [{ name: 'Codex rollout logs', note: LOG_NOTE, at: Math.max(0, ...codexMeters.map((m) => m.at || 0)) || null, error: indexed.error }],
+        refreshing: !!indexed.refreshing,
+      },
+    },
+    index: { at: indexed.at ?? null, refreshing: !!indexed.refreshing, error: indexed.error ?? null },
+  };
+}
+
 // The spent limits in words, for the MCP-only usage rule (docs/mcp.md): "Week at 100%, resets 2026-12-10 08:00Z".
 // Null when no meter is full (`full` of `usageView`).
 export function limitSpent(view = usageView()) {
@@ -154,10 +194,12 @@ export function limitSpent(view = usageView()) {
 
 export function startUsagePolling() {
   refreshUsage();
+  local.refresh();
   setInterval(() => refreshUsage(), EVERY_MS).unref();
+  setInterval(() => local.refresh(), 60_000).unref();
 }
 
 export async function usageOp(body) {
-  if (body?.refresh) await refreshUsage({ force: true });
+  if (body?.refresh) await Promise.all([refreshUsage({ force: true }), local.refresh({ force: true })]);
   return usageView();
 }

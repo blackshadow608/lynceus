@@ -68,10 +68,10 @@ test('the MCP job list and the server instructions name no jira_sync; note_act n
   const { tools } = (await rpc('tools/list')).result;
   const job = tools.find((t) => t.name === 'job');
   assert.doesNotMatch(JSON.stringify(job), /jira/i);
-  assert.match(job.inputSchema.properties.name.description, /^The job: plugin_run, summary_rebuild, usage_refresh\.$/);
+  assert.match(job.inputSchema.properties.name.description, /^The job: plugin_run, summary_rebuild, usage_refresh, codex_estimate\.$/);
   assert.doesNotMatch(JSON.stringify(tools.find((t) => t.name === 'note_act')), /proposed/i);
   const text = (await rpc('initialize')).result.instructions;
   assert.doesNotMatch(text, /jira/i);
   const out = await rpc('tools/call', { name: 'job', arguments: { name: 'jira_sync' } });
-  assert.match(out.result.content[0].text, /Unknown job "jira_sync"\. Jobs: plugin_run, summary_rebuild, usage_refresh\./);
+  assert.match(out.result.content[0].text, /Unknown job "jira_sync"\. Jobs: plugin_run, summary_rebuild, usage_refresh, codex_estimate\./);
 });

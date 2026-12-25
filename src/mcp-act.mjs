@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { estimateFeature } from './estimate-steps.mjs';
+import { notify } from './events.mjs';
 import { config } from './config.mjs';
 import { startSession, featureItems, feature } from './model.mjs';
 import { queueOp, runSummary, folderUsers } from './queue.mjs';
@@ -88,8 +90,8 @@ async function startForm(f, st, args) {
   const { folder, prompt, item } = formFor(brief ? { ...st, prompt: brief.prompt } : st, args.folder, brief ? brief.rules : st.rules);
   if (!prompt) throw new Refusal(`${st.step} has no prompt now. Read "next ${f.key}".`);
   let { provider, model, effort } = st;
-  // A ticket or task of the queue gets its model pick now, as the start form of a task waits for it.
-  if (st.step === 'start_item') {
+  // Claude queue items get their model pick now. The Codex form already has its saved choice or note settings.
+  if (st.step === 'start_item' && st.provider !== 'codex') {
     const q = featureItems(f.key).items.find((i) => i.id === st.id && !i.done);
     if (q?.runInput) ({ provider, model, effort } = startRun(st.kind, await runNow(q.runInput), f.runDefault));
   }
@@ -202,10 +204,10 @@ export async function featureNew({ repo, title, problem, goal }) {
   ].join('\n');
 }
 
-export const JOBS = ['plugin_run', 'summary_rebuild', 'usage_refresh'];
+export const JOBS = ['plugin_run', 'summary_rebuild', 'usage_refresh', 'codex_estimate'];
 
 // `job <name>`: what the button of the job runs.
-export async function job({ name, key, plugin }) {
+export async function job({ name, key, plugin, id, model, effort, reset }) {
   switch (name) {
     case 'plugin_run': {
       const names = listPlugins().map((p) => p.name);
@@ -213,6 +215,21 @@ export async function job({ name, key, plugin }) {
       const { startedAt } = await asButton(() => runPlugin(plugin));
       const p = getPlugin(plugin);
       return `The ${p.title} run started at ${startedAt}. It runs in the background (at most ${Math.round(p.timeoutMs / 60_000)} minutes) and puts ${p.note} in place after a good run.`;
+    }
+    case 'codex_estimate': {
+      if (!key) throw new Refusal('codex_estimate needs a feature key.');
+      if (reset && (model || effort)) throw new Refusal('Use reset or a model and effort, not both.');
+      const body = { id };
+      if (reset) body.choice = null;
+      else if (model || effort) {
+        if (!model || !effort) throw new Refusal('Provide both model and effort.');
+        body.choice = { model, effort };
+      }
+      const f = feature(keyOf(key), { visit: false });
+      const { estimates } = await asButton(() => estimateFeature(f, body));
+      notify();
+      return reset ? 'Cleared the saved choice.' : estimates.map((e) =>
+        [e.id, e.model, e.effort, e.complexity, oneLine(e.why)].join(' · ')).join('\n') || 'No open items.';
     }
     case 'summary_rebuild': {
       if (!key) throw new Refusal('summary_rebuild needs "key": the feature whose summary is built again.');
@@ -223,7 +240,7 @@ export async function job({ name, key, plugin }) {
     case 'usage_refresh': {
       const u = await asButton(() => usageOp({ refresh: true }));
       const failed = u.sources.find((x) => x.name === 'Usage command')?.error;
-      return `Usage: ${u.meters.map(meterText).join(' · ')}${u.full.length ? ` — FULL: ${u.full.join(', ')}` : ''}${failed ? `\nThe usage command failed: ${failed}` : ''}`;
+      return `Usage: ${u.meters.map(meterText).join(' · ') + ' · Codex: ' + u.providers.codex.meters.map(meterText).join(' · ')}${u.full.length ? ` — FULL: ${u.full.join(', ')}` : ''}${failed ? `\nThe usage command failed: ${failed}` : ''}`;
     }
     default: throw new Refusal(`Unknown job "${name}". Jobs: ${JOBS.join(', ')}.`);
   }

@@ -2,6 +2,16 @@
 
 What Lynceus does with OpenAI Codex sessions today. Describes `src/codex-runtime.mjs`, `src/codex-history.mjs`, `src/session-id.mjs`, `src/session-files.mjs`, `public/provider.js`, `test/stub-codex.mjs`. Facts are from the code; "not clear from the code" marks a gap.
 
+## Estimate a feature
+
+Open a feature and choose **Estimate with Codex**. Inspect the items, then choose **Run batch estimate**. This explicitly sends task and ticket text and stage objectives to Codex and consumes account usage. Reading the board does not start a Codex estimate. The evaluator is GPT-6.2 Sol with low reasoning effort. It runs in an empty temporary folder with a read-only sandbox. Its structured response must contain one supported model and effort pair for every requested item.
+
+The app caches recommendations under its local data directory, keyed by feature, item and source text. A saved manual Codex choice takes priority, followed by explicit note settings, then a recommendation, then the existing defaults. **Reset choice** clears the local record for the current text. Estimate again to get a new recommendation. Changing the dropdown alone affects one launch. Estimates cover manual tasks, tickets, planning, ticket review, code review, opening a PR, delivery, monitoring and cleanup. Queue execution remains Claude-only. Review the selected provider before running the queue.
+
+## Usage
+
+Header percentages show remaining capacity. Click a provider to inspect window reset times, data age and local session and token counts. Codex reports available account windows in rollout logs. Some accounts only report a weekly window. Missing data is distinct from zero remaining. Counts are limited to indexed sessions. A percentage does not establish a fixed token budget, so a remaining token count may be unavailable.
+
 ## What it does
 
 - **Start:** a ticket with a `**Provider:** codex` line (read in `src/vault.mjs`, `note.provider`) is started with Codex. `launch()` in `src/model.mjs` accepts the provider `claude` (default) or `codex`; any other value is refused.

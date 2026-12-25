@@ -5,6 +5,7 @@ import { startRun } from '../public/provider.js';
 import { runOrder } from './runs.mjs';
 import { feature, fixRounds } from './model.mjs';
 import { runInfo } from './queue.mjs';
+import { attachEstimates } from './estimate-steps.mjs';
 
 // The steps a feature offers now: one list for the feature page (its step buttons and start form) and for the MCP
 // (`next` and `do`). The fields of an entry: docs/mcp.md ("Step list").
@@ -166,7 +167,7 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
 }
 
 // The step list of a loaded feature, with the queue state of the server.
-export const featureSteps = (f) => stepsOf(f, { rounds: fixRounds(f.key)?.items || [], runs: runInfo(), hasGit: (dir) => fs.existsSync(path.join(dir, '.git')) });
+export const featureSteps = (f) => attachEstimates(f, stepsOf(f, { rounds: fixRounds(f.key)?.items || [], runs: runInfo(), hasGit: (dir) => fs.existsSync(path.join(dir, '.git')) }));
 
 // The feature with its step list, for the page (GET /api/feature) and the MCP.
 export function featureWithSteps(key, opts) {

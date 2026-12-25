@@ -1,4 +1,4 @@
-import { codexRequest, codexRespond } from './codex-runtime.mjs';
+import { codexRequest, codexRespond, codexModels } from './codex-runtime.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -27,6 +27,7 @@ import { rulesView } from './rules.mjs';
 import { readPrComments } from './prcomments.mjs';
 import { serveMcp } from './mcp.mjs';
 import { featureSteps } from './steps.mjs';
+import { estimateFeature } from './estimate-steps.mjs';
 
 const PUBLIC = path.join(ROOT, 'public');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
@@ -47,6 +48,7 @@ const routes = {
   '/api/plugins': () => pluginsView(),
   '/api/plugin': (q) => pluginView(q.get('name')),
   '/api/ai-queue': () => ({ pending: pendingCalls() }),
+  '/api/codex-models': () => codexModels(),
   '/api/skills': (q) => skillsFor(q.get('dir')),
   '/api/session': (q) => session(q.get('id')),
   '/api/brief': (q) => planPrompt(q.get('key')),
@@ -73,6 +75,15 @@ const posts = {
   '/api/newfeature': newFeatureOp,
   // "Check with AI": one `claude -p` call, so a POST (it costs money); it writes nothing.
   '/api/check': checkWithAi,
+  // Codex estimation is explicit: the evaluator runs only on this POST.
+  '/api/estimate': async (body) => {
+    if (typeof body?.key !== 'string' || !body.key.trim()) throw new Error('A feature key is required.');
+    const f = feature(body.key, { visit: false });
+    if (!f) throw new Error('Unknown feature key.');
+    const result = await estimateFeature(f, body);
+    notify();
+    return result;
+  },
   // "Start ›" of a Tasks page row: the model pick is one `claude -p` call, so a POST from the tool's own page, like
   // /api/check (as a GET any open web page could make the tool pay for it). Read the logs first, as the GET routes do.
   '/api/task-start': async (body) => {

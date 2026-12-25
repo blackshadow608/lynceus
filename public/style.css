@@ -305,20 +305,50 @@ pre.screen { background: var(--page); border: 1px solid var(--line); border-radi
 .what-lines { margin-bottom: 8px; }
 .what-lines div + div { margin-top: 3px; }
 
-/* Claude usage meters in the top bar: amber from 80%, red from 95%. */
-.usage { display: flex; align-items: center; gap: 6px; }
-.ulim { display: block; flex: none; white-space: nowrap; line-height: 1.25; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 12px; font-weight: 600; color: var(--ink); cursor: pointer; font-family: inherit; text-align: left; min-width: 0; }
+/* Account limits: amber at 20% remaining or less, red at 5% or less. */
+.usage { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.ulim { display: block; flex: 1; line-height: 1.25; padding: 4px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 12px; color: var(--ink); text-align: left; min-width: 0; }
 .ulim:hover { background: var(--wash); }
-.ulim .mbar { display: block; margin-top: 3px; height: 4px; border-radius: 2px; background: var(--grey-bg); overflow: hidden; }
-.ulim .mbar i { display: block; height: 100%; background: var(--good); }
-.ulim.amber { border-color: var(--amber); }
-.ulim.amber .mbar i { background: var(--amber); }
-.ulim.red { border-color: var(--red); color: var(--red); }
-.ulim.red .mbar i { background: var(--red); }
-.ulim.dim { color: var(--meta); font-weight: 500; }
-.ulim small { color: var(--meta); font-weight: 500; font-size: 11px; }
-.usage-at { font-size: 11px; color: var(--meta); }
+.usage-provider-name { display: block; font-weight: 700; margin-bottom: 3px; }
+.usage-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.usage-window { display: block; min-width: 0; border-top: 2px solid var(--good); padding-top: 2px; }
+.usage-window-main { display: flex; justify-content: space-between; gap: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ulim small { display: block; color: var(--meta); font-weight: 400; font-size: 10px; white-space: nowrap; }
+.usage-provider-name small { display: inline; }
+.usage-window.amber, .usage-detail-limit.amber { border-color: var(--amber); }
+.usage-window.red, .usage-detail-limit.red { border-color: var(--red); }
+.usage-window.red b, .usage-detail-limit.red strong { color: var(--red); }
+.usage-window.dim, .usage-detail-limit.dim { border-color: var(--line-strong); color: var(--meta); }
 .usage-warn { margin-bottom: 12px; }
+.usage-details { margin: 0 0 20px; }
+.usage-details + .usage-details { border-top: 1px solid var(--line); padding-top: 16px; }
+.md .usage-details h2 { margin: 0 0 8px; padding: 0; border-top: 0; }
+.usage-detail-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; margin: 8px 0; }
+.usage-detail-limit { display: grid; align-content: start; gap: 3px; border: 1px solid var(--line); border-top: 3px solid var(--good); border-radius: 8px; padding: 8px; overflow-wrap: anywhere; }
+.usage-detail-limit strong { display: block; font-size: 16px; }
+.usage-counts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0; font-size: 13px; }
+.usage-counts b { font-variant-numeric: tabular-nums; }
+.usage-error { color: var(--red); }
+.usage-tokens .num { white-space: normal; overflow-wrap: anywhere; }
+.usage-tokens small { display: block; font-size: 11px; }
+@media (max-width: 1280px) {
+  .top { flex-wrap: wrap; gap: 8px 16px; }
+  .top nav { min-width: 0; flex-wrap: wrap; }
+  .top .usage { order: 2; flex: 1 1 100%; }
+  .top .usage .ulim { flex: 0 1 260px; }
+}
+@media (max-width: 620px) {
+  .top { padding: 8px 10px; }
+  .top nav { order: 1; flex-basis: 100%; gap: 2px; }
+  .top nav a { padding: 3px 6px; font-size: 13px; }
+  .top #status { margin-left: auto; }
+  .top .usage .ulim { flex: 1 1 0; }
+  .usage-windows { gap: 4px; }
+  .usage-window-main, .ulim small { white-space: normal; overflow-wrap: anywhere; }
+  .usage-window-main { flex-wrap: wrap; gap: 0 4px; }
+  .usage-tokens { table-layout: fixed; }
+  .usage-tokens td, .usage-tokens th { overflow-wrap: anywhere; padding-right: 4px; font-size: 12px; }
+}
 .ptable { border-collapse: collapse; width: 100%; font-size: 13px; }
 .ptable td, .ptable th { text-align: left; padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 

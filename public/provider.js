@@ -1,12 +1,28 @@
 // The model and effort the start form shows first: a Codex item keeps its own (empty = Codex settings), a planning
 // session keeps the user's own, every other start takes the item's pick, else the run default (`runDefault`).
 // One rule for the page's form and the server's step list (`src/steps.mjs`).
-export function startRun(kind, run, rd, selected = null) {
-  if (kind === 'ticket' && selected && selected !== (run?.provider || 'claude')) run = { provider: selected };
+export function startRun(kind, run, rd, selected = null, estimate = null) {
+  if (selected && selected !== (run?.provider || 'claude')) run = { provider: selected };
   const provider = run?.provider || 'claude';
-  if (provider === 'codex') return { provider, model: run.model || '', effort: run.effort || '' };
+  if (provider === 'codex') return { provider, model: run.model || estimate?.model || '', effort: run.effort || estimate?.effort || '' };
   if (kind === 'plan') return { provider, model: '', effort: '' };
   return { provider, model: run?.model || rd?.model || '', effort: run?.effort || rd?.effort || '' };
+}
+
+// Empty values inherit the local Codex settings. An explicit effort must be supported by the selected model.
+export function codexChoice(models, model, effort) {
+  const chosen = models.find((m) => m.model === model);
+  const fallback = models.find((m) => m.isDefault) || models[0];
+  const active = chosen || fallback;
+  const efforts = active?.efforts || [];
+  const defaultEffort = efforts.includes(active?.defaultEffort) ? active.defaultEffort : efforts[0] || '';
+  return {
+    model: chosen ? model : '',
+    effort: effort && !efforts.includes(effort) ? defaultEffort : effort,
+    efforts,
+    defaultModel: fallback?.model || '',
+    defaultEffort,
+  };
 }
 
 // Used by both the launch form and the queue so that previews match submitted prompts.

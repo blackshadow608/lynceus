@@ -432,11 +432,13 @@ test('feature_new writes the note and makes the worktree; a repo with no git get
 });
 
 test('job: crashlytics_run and jira_sync are refused as unknown; summary_rebuild and an unknown job are refused with the reason; usage_refresh answers the meters', async () => {
-  assert.match(await refused('job', { name: 'jira_sync' }), /Unknown job "jira_sync"\. Jobs: plugin_run, summary_rebuild, usage_refresh\./);
+  assert.match(await refused('job', { name: 'jira_sync' }), /Unknown job "jira_sync"\. Jobs: plugin_run, summary_rebuild, usage_refresh, codex_estimate\./);
   assert.match(await refused('job', { name: 'summary_rebuild' }), /needs "key"/);
   assert.match(await refused('job', { name: 'summary_rebuild', key: 'app/wt' }), /This file has no summary\.|Summaries are off/);
   assert.match(await refused('job', { name: 'crashlytics_run' }), /Unknown job "crashlytics_run"\. Jobs: plugin_run,/);
-  assert.match(await refused('job', { name: 'deploy' }), /Unknown job "deploy"\. Jobs: plugin_run, summary_rebuild, usage_refresh\./);
+  assert.match(await refused('job', { name: 'deploy' }), /Unknown job "deploy"\. Jobs: plugin_run, summary_rebuild, usage_refresh, codex_estimate\./);
+  assert.match(await refused('job', { name: 'codex_estimate' }), /feature key/);
+  assert.match(await refused('job', { name: 'codex_estimate', key: 'demo', model: 'example' }), /both model and effort/);
   assert.match(await ok('job', { name: 'usage_refresh' }), /^Usage: Session \d+%/);
 });
 

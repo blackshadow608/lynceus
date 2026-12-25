@@ -1,4 +1,4 @@
-import { promptFor, startRun } from './provider.js';
+import { codexChoice, promptFor, startRun } from './provider.js';
 import { matchNotes } from './notepick.js';
 import { swapBase, swapRules } from './swapbase.js';
 const app = document.getElementById('app');
@@ -752,6 +752,7 @@ function featureView(f) {
   const p = f.progress;
   const stageTip = (s) => (s.tab ? `Open ${s.tab === 'plan' ? 'the plan' : s.tab === 'review' ? 'the review rounds' : s.view === 'all' ? 'all tickets and tasks' : 'the open work and its sessions'}` : s.files.length === 1 ? 'Open ' + docName(s.files[0], f.folder) : 'Show what this stage needs');
   return `<div class="bar"><a class="btn small" href="#/">‹ Board</a><span class="meta">${esc(f.repo)}</span><span class="spacer"></span>
+    <button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>
     ${stageStartButton(f)}${deliverButton(f)}${monitorButton(f)}${offered(f, 'plan') ? `<button type="button" class="btn small${stageStartButton(f) || offered(f, 'deliver') || offered(f, 'monitor') ? '' : ' primary'}" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>` : ''}${obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : ''}
     ${f.worktree ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : ''}
     ${f.home && f.closed ? '<button type="button" class="btn small" data-act="key" data-key="Closed" data-value="" title="Removes the Closed line from the home note">Reopen</button>' : offered(f, 'close') ? '<button type="button" class="btn small" data-stage="_close">Close feature</button>' : ''}</div>
@@ -2043,7 +2044,7 @@ async function openBoardStart(row, btn) {
     // A research session leaves the task line open: the build takes it later.
     const claim = row.state === 'todo' && !research ? { file: row.file, line: row.line } : null;
     startForm({ key: out.key, title: out.title, startDirs: out.startDirs, runDefault: out.runDefault, home_: out.home_ },
-      { kind: 'task', item: `${research ? 'Research: ' : ''}${i.label}`, claim, run: i.run, prompt: i.prompt });
+      { kind: 'task', item: `${research ? 'Research: ' : ''}${i.label}`, claim, run: i.run, prompt: i.prompt, estimateId: i.estimateId, estimate: i.estimate });
   } catch (e) { toast(e.message, true); }
   btn.disabled = false;
   btn.textContent = 'Start ›';
@@ -2070,7 +2071,40 @@ async function openStart(kind, d) {
     rules = out.rules;
     if (out.dir) note = `<p class="meta">The repo rules in the prompt (profile file, worktree rule) are filled for <code>${esc(out.dir)}</code>. When you change the folder, the profile file changes with it.</p>`;
   }
-  startForm(startFrom, { kind, item: s.item, claim: s.claim, run: s.run, prompt, deliver: kind === 'deliver' ? f.deliver : null, note, bases: s.bases || null, rules, items: s.items || null });
+  startForm(startFrom, { kind, item: s.item, claim: s.claim, run: s.run, prompt, deliver: kind === 'deliver' ? f.deliver : null, note, bases: s.bases || null, rules, items: s.items || null, estimateId: s.estimateId, estimate: s.estimate });
+}
+
+const estimating = new Set();
+function estimatePreview(f) {
+  const steps = (f.steps || []).filter((s) => s.estimateId);
+  const pending = estimating.has(f.key);
+  showDrawer('Estimate with Codex', `<span>${esc(f.title)}</span>`, `<div class="form" id="estimate-preview">
+    <p class="meta">Review the suggested model and effort for each item. Running the estimate uses Codex and may incur usage charges.</p>
+    <div class="card">${steps.map((s) => `<div class="row"><div class="txt"><b>${esc(s.item || s.label)}</b>
+      ${s.estimate ? `<div>${esc(s.estimate.model)} · ${esc(s.estimate.effort)}${s.estimate.complexity ? ` · ${esc(s.estimate.complexity)}` : ''}</div><div class="meta">${esc(s.estimate.why || '')}</div>` : '<div class="meta">Not estimated yet</div>'}</div></div>`).join('') || '<p class="empty">No estimable items.</p>'}</div>
+    <div class="bar"><button type="button" class="btn primary" data-estimate="batch"${steps.length && !pending ? '' : ' disabled'}>${pending ? 'Estimating…' : 'Run batch estimate'}</button><button type="button" class="btn" id="drawer-close2">Close</button></div></div>`);
+}
+
+async function batchEstimate(btn) {
+  if (btn.disabled) return;
+  const f = current.data;
+  if (estimating.has(f.key)) return;
+  estimating.add(f.key);
+  btn.disabled = true;
+  btn.textContent = 'Estimating…';
+  try {
+    await post('/api/estimate', { key: f.key });
+    if (current.data?.key === f.key) {
+      current.text = null;
+      await load(false);
+    }
+    toast('Estimates updated');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    estimating.delete(f.key);
+    if (!drawer.hidden && document.getElementById('estimate-preview') && current.data?.key === f.key) estimatePreview(current.data);
+  }
 }
 
 // The start form itself. `f` needs key, title, startDirs, runDefault, home_; the feature page and the Tasks page both give them.
@@ -2079,26 +2113,28 @@ function startForm(f, options, drafts = new Map(), selected = null) {
   const { kind, item, claim, prompt, deliver, note = '', bases = null, rules = null, items = null } = options;
   const run = options.run;
   // An empty model or effort inherits the provider's settings (`startRun`: one rule with the server's step list).
-  const { provider, model, effort } = startRun(kind, run, f.runDefault, selected);
+  const { provider, model, effort } = startRun(kind, run, f.runDefault, selected, options.estimate);
   const codex = provider === 'codex';
   // `bases`: `{ <folder>: base }`, the review's base per worktree folder; a change of folder swaps it in the prompt.
   // `rules`: `{ <folder>: { profile, worktree } }`, swapped the same way (`swapRules`: the profile file and the worktree bullet).
   current.start = { key: f.key, item, items, claim, provider, deliver, bases, base: bases?.[f.startDirs[0]] || null, rules, rule: rules?.[f.startDirs[0]] || null };
-  const rd = f.runDefault;
+  const rd = f.runDefault || {};
   const opts = (list, v) => [['', 'your setting'], ...[...new Set([...list, v].filter(Boolean))].map((x) => [x, x])]
     .map(([val, label]) => `<option value="${esc(val)}"${val === v ? ' selected' : ''}>${esc(label)}</option>`).join('');
-  const runHow = kind === 'plan' ? 'A planning session is a talk with you, so it keeps your own model and effort.'
+  const runHow = codex && options.estimate ? 'Codex estimate available. You can change the settings for this session.'
+    : kind === 'plan' ? 'A planning session is a talk with you, so it keeps your own model and effort.'
     : selected && selected !== (run?.provider || 'claude') ? 'Using the selected agent’s defaults for this session.'
     : run ? `Chosen: ${run.how || 'set in the note'}.` : 'The default from workflow.json: this item is not an agent task.';
   showDrawer(codex ? 'Start a Codex session' : 'Start a session', `<span>${esc(f.title)} · ${esc(item)}</span>`, `${codex ? '' : usageWarn()}<div class="form">
-    ${kind === 'ticket' && ['claude', 'codex'].includes(provider) ? `<div><label class="label" for="start-provider">Agent for this session</label>
+    ${['claude', 'codex'].includes(provider) ? `<div><label class="label" for="start-provider">Agent for this session</label>
       <select id="start-provider"><option value="claude"${codex ? '' : ' selected'}>Claude Code</option><option value="codex"${codex ? ' selected' : ''}>Codex</option></select>
-      <p class="meta">Switching keeps separate drafts. The ticket and queue stay unchanged.</p></div>` : ''}
+      <p class="meta">Switching keeps separate drafts for each agent.</p></div>` : ''}
     <div><div class="label">Folder it runs in</div><select id="start-dir">${f.startDirs.map((p) => `<option value="${esc(p)}">${esc(homeShort(p, f.home_))}</option>`).join('')}</select></div>
     <div><div class="label">Name</div><input type="text" id="start-name" value="${esc(`${f.title}: ${item}`.slice(0, 70))}" autocomplete="off"></div>
-    <div class="bar"><div><div class="label">Model</div><select id="start-model">${opts(codex ? [] : rd.models, model)}</select></div>
-      <div><div class="label">Effort</div><select id="start-effort">${opts(codex ? [] : rd.efforts, effort)}</select></div></div>
+    <div class="bar"><div><div class="label">Model</div><select id="start-model">${opts(codex ? [] : rd.models || [], model)}</select></div>
+      <div><div class="label">Effort</div><select id="start-effort">${opts(codex ? [] : rd.efforts || [], effort)}</select></div></div>
     <p class="meta" style="margin-top:-6px">${esc(runHow)}</p>
+    ${codex ? `<p class="meta" id="start-model-status">Loading Codex models…</p>${options.estimateId ? `<div class="card pad"><div id="start-estimate-reason">${estimateReason(options.estimate)}</div><div class="bar"><button type="button" class="btn small" id="start-estimate-save" disabled>Save choice</button><button type="button" class="btn small" id="start-estimate-reset" disabled>Reset choice</button></div></div>` : ''}` : ''}
     <div><div class="label">Prompt</div><textarea id="start-prompt" rows="${kind === 'plan' ? 18 : 9}">${esc(promptFor(provider, prompt))}</textarea></div>
     <div><div class="label">Add to the prompt (optional)</div>
       <textarea id="start-extra" rows="3" placeholder="For example: Use the /code-review skill. Look hardest at src/queue.mjs.">${esc(lastExtra(f.key, kind, provider))}</textarea>
@@ -2112,25 +2148,104 @@ function startForm(f, options, drafts = new Map(), selected = null) {
     <p class="meta"><b>Copy as a terminal command</b> is better when you want to talk right away (planning): paste it in a terminal and the session opens there. <b>Copy prompt</b> copies only the text the session would get: paste it in a session that is already open.</p></div>`);
   current.start.kind = kind;
   const chooser = document.getElementById('start-provider');
+  const field = (id) => document.getElementById('start-' + id);
   if (chooser) {
-    const field = (id) => document.getElementById('start-' + id);
     const draft = drafts.get(provider);
     if (draft) {
-      for (const [id, value] of Object.entries(draft)) field(id).value = value;
+      for (const id of ['dir', 'name', 'prompt', 'extra']) field(id).value = draft[id];
+      for (const id of ['model', 'effort']) field(id).innerHTML = opts(codex ? [] : rd[id === 'model' ? 'models' : 'efforts'] || [], draft[id]);
       current.start.rule = rules?.[draft.dir] || null;
+      current.start.base = bases?.[draft.dir] || null;
+      if (items?.[draft.dir]) current.start.item = items[draft.dir];
+      if (field('merge') && !field('merge').disabled) field('merge').checked = draft.merge;
     }
     chooser.onchange = () => {
       const next = chooser.value;
-      drafts.set(provider, Object.fromEntries(['dir', 'name', 'model', 'effort', 'prompt', 'extra'].map((id) => [id, field(id).value])));
+      drafts.set(provider, { ...Object.fromEntries(['dir', 'name', 'model', 'effort', 'prompt', 'extra'].map((id) => [id, field(id).value])), merge: field('merge')?.checked });
       const dir = field('dir').value, name = field('name').value;
       startForm(f, options, drafts, next);
-      field('name').value = name;
-      field('dir').value = dir;
-      field('dir').dispatchEvent(new Event('change', { bubbles: true }));
+      if (!drafts.has(next)) {
+        field('name').value = name;
+        field('dir').value = dir;
+        field('dir').dispatchEvent(new Event('change', { bubbles: true }));
+      }
       field('provider').focus();
     };
   }
-  if (!selected) loadSkills();
+  if (codex) loadCodexChoices(f, options, opts);
+  else loadSkills();
+}
+
+function estimateReason(estimate) {
+  return estimate ? `<p><b>Codex estimate</b> ${esc(estimate.model)} · ${esc(estimate.effort)}${estimate.complexity ? ` · ${esc(estimate.complexity)}` : ''}</p><p class="meta">${esc(estimate.why || '')}</p>` : '<p class="meta">No estimate saved yet. Run Estimate with Codex from the feature header.</p>';
+}
+
+async function loadCodexChoices(f, options, opts) {
+  const field = (id) => document.getElementById('start-' + id);
+  const model = field('model'), effort = field('effort'), status = field('model-status');
+  const save = field('estimate-save'), reset = field('estimate-reset');
+  const launch = document.querySelector('[data-go=start]'), copy = document.querySelector('[data-copy="1"]');
+  const lock = (on) => { for (const el of [model, effort, launch, copy, save, reset].filter(Boolean)) el.disabled = on; };
+  lock(true);
+  let models;
+  try {
+    const res = await fetch('/api/codex-models');
+    if (!res.ok) throw new Error('Could not load Codex models.');
+    models = await res.json();
+    if (!Array.isArray(models) || !models.length) throw new Error('No Codex models available.');
+  } catch (e) {
+    if (!status.isConnected) return;
+    lock(false);
+    if (save) save.disabled = true;
+    if (reset) reset.disabled = true;
+    status.textContent = `${e.message} You can use the current settings or switch agents to retry.`;
+    return;
+  }
+  if (!status.isConnected) return;
+  const refresh = (m, e) => {
+    const choice = codexChoice(models, m, e);
+    model.innerHTML = opts(models.map((x) => x.model), choice.model);
+    effort.innerHTML = opts(choice.efforts, choice.effort);
+    status.textContent = (m !== choice.model || e !== choice.effort) ? 'Settings adjusted to match the available Codex models and efforts.' : '';
+    return choice;
+  };
+  refresh(model.value, effort.value);
+  model.onchange = () => refresh(model.value, effort.value);
+  lock(false);
+  if (!save) return;
+  const persist = async (choice) => {
+    const chooser = field('provider');
+    lock(true);
+    chooser.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      await post('/api/estimate', { key: f.key, id: options.estimateId, choice });
+      let updated;
+      if (current.data?.key === f.key) {
+        current.text = null;
+        await load(false);
+        if (current.data?.key === f.key) updated = current.data;
+      } else {
+        const res = await fetch(`/api/feature?key=${enc(f.key)}`);
+        if (res.ok) updated = await res.json();
+      }
+      if (!status.isConnected) return;
+      const step = updated?.steps?.find((s) => s.estimateId === options.estimateId);
+      if (!step) throw new Error('Saved, but could not reload the estimate.');
+      options.estimate = step.estimate;
+      options.run = step.run;
+      const next = startRun(options.kind, step.run, f.runDefault, 'codex', step.estimate);
+      refresh(next.model, next.effort);
+      field('estimate-reason').innerHTML = estimateReason(step.estimate);
+      status.textContent = choice ? 'Choice saved.' : 'Choice reset.';
+    } catch (e) { toast(e.message, true); status.textContent = e.message; }
+    finally { lock(false); chooser.disabled = false; }
+  };
+  save.onclick = () => {
+    const choice = codexChoice(models, model.value, effort.value);
+    persist({ model: choice.model || choice.defaultModel, effort: choice.effort || choice.defaultEffort });
+  };
+  reset.onclick = () => persist(null);
 }
 
 // Deliver form: the box "Agent may merge" swaps the merge rule in the prompt. With `[deliver] merge = agent` it is ticked and fixed.
@@ -2147,7 +2262,7 @@ function swapMerge(on) {
 }
 
 // The extra text is kept in this browser per feature and kind of session.
-const extraKey = (key, kind, provider) => `lynceus:extra:${key}:${kind}${kind === 'ticket' && provider === 'codex' ? ':codex' : ''}`;
+const extraKey = (key, kind, provider) => `lynceus:extra:${key}:${kind}${provider === 'codex' ? ':codex' : ''}`;
 function lastExtra(key, kind, provider) { try { return localStorage.getItem(extraKey(key, kind, provider)) || ''; } catch { return ''; } }
 function keepExtra(key, kind, provider, text) { try { text ? localStorage.setItem(extraKey(key, kind, provider), text) : localStorage.removeItem(extraKey(key, kind, provider)); } catch { /* not kept */ } }
 
@@ -2325,6 +2440,10 @@ document.addEventListener('click', (e) => {
     const command = [codex ? 'codex' : 'claude', model && `--model ${q(model)}`, effort && effortFlag, '--', q(prompt)].filter(Boolean).join(' ');
     navigator.clipboard.writeText(`cd ${q(dir)} && ${command}`).then(() => toast('Command copied. Paste it in a terminal.'), () => toast('Could not copy.', true));
   } else if ((el = hit('[data-act]'))) doAct(el);
+  else if ((el = hit('[data-estimate]'))) {
+    if (el.dataset.estimate === 'preview') estimatePreview(current.data);
+    else if (el.dataset.estimate === 'batch') batchEstimate(el);
+  }
   else if ((el = hit('[data-go]'))) goStart();
   else if ((el = hit('[data-start]'))) openStart(el.dataset.start, el.dataset);
   else if ((el = hit('[data-open]'))) post('/api/open', { path: el.dataset.open, how: el.dataset.how }).then(() => toast(el.dataset.how === 'reveal' ? 'Shown in the file manager' : `Opened in ${editorName()}`), (err) => toast(err.message, true));
@@ -2429,23 +2548,44 @@ load(true);
 // ---- Claude usage limits -----------------------------------------------------
 
 let usage = null;
+let usageError = '', usageRefreshing = false;
 const resetText = (m) => !m.resetsAt ? '' : m.key === 'session' ? clock(m.resetsAt) : `${new Date(m.resetsAt).toLocaleDateString('en-GB', { weekday: 'short' })} ${clock(m.resetsAt)}`;
-const meterLevel = (m) => (m.none || m.stale ? 'dim' : m.pct >= 95 ? 'red' : m.pct >= 80 ? 'amber' : '');
+const meterExpired = (m) => m.stale || (m.resetsAt != null && m.resetsAt <= Date.now());
+const meterOld = (m) => m.aged || Date.now() - m.at > 30 * 60_000;
+const meterLevel = (m) => (m.none || meterExpired(m) || meterOld(m) ? 'dim' : m.pct >= 95 ? 'red' : m.pct >= 80 ? 'amber' : '');
+const usageProviders = ['claude', 'codex'];
+const usageProviderName = (key) => key === 'claude' ? 'Claude' : 'Codex';
+const providerUsage = (key) => usage?.providers?.[key] || (key === 'claude' ? usage : null);
+const usageAge = (at) => {
+  if (!at) return 'no data';
+  const minutes = Math.max(0, Math.floor((Date.now() - at) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / 1440)}d ago`;
+};
+const shortSource = (source) => ({ 'status line file': 'status file', 'claude -p "/usage"': '/usage', 'Codex rollout log': 'rollout log' })[source] || source || 'no source';
+const remainingText = (m) => m.none ? 'No data' : meterExpired(m) ? 'Expired' : `${meterOld(m) ? 'Last ' : ''}${m.remainingPct ?? Math.max(0, 100 - m.pct)}%`;
 
-function meterHtml(m) {
-  if (m.none) return `<button type="button" class="ulim dim" data-usage="open" title="No data yet. Click for details."><span>${esc(m.label)}: no data</span></button>`;
-  const text = m.stale ? `${m.label}: reset at ${clock(m.resetsAt)}, no new data yet` : `${m.label} ${m.pct}%${m.resetsAt ? ` · resets ${resetText(m)}` : ''}`;
-  return `<button type="button" class="ulim ${meterLevel(m)}" data-usage="open" title="${esc(`${m.label}: ${m.stale ? 'the window has reset' : m.pct + '% used'}. Data from ${clock(m.at)}, source: ${m.source}. Click for details.`)}"><span>${esc(text)}</span>${m.stale ? '' : `<span class="mbar"><i style="width:${Math.min(100, m.pct)}%"></i></span>`}</button>`;
+function meterHtml(m, label) {
+  return `<span class="usage-window ${meterLevel(m)}"><span class="usage-window-main"><span>${esc(label)}</span> <b>${esc(remainingText(m))}</b></span>
+    <small>${m.resetsAt ? `Reset ${esc(resetText(m))}` : 'Reset unknown'}</small>
+    <small>${m.none ? 'No source' : `${esc(shortSource(m.source))} · ${esc(usageAge(m.at))}`}</small></span>`;
 }
 
 function showUsage() {
   const box = document.getElementById('usage');
-  if (!usage) { box.innerHTML = '<button type="button" class="ulim dim" data-usage="open"><span>Usage: no data</span></button>'; return; }
-  const at = Math.max(0, ...usage.meters.map((m) => m.at || 0));
-  box.innerHTML = usage.meters.map(meterHtml).join('') + (at ? `<span class="usage-at" title="Time of the newest data">data ${clock(at)}</span>` : '');
+  box.innerHTML = usageProviders.map((key) => {
+    const u = providerUsage(key);
+    const find = (name) => u?.meters?.find((m) => m.key === name) || { none: true };
+    return `<button type="button" class="ulim" data-usage="open" title="${usageProviderName(key)} account limits. Click for details."><span class="usage-provider-name">${usageProviderName(key)} <small>remaining</small></span>
+      <span class="usage-windows">${meterHtml(find('session'), '5h')}${meterHtml(find('week'), '7d')}</span></button>`;
+  }).join('');
+  if (usageError) box.title = usageError;
+  else box.removeAttribute('title');
 }
 
-// A box on the start form and the queue page: a spent limit does not stop anything, it only costs money.
+// A box on the start form and the queue page: a spent Claude limit does not stop anything, it only costs money.
 function usageWarn() {
   const full = usage?.full || [];
   if (!full.length) return '';
@@ -2453,27 +2593,78 @@ function usageWarn() {
   return `<div class="card pad amber usage-warn"><span class="badge b-needs-me">! limit used up</span> <b>${esc(full.join(' and '))} at 100%.</b> New sessions now use paid usage credits (${esc(when)}). Nothing is blocked; check <button type="button" class="btn small" data-usage="open">the usage panel</button> first.</div>`;
 }
 
-async function loadUsage() {
-  const next = await fetch('/api/usage').then((r) => r.json()).catch(() => null);
-  const changed = JSON.stringify(next?.meters) !== JSON.stringify(usage?.meters);
+function acceptUsage(next) {
+  const changed = JSON.stringify(next?.meters.map(({ ageMs, aged, ...m }) => m)) !== JSON.stringify(usage?.meters.map(({ ageMs, aged, ...m }) => m));
   usage = next;
+  usageError = '';
   showUsage();
+  renderUsageDrawer();
   if (changed && current.render === queueView && !typing()) paint(true);
 }
 
+async function loadUsage() {
+  try {
+    const res = await fetch('/api/usage');
+    if (!res.ok) throw new Error('Could not read usage data.');
+    acceptUsage(await res.json());
+  } catch {
+    usageError = 'Could not load usage data. Showing the last available result.';
+    showUsage();
+    renderUsageDrawer();
+  }
+}
+
+const usageNumber = (n) => n == null ? 'Unavailable' : n.toLocaleString('en-US');
+function usageStats(stats, key) {
+  if (!stats) return '<p class="meta">Local indexed session statistics are unavailable.</p>';
+  const labels = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheCreate', 'Cache write']];
+  const tokenCell = (token, count) => `<td><span class="num">${usageNumber(token?.total)}</span><small class="meta">${usageNumber(token?.sessions ?? 0)} / ${usageNumber(count)}</small></td>`;
+  return `<h3>Observed local sessions</h3>
+    <p class="meta">Session index · ${esc(usageAge(stats.at))}. Counts in the last 5 hours and 7 days are based on session activity.</p>
+    <div class="usage-counts"><span><b>${usageNumber(stats.sessions)}</b> indexed</span><span><b>${usageNumber(stats.recentSession)}</b> last 5h</span><span><b>${usageNumber(stats.recentWeek)}</b> last 7d</span></div>
+    <table class="ptable usage-tokens"><thead><tr><th>Indexed tokens</th><th>Last 5h</th><th>Last 7d</th><th>All</th></tr></thead><tbody>${labels.map(([field, label]) => `<tr><td>${label}</td>${tokenCell(stats.recentTokens?.session[field], stats.recentSession)}${tokenCell(stats.recentTokens?.week[field], stats.recentWeek)}${tokenCell(stats.tokens[field], stats.sessions)}</tr>`).join('')}</tbody></table>
+    <p class="meta">Whole-session totals for sessions active in each period, including usage outside it. Each cell shows the number of sessions reporting that metric. ${key === 'codex' ? 'Cache reads may be included in input tokens.' : 'Cache tokens are reported separately from input.'}</p>`;
+}
+
+function usageProviderDetails(key) {
+  const u = providerUsage(key);
+  const meters = u?.meters || [{ key: 'session', label: 'Session', none: true }, { key: 'week', label: 'Week', none: true }];
+  return `<section class="usage-details"><h2>${usageProviderName(key)}</h2>
+    <div class="usage-detail-limits">${meters.map((m) => `<div class="usage-detail-limit ${meterLevel(m)}"><div><b>${esc(m.label)}</b> <strong>${esc(remainingText(m))}${m.none || meterExpired(m) ? '' : ' remaining'}</strong></div>
+      <span class="meta">${m.resetsAt ? `Resets ${esc(new Date(m.resetsAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : 'Reset time unavailable'}</span>
+      <span class="meta">${m.none ? 'No data yet' : `${esc(m.source)} · ${esc(usageAge(m.at))}${meterExpired(m) ? ' · awaiting new snapshot' : meterOld(m) ? ' · older snapshot' : ''}`}</span>
+      <span class="meta">Estimated remaining tokens: ${usageNumber(m.estimatedTokensRemaining)}</span></div>`).join('')}</div>
+    ${u?.sources?.map((x) => `<p class="meta"><b>${esc(x.name)}.</b> ${esc(x.note)} ${x.at ? `Last data ${esc(usageAge(x.at))}.` : 'No data yet.'}${x.error ? ` <span class="usage-error">${esc(x.error)}</span>` : ''}</p>`).join('') || ''}
+    ${usageStats(u?.stats, key)}
+    <p class="meta">${esc(u?.estimateNote || 'Token quota estimates are unavailable.')}</p>
+    ${key === 'claude' ? '<p class="meta">Usage credits (money spent) are not shown here. Run <code>/usage</code> in Claude Code to see them. At 100% used, new Claude sessions use paid usage credits.</p>' : ''}
+  </section>`;
+}
+
+function renderUsageDrawer() {
+  if (drawer.hidden || document.getElementById('drawer-title').textContent !== 'Provider usage limits') return;
+  const refreshing = usageRefreshing || usage?.refreshing || usage?.index?.refreshing;
+  const button = document.getElementById('usage-refresh');
+  button.disabled = !!refreshing;
+  button.textContent = refreshing ? 'Refreshing…' : 'Refresh';
+  document.getElementById('drawer-body').innerHTML = `${usageError ? `<p class="usage-error" role="status">${esc(usageError)}</p>` : ''}${usageWarn()}${usageProviders.map(usageProviderDetails).join('')}`;
+}
+
+async function refreshUsagePanel() {
+  if (usageRefreshing) return;
+  usageRefreshing = true;
+  renderUsageDrawer();
+  try { acceptUsage(await post('/api/usage', { refresh: true })); }
+  catch { usageError = 'Usage refresh failed. Showing the last available result.'; }
+  finally { usageRefreshing = false; showUsage(); renderUsageDrawer(); }
+}
+
 function usagePanel() {
-  const rows = (u) => `<table class="ptable"><tr><th>Limit</th><th>Used</th><th>Resets</th><th>Data from</th></tr>${u.meters.map((m) => m.none
-    ? `<tr><td>${esc(m.label)}</td><td colspan="3" class="meta">no data</td></tr>`
-    : `<tr><td>${esc(m.label)}</td><td>${m.stale ? 'reset, no new data yet' : m.pct + '%'}</td><td>${m.resetsAt ? esc(`${new Date(m.resetsAt).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${clock(m.resetsAt)}`) : '–'}</td><td>${clock(m.at)} <span class="meta">${esc(m.source)}</span></td></tr>`).join('')}</table>
-    ${u.sources.map((x) => `<p class="meta"><b>${esc(x.name)}:</b> ${esc(x.note)} ${x.at ? `Last data ${clock(x.at)}.` : 'No data yet.'}${x.error ? ` <span style="color:var(--red)">Last error: ${esc(x.error)}</span>` : ''}</p>`).join('')}
-    <p class="meta">Usage credits (money spent) are not shown here. Run <code>/usage</code> in Claude Code to see them.</p>
-    <p class="meta">Amber from 80%, red from 95%. At 100%, new sessions use paid usage credits; this tool still starts them.</p>`;
-  showDrawer('Claude usage limits', '<span>session = 5 hours · week = 7 days</span>', usage ? usageWarn() + rows(usage) : '<p class="meta">No data yet.</p>');
-  // Opening the panel asks for fresh numbers (at most once in 30 s).
-  post('/api/usage', { refresh: true }).then((u) => {
-    usage = u; showUsage();
-    if (!drawer.hidden && document.getElementById('drawer-title').textContent === 'Claude usage limits') document.getElementById('drawer-body').innerHTML = usageWarn() + rows(u);
-  }, () => {});
+  showDrawer('Provider usage limits', '<span>Account usage remaining</span><button type="button" class="btn small" id="usage-refresh">Refresh</button>', '');
+  document.getElementById('usage-refresh').addEventListener('click', refreshUsagePanel);
+  renderUsageDrawer();
+  // Opening the panel requests fresh numbers, using the same throttled cache as Refresh.
+  refreshUsagePanel();
 }
 
 // ---- live updates ------------------------------------------------------------
