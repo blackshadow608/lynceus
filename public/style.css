@@ -1,5 +1,5 @@
-/* Layout: one 980px column. Anything you can click looks like a button or a row with an arrow.
-   Colour boxes carry meaning: blue box = next step, amber box = needs you, green = done, red = stalled.
+/* Shared styles for all routes. Anything you can click looks like a button or a row with an arrow.
+   Colour boxes carry meaning: violet box = next step, amber box = needs you, green = done, red = stalled.
    Text levels: 27/650 title · 16/650 section · 14 body · 12 grey detail · 11 capital label.
    Surfaces, darkest to lightest in dark mode: page → surface (cards) → raised (buttons, active tab).
    Shared language, tokens and contrast checks: docs/design.md. */
@@ -9,7 +9,7 @@
   --line: #e2e1ee; --line-strong: #c7c6da; --wash: rgba(20, 28, 45, 0.05); --track: #e2e1ee;
   --blue: #6653d9; --on-blue: #ffffff; --link: #4f3dbd; --blue-bg: #ece8fb;
   --amber: #f5ac0f; --on-amber: #1a1406; --amber-bg: #fff5da;
-  --good: #108a2a; --good-bg: #e3f4e6; --red: #d33a3b; --grey-bg: #ecebf3;
+  --good: #10782a; --good-bg: #e3f4e6; --red: #b82532; --grey-bg: #ecebf3;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05); --scrim: rgba(15, 20, 30, 0.28);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -21,7 +21,7 @@
     --line: #272c38; --line-strong: #3a4150; --wash: rgba(255, 255, 255, 0.045); --track: #2b303c;
     --blue: #6653d9; --on-blue: #ffffff; --link: #a99aff; --blue-bg: #1d1838;
     --amber: #f5b42a; --on-amber: #1a1406; --amber-bg: #2b2210;
-    --good: #4fc45f; --good-bg: #13291a; --red: #f06a6b; --grey-bg: #1d2129;
+    --good: #4fc45f; --good-bg: #13291a; --red: #ff8285; --grey-bg: #1d2129;
     --shadow: none; --scrim: rgba(0, 0, 0, 0.5);
   }
 }
@@ -45,7 +45,7 @@ input[type=search]:focus { border-color: var(--blue); outline: none; box-shadow:
 input[type=checkbox] { accent-color: var(--blue); width: 15px; height: 15px; margin: 0; }
 label:has(> input[type=checkbox]) { display: inline-flex; align-items: center; gap: 7px; color: var(--meta); font-size: 13px; cursor: pointer; }
 label:has(> input[type=checkbox]):hover { color: var(--ink); }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 ::selection { background: color-mix(in srgb, var(--blue) 35%, transparent); }
 
 /* buttons */
@@ -99,8 +99,8 @@ section { margin-top: 30px; }
 
 /* cards and clickable rows */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
-.card.pad { padding: 14px 18px; }
-/* Tinted card with a stripe on the left: blue = next step, amber = needs you. */
+.card.pad { padding: 16px; }
+/* Tinted card with a stripe on the left: violet = next step, amber = needs you. */
 .card.blue { background: color-mix(in srgb, var(--blue) 9%, var(--surface)); border-color: color-mix(in srgb, var(--blue) 35%, var(--line)); box-shadow: inset 3px 0 0 var(--blue); }
 .card.amber { background: color-mix(in srgb, var(--amber) 7%, var(--surface)); border-color: color-mix(in srgb, var(--amber) 35%, var(--line)); box-shadow: inset 3px 0 0 var(--amber); }
 .card.red { background: color-mix(in srgb, var(--red) 7%, var(--surface)); border-color: color-mix(in srgb, var(--red) 35%, var(--line)); box-shadow: inset 3px 0 0 var(--red); }
@@ -303,7 +303,7 @@ body:has(#drawer:not([hidden]))::after { content: ""; position: fixed; inset: 0;
 }
 
 /* forms and feedback */
-.form { display: grid; gap: 10px; }
+.form { display: grid; gap: 12px; }
 /* "Check with AI": the input and its button on one line. */
 .bar.ai-in { flex-wrap: nowrap; }
 .form > #ai-out, .form > div:has(> .ai-in), #ai-out .form > * { min-width: 0; }
