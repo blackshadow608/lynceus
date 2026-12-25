@@ -117,3 +117,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   console.log(JSON.stringify(check));
   process.exitCode = check.status === 'passed' ? 0 : 1;
 }
+
+export function matchesOrigin(url, repo) {
+  return ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/'].some(prefix =>
+    url === prefix + repo || url === prefix + repo + '.git');
+}

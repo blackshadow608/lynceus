@@ -47,7 +47,8 @@ for (const s of runs) {
 const save = () => writeRuns(FILE, runs);
 const runOf = (scope) => runs.find((r) => r.scope === scope);
 // Several ticks may not work on one run at once.
-const busy = new WeakSet();
+const busy = new Set();
+export const queueBusy = () => busy.size > 0;
 
 const say = (s, text, sessionId) => { s.log.unshift({ ts: new Date().toISOString(), text, sessionId: sessionId || null }); s.log.length = Math.min(s.log.length, 200); save(); notify(); };
 if (runs.length) save();
@@ -269,11 +270,13 @@ async function startNext(s) {
   // the folder counts as working for as long as it runs anything, even when it will not write
   // a file. Any other session still holds the lock.
   const others = (await busyIn(await sessions(), item.dir)).filter((name) => !s.ignored.includes(name));
+  if (s.status !== 'running') return;
   if (others.length) return wait(s, `Waiting: another session is working in ${item.dir} (${others.join(', ')}).`);
   const repo = await repoState(item.dir);
   if (repo.dirty.length) return stop(s, 'paused', `Not started: ${item.dir} has ${repo.dirty.length} uncommitted change${repo.dirty.length === 1 ? '' : 's'} (${repo.dirty.slice(0, 3).map((l) => l.slice(3)).join(', ')}). Commit or discard them, so the item starts from a clean state.`);
   let workBranch = repo.git ? await currentBranch(item.dir) : null;
   if (repo.git && !workBranch) return stop(s, 'paused', `Not started: ${item.dir} is on no branch. Check out a work branch first.`);
+  if (s.status !== 'running') return;
   if (DEFAULT_BRANCHES.includes(workBranch)) {
     const name = branchName(config.branchPrefix, `queue-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`);
     const made = await run('git', ['checkout', '-b', name], item.dir);
@@ -287,6 +290,7 @@ async function startNext(s) {
     const claim = item.kind !== 'ticket' && item.kind !== 'batch' && !research ? { file: item.doc, line: item.line } : null;
     // A pick that is not there yet is made now; a failed pick falls back to the default.
     const run = await runNow(item.runInput);
+    if (s.status !== 'running') return;
     const name = research ? researchItem(item.label) : item.label;
     const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, model: run.model, effort: run.effort }, { fromQueue: true });
     s.waiting = null;
@@ -530,6 +534,7 @@ export async function queueView(scope) {
 export async function queueOp({ op, count, scope, branch }, { mcp = false } = {}) {
   if (!scope || scope === 'all') throw new Error('A queue runs one project. Choose it on the AI tasks page.');
   if (op === 'start') {
+    if (busy.has(runOf(scope))) throw new Error('The previous queue operation is finishing.');
     if (runOf(scope) && isActive(runOf(scope))) throw new Error('A queue is already running for this project. Stop it first.');
     const { title, items } = itemsOf(scope);
     const first = items.find((i) => i.ready);

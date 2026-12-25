@@ -1,3 +1,4 @@
+import { assertIdleRuns } from './drain.mjs';
 import { codexRequest, codexRespond, codexModels } from './codex-runtime.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -6,14 +7,14 @@ import path from 'node:path';
 import { config, ROOT } from './config.mjs';
 import { setBootCommit } from './stable-monitor.mjs';
 import { codexLives } from './codex-runtime.mjs';
-import { claudeIdle } from './live.mjs';
+import { claudeIdle, agentByPrefix } from './live.mjs';
 import { listPlugins, runningNow } from './plugins.mjs';
 import { ingest, archive, allRuns, allSessions } from './store.mjs';
 import { board, feature, agents, steps, session, sessions, openPath, startSession, taskGroups, writeMovedStages, skillsFor, tasksPage, taskStart } from './model.mjs';
 import { readDoc } from './vault.mjs';
 import { Conflict } from './write.mjs';
 import { actOnNote } from './actnote.mjs';
-import { queueView, queueOp, runInfo, plansOf, planFor, folderUsers } from './queue.mjs';
+import { queueView, queueOp, queueBusy, runInfo, plansOf, planFor, folderUsers } from './queue.mjs';
 import { subscribe, takeStale, notify, onNotesChanged } from './events.mjs';
 import { onFacts } from './stagegit.mjs';
 import { planPrompt } from './brief.mjs';
@@ -140,15 +141,8 @@ async function drainForUpdate({ op, token } = {}) {
     if (!await claudeIdle()) throw new Error('Claude is busy or its state is unknown');
     const history = new Map(allSessions().map(s => [s.id, s.codexTurn]));
     const owners = new Map(codexLives().map(s => [s.id, s]));
-    for (const run of Object.values(allRuns())) {
-      if (run.provider !== 'codex') continue;
-      const live = owners.get(run.session_id);
-      if (live?.agent === 'stopped') continue;
-      const last = history.get(run.session_id);
-      if ((live && live.agent !== 'unknown') || !last || !last.status || last.status === 'unknown' ||
-          (run.turn_id && last.id !== run.turn_id)) throw new Error('Codex is busy or its state is unknown');
-    }
-    if (runInfo().length || pendingCalls() || listPlugins().some(p => runningNow(p.name)) ||
+    assertIdleRuns(Object.values(allRuns()), owners, history, agentByPrefix);
+    if (queueBusy() || runInfo().length || pendingCalls() || listPlugins().some(p => runningNow(p.name)) ||
         [...owners.values()].some(s => s.agent === 'working' || s.agent === 'waiting'))
       throw new Error('Work is still active');
     drain.checking = false;

@@ -208,12 +208,22 @@ test('installs only the exact published SHA, records proof and repeats without c
   assert.match(r.before.configSha256, /^[0-9a-f]{64}$/);
   assert.match(r.before.markdownSha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(r.before, r.after);
+  f.io.verifyMac = () => { throw Error('Must not create a post-install receipt'); };
+  f.origin = 'ssh://git@github.com/' + repo + '.git';
   const again = await f.install(args.slice(0, 4));
   assert.equal(again.action, 'unchanged', JSON.stringify(again));
   assert.equal(again.key, key);
   assert.equal(again.smoke, true);
   assert.equal(f.actions.length, 4);
   assert.equal(f.drains.length, 1);
+});
+
+test('an installed revision cannot mint a missing pre-install receipt', async t => {
+  const f = fixture(t);
+  f.head = sha;
+  const r = await f.install();
+  assert.match(JSON.stringify(r), /Missing pre-install macOS verification/);
+  assert.deepEqual(f.actions, []);
 });
 
 test('dry-run verifies ancestry in temporary objects and produces no installation evidence', async t => {

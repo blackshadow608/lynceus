@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { verifyMac, macFile } from '../src/mac-verification.mjs';
-import { verifyCI } from '../src/release-ci.mjs';
+import { verifyCI, matchesOrigin } from '../src/release-ci.mjs';
 
 const check = (ok, message) => { if (!ok) throw Error(message); };
 const full = /^[0-9a-f]{40}$/;
@@ -62,8 +62,7 @@ function checkout(io, { repo, tag, sha, dryRun }) {
   }
   function origin() {
     const url = git('remote', 'get-url', '--all', 'origin');
-    check(['https://github.com/', 'git@github.com:', 'ssh://git@github.com/'].some(prefix =>
-      url === prefix + repo || url === prefix + repo + '.git'), 'Origin does not match the requested GitHub repository');
+    check(matchesOrigin(url, repo), 'Origin does not match the requested GitHub repository');
   }
   origin();
   const original = head();
@@ -347,15 +346,22 @@ async function install(io, report) {
   'Missing CI evidence');
   const tip = git.prepare();
   if (!dryRun) {
-    // The Mac suite runs before any stop, even when the candidate is already installed.
-    report.mac = await io.verifyMac(io.root, sha);
+    const proof = macFile(config.data, sha);
+    if (original === sha) {
+      check(fs.existsSync(proof), 'Missing pre-install macOS verification');
+      report.mac = JSON.parse(fs.readFileSync(proof, 'utf8'));
+      check(report.mac?.repo === repo && report.mac.tag === tag, 'Wrong pre-install macOS verification');
+    } else {
+      report.mac = await io.verifyMac(io.root, sha);
+    }
     check(report.mac?.sha === sha && report.mac.platform === 'darwin' && report.mac.status === 'passed' &&
       Date.parse(report.mac.at) <= Date.now(), 'Missing macOS verification for this SHA');
-    const proof = macFile(config.data, sha);
-    fs.mkdirSync(path.dirname(proof), { recursive:true });
-    const temp = proof + '.' + process.pid;
-    fs.writeFileSync(temp, JSON.stringify({ ...report.mac, repo, tag }), { mode:0o600, flag:'wx' });
-    fs.renameSync(temp, proof);
+    if (original !== sha) {
+      fs.mkdirSync(path.dirname(proof), { recursive:true });
+      const temp = proof + '.' + process.pid;
+      fs.writeFileSync(temp, JSON.stringify({ ...report.mac, repo, tag }), { mode:0o600, flag:'wx' });
+      fs.renameSync(temp, proof);
+    }
     const latest = await io.verifyCI({repo, tag, sha});
     check(latest.status === 'passed' && latest.runs?.[0]?.id === ci.runs[0].id &&
       latest.runs[0].attempt === ci.runs[0].attempt, 'CI changed during local verification');

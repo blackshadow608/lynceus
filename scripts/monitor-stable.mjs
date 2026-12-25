@@ -4,7 +4,7 @@ import { macFile } from '../src/mac-verification.mjs';
 import { execFileSync } from 'node:child_process';
 import { config, ROOT } from '../src/config.mjs';
 import { saveReceipt } from '../src/stable-monitor.mjs';
-import { verifyCI } from '../src/release-ci.mjs';
+import { verifyCI, matchesOrigin } from '../src/release-ci.mjs';
 
 const [repo, tag, sha, key, ...extra] = process.argv.slice(2);
 if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !/^v\d+\.\d+\.\d+$/.test(tag || '') ||
@@ -21,8 +21,8 @@ const record = (data) => {
   console.log(JSON.stringify(result));
 };
 try {
-  const origin = git('remote', 'get-url', 'origin');
-  if (!['https://github.com/', 'git@github.com:'].some(prefix => origin.replace(/\.git$/, '') === prefix + repo))
+  const origin = git('remote', 'get-url', '--all', 'origin');
+  if (!matchesOrigin(origin, repo))
     throw Error('Stable origin does not match the requested repository');
   const ci = await verifyCI({repo, tag, sha});
   if (ci.status !== 'passed') {
