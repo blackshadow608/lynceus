@@ -1481,7 +1481,7 @@ function pluginListView(d) {
     const next = pluginNext(p);
     return `<a class="row click" href="#/plugins/${enc(p.name)}" title="${esc(why || p.title)}"><span class="badge ${cls}">${esc(word)}</span><span class="txt one">${esc(p.title)}</span>${p.unseen ? unseenDot : ''}${next ? `<span class="meta">${esc(next)}</span>` : ''}${p.state === 'broken' ? '' : `<span class="meta">${p.open} to do</span>`}</a>${why ? `<div class="plugin-why${bad ? ' bad' : ''}">${esc(why)}</div>` : ''}`;
   };
-  return `<section>${head('Plugins', d.plugins.length, `<a class="btn small" href="#/plugins/manage">Manage ›</a>${notifyButton()}`)}${d.plugins.length ? `<div class="card">${d.plugins.map(row).join('')}</div>` : '<p class="empty">No plugins.</p>'}</section>`;
+  return `<section>${head('Plugins', d.plugins.length, `<a class="btn small" href="#/manage-plugins">Manage ›</a>${notifyButton()}`)}${d.plugins.length ? `<div class="card">${d.plugins.map(row).join('')}</div>` : '<p class="empty">No plugins.</p>'}</section>`;
 }
 
 // ---- manage plugins on the board (install, enable, disable, remove; docs/plugins.md) -------------------------------
@@ -1524,7 +1524,7 @@ function pmManagedRow(p) {
     const enableKey = `enable:${p.name}:${p.sourceSignature}`, removeKey = `remove:${p.name}`;
     if (pm.confirm === enableKey) {
       action = `<label class="meta"><input type="checkbox" data-pm-trust${pm.trustAck ? ' checked' : ''}> I trust its command${p.custom ? ' and its custom page' : ''} completely</label>
-        <button type="button" class="btn small" data-pm-do="enable" data-pm-name="${esc(p.name)}"${pm.busy || !pm.trustAck ? ' disabled' : ''}>Really enable?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;
+        <button type="button" class="btn small" data-pm-do="enable" data-pm-sig="${esc(p.sourceSignature)}" data-pm-name="${esc(p.name)}"${pm.busy || !pm.trustAck ? ' disabled' : ''}>Really enable?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;
     } else if (pm.confirm === removeKey) {
       action = `<button type="button" class="btn small" data-pm-do="remove" data-pm-name="${esc(p.name)}"${pm.busy ? ' disabled' : ''}>Really remove?</button><button type="button" class="btn small" data-pm-cancel>No</button>`;
     } else {
@@ -1672,14 +1672,13 @@ function notifyChange(p) {
   n.onclick = () => { window.focus(); location.hash = `#/plugins/${enc(p.name)}`; n.close(); };
 }
 
-// The "Plugins" item shows only when the tool has a plugin; its green dot stays while a plugin has an unseen change. A new
+// The Plugins link is always available to install a first plugin. Its green dot stays while a plugin has an unseen change. A new
 // `changedAt` since this tab last looked shows one browser notification (the `tag` is the plugin name, so tabs share it).
 async function loadPluginsNav() {
   try {
     const res = await fetch('/api/plugins');
     const { plugins } = await res.json();
     if (!res.ok || !Array.isArray(plugins)) return;
-    document.getElementById('nav-plugins').hidden = !plugins.length;
     document.getElementById('plugins-dot').hidden = !plugins.some((p) => p.unseen);
     const known = pluginChanges || new Map();
     for (const p of plugins) {
@@ -1716,7 +1715,7 @@ function parseRoute() {
   const scope = params.get('scope');
   if (pathPart === '/queue' && scope && scope !== 'all') return { nav: 'queue', url: `/api/queue?scope=${enc(scope)}`, render: queueView, live: true };
   if (pathPart === '/plugins') return { nav: 'plugins', url: '/api/plugins', render: pluginListView, live: true };
-  if (pathPart === '/plugins/manage') return { nav: 'plugins', url: '/api/plugin-manager', render: pluginManagerView, live: true };
+  if (pathPart === '/manage-plugins') return { nav: 'plugins', url: '/api/plugin-manager', render: pluginManagerView, live: true };
   if (pathPart.startsWith('/plugins/')) { let name = pathPart.slice(9); try { name = decodeURIComponent(name); } catch { /* a bad %-escape: the server says not found */ } return { nav: 'plugins', url: `/api/plugin?name=${enc(name)}`, render: pluginPageView, live: true, pluginPage: name }; }
   if (pathPart === '/rules') return { nav: 'rules', url: '/api/rules', render: rulesView, live: false };
   if (pathPart === '/board-tasks') return { nav: 'tasks', url: '/api/board-tasks', render: boardTasksView, live: true };
@@ -2668,7 +2667,7 @@ document.addEventListener('click', (e) => {
   else if (hit('[data-pm-cancel]')) { pm.confirm = null; pm.trustAck = false; paint(true); }
   else if ((el = hit('[data-pm-do]')) && !el.disabled) {
     const name = el.dataset.pmName, action = el.dataset.pmDo;
-    pmAction(action, name, action === 'install' ? { signature: el.dataset.pmSig } : action === 'enable' ? { trustAck: pm.trustAck } : {});
+    pmAction(action, name, action === 'install' ? { signature: el.dataset.pmSig } : action === 'enable' ? { trustAck: pm.trustAck, signature: el.dataset.pmSig } : {});
   }
   else if ((el = hit('[data-doc]'))) openDoc(el.dataset.doc);
   else if (e.target.id === 'drawer-close' || e.target.id === 'drawer-close2' || (!drawer.hidden && !hit('#drawer') && document.contains(e.target))) drawer.hidden = true;
@@ -2716,6 +2715,7 @@ document.addEventListener('keydown', (e) => {
 // controls from the previous route under the newly selected tab.
 async function navigate() {
   drawer.hidden = true;
+  pm.confirm = null; pm.trustAck = false;
   const route = location.hash;
   app.setAttribute('aria-busy', 'true');
   app.innerHTML = '<p class="empty" role="status">Loading…</p>';

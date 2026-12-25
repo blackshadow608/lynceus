@@ -154,7 +154,12 @@ export function unmanagedActive() {
   return names.filter((n) => !ownsActive(n)).sort();
 }
 
-export const managerView = () => ({ staged: stagedNames().map(previewCandidate), managed: managedList(), unmanaged: unmanagedActive() });
+export function managerView() {
+  const managed = managedList();
+  const installed = new Set(managed.map(p => p.name));
+  const staged = stagedNames().filter(name => !installed.has(name)).map(previewCandidate);
+  return { staged, managed, unmanaged: unmanagedActive() };
+}
 
 // ---- atomic placement --------------------------------------------------------------------------------------
 
@@ -212,12 +217,13 @@ export function install(name, { signature, confirm } = {}) {
 // `trustAck`, when it is already installed under a different, unmanaged folder of the same name, or when the managed
 // copy itself no longer validates (its folder was edited by hand after install). Enabling an already-enabled plugin is a
 // no-op success.
-export function enable(name, { trustAck, confirm } = {}) {
+export function enable(name, { trustAck, confirm, signature } = {}) {
   validName(name);
   ensureConfirm(confirm);
   if (trustAck !== true) throw new Error('Acknowledge full trust for its command and any custom page before you enable it.');
   const meta = readManageMeta(name);
   if (!meta) throw new Error(`"${name}" is not installed by the manager.`);
+  if (signature !== undefined && signature !== meta.sourceSignature) throw Error('Installed plugin changed. Review it again.');
   // Already enabled: a no-op success, checked before validation runs again — the managed copy's note would otherwise
   // "clash" with the active copy of the very same plugin, which is not a clash with itself (`checkPlugin` only knows
   // folders, and the active and managed copies are never the same folder by design).

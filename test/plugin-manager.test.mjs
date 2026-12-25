@@ -233,7 +233,7 @@ test('managerView aggregates staged, managed and unmanaged plugins together', ()
   pm.install('demo', { signature: preview.signature, confirm: true });
   candidate('fresh');
   const view = pm.managerView();
-  assert.deepEqual(view.staged.map((s) => s.name).sort(), ['demo', 'fresh']);
+  assert.deepEqual(view.staged.map((s) => s.name), ['fresh']);
   assert.deepEqual(view.managed.map((m) => m.name), ['demo']);
   assert.equal(view.managed[0].enabled, false);
   assert.deepEqual(view.unmanaged, ['hand']);
