@@ -219,10 +219,10 @@ function boardRow(f) {
   const at = f.stages.findIndex((s) => s.state === 'current');
   const pos = at < 0 ? f.stages.length : at + 1;
   const n = f.nextStep;
-  const nextLine = f.closed ? '' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
+  const nextLine = f.closed ? '' : f.failedChecks ? '<span class="next-word failed">Review failed checks</span>' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
     : p.total && p.done === p.total ? '<span class="next-word done">All done</span>' : '';
   return `<a class="frow" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
-      data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
+      data-failed="${!f.closed && f.failedChecks ? 1 : 0}" data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
     <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks, f.passedCheck)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
       ${nextLine ? `<div class="meta one">${nextLine}</div>` : ''}${!f.closed && f.agents?.working ? stepLine(f.doing, f.doing?.id) : ''}</span>
     <span>${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.closed ? 'Closed' : f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
@@ -238,7 +238,7 @@ function boardView(b) {
   // One row per feature: its name, how many items wait, and the first one.
   const needs = b.needs.map((f) => `<a class="row" href="#/f/${enc(f.key)}?tab=work"><span class="need-name one"><b>${esc(f.title)}</b></span>${count(f.items.length)}
     <span class="txt one">${esc(plain(f.items[0].text))}${f.items.length > 1 ? ` <span class="meta">+ ${f.items.length - 1} more</span>` : ''}</span></a>`).join('');
-  const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['active', 'Active features', b.features.filter((f) => f.active).length],
+  const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['failed', 'Failed checks', b.features.filter((f) => !f.closed && f.failedChecks).length], ['active', 'Active features', b.features.filter((f) => f.active).length],
     ['new', 'Changed', b.features.filter((f) => f.unseen).length], ['stalled', 'Stalled', b.features.filter((f) => f.stalled).length]];
   const live = b.features.filter((f) => !f.closed && !f.finished), closed = b.features.filter((f) => f.closed || f.finished);
   // Only a closed feature leaves the lists. One with all tasks done still has stages to go
@@ -250,7 +250,7 @@ function boardView(b) {
   return `<div class="bar"><h1>Board</h1><span class="spacer"></span><span class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</span></div>
   ${setup}
   ${total ? `<section>${head('<span class="badge b-needs-me">!</span> Needs you', total)}<div class="card amber">${needs}</div></section>` : ''}
-  <section>${head('Features', '', `${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}<input type="search" id="filter" placeholder="Filter by name (press /)" autocomplete="off">`)}
+  <section>${head('Features', '', `${current.addingFeature ? '' : '<button type="button" class="btn small primary" data-form="feature">New feature ›</button>'}<input type="search" id="filter" aria-label="Filter features" placeholder="Filter by name (press /)" autocomplete="off">`)}
   ${current.addingFeature ? `<div class="card pad form" style="margin-bottom:16px"><div class="label">New feature</div>
     <div class="two"><div><div class="label">Repo it belongs to</div><select id="nf-repo">${b.repoNames.map((r) => `<option>${esc(r)}</option>`).join('')}<option value="">Another repo…</option></select>
         <input type="text" id="nf-repo-other" placeholder="Folder name under ~/projects" autocomplete="off" hidden style="margin-top:8px"></div>
@@ -261,7 +261,7 @@ function boardView(b) {
     <div class="bar"><button type="button" class="btn primary" data-newfeature="1">Create the feature</button><button type="button" class="btn" data-form="">Cancel</button></div>
     <p class="meta">This writes one plan note, <code>Plans/&lt;repo&gt;/&lt;name&gt;.md</code>, with a "Kind: feature" line; its stage is worked out from the notes and files. The feature then opens; start a planning session there. <code>/to-spec</code> and <code>/to-tickets</code> later add its spec and tickets.</p>
     <p class="meta" id="nf-wt">${newFeatureWorktreeLine(b)}</p></div>` : ''}
-  <div class="bar">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}">${label} ${count(n)}</button>`).join('')}</div>
+  <div class="bar">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}" aria-pressed="${current.chip === id}">${label} ${count(n)}</button>`).join('')}</div>
   ${noFeatures}${block('Moved in the last 2 weeks', recent)}${block('Quiet for 2 weeks or more', quiet)}
   ${closed.length ? `<div data-wrap style="margin-top:16px">${more('closed', `Done and closed ${count(closed.length)}`, `<div class="card">${closed.map(boardRow).join('')}</div>`)}</div>` : ''}
   ${b.planFiles.length ? `<div style="margin-top:16px">${more('plan-files', `${plural(b.planFiles.length, 'single plan file')}`, `<div class="card">${b.planFiles.map(boardRow).join('')}</div>`)}</div>` : ''}
@@ -596,13 +596,16 @@ function noteCard(f, key, label, value, cls) {
 // The stage now, and the one after it.
 const stageNow = (f) => f.stages.findIndex((s) => s.state === 'current');
 
-// "Move to Review ›": writes the Stage line. Blue when the work of the stage now looks finished.
+// "Move to Review ›": writes the Stage line. Blue when the work of the stage now looks finished, unless a check
+// has failed: the failed-check card above already claims the one blocking action, so this stays a plain button.
 function nextStageButton(f) {
   const i = stageNow(f), next = f.stages[i + 1];
   if (!f.home || i < 0 || !next) return '';
   const p = f.progress;
   const finished = f.stages[i].id !== 'build' || (p.total > 0 && p.done === p.total);
-  return `<button type="button" class="btn small${finished ? ' primary' : ''}" data-act="key" data-key="Stage" data-value="${esc(next.label)}" title="${finished ? '' : `${p.total - p.done} of ${p.total} ${p.unit} are still open. `}Writes **Stage:** ${esc(next.label)} into the home note.">Move to ${esc(next.label)} ›</button>`;
+  const blocked = f.failed.length > 0;
+  const hint = `${finished ? '' : `${p.total - p.done} of ${p.total} ${p.unit} are still open. `}${blocked ? 'A check failed above: resolve it first. ' : ''}`;
+  return `<button type="button" class="btn small${finished && !blocked ? ' primary' : ''}" data-act="key" data-key="Stage" data-value="${esc(next.label)}" title="${esc(hint)}Writes **Stage:** ${esc(next.label)} into the home note.">Move to ${esc(next.label)} ›</button>`;
 }
 
 // One step of the server's step list (`steps` of GET /api/feature, src/steps.mjs): the page draws a step button only when
@@ -742,7 +745,7 @@ function driverBox(f) {
   if (!d) return '';
   const [card, cls, word] = DRIVER[d.agent] || ['', 'b-blocked', 'ended'];
   const args = d.last.args && d.last.args !== '{}' ? ` ${d.last.args}` : '';
-  return `<div class="card pad ${card}" style="margin-top:12px"><a class="row" href="#/s/${esc(d.id)}" title="The session that runs the steps of this feature through the MCP tools. Click to open it."><span class="txt one"><b>Driver</b> ${esc(plain(d.name))} · last call: do ${esc(d.last.step)}${esc(args)}</span><span class="badge ${cls}">${word}</span><span class="meta num">${ago(d.last.ts)}</span><span class="meta">›</span></a></div>`;
+  return `<div class="card pad ${card}" style="margin-top:12px"><a class="row" href="#/s/${esc(d.id)}" title="The session that runs the steps of this feature through the MCP tools. Click to open it."><span class="txt one"><b>Driver</b> ${esc(plain(d.name))} · last call: do ${esc(d.last.step)}${esc(args)}</span><span class="badge ${cls}">${word}</span><span class="meta num">${ago(d.last.ts)}</span></a></div>`;
 }
 
 function featureView(f) {
@@ -756,12 +759,23 @@ function featureView(f) {
   const obsidian = f.home && !f.homeMissing ? `obsidian://open?vault=${enc(f.vaultName)}&file=${enc(f.home.replace(/\.md$/, ''))}` : null;
   const p = f.progress;
   const stageTip = (s) => (s.tab ? `Open ${s.tab === 'plan' ? 'the plan' : s.tab === 'review' ? 'the review rounds' : s.view === 'all' ? 'all tickets and tasks' : 'the open work and its sessions'}` : s.files.length === 1 ? 'Open ' + docName(s.files[0], f.folder) : 'Show what this stage needs');
-  return `<div class="bar"><a class="btn small" href="#/">‹ Board</a><span class="meta">${esc(f.repo)}</span><span class="spacer"></span>
-    ${f.closed ? '' : `<button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>
-    ${stageStartButton(f)}${deliverButton(f)}${monitorButton(f)}${offered(f, 'plan') ? `<button type="button" class="btn small${stageStartButton(f) || offered(f, 'deliver') || offered(f, 'monitor') ? '' : ' primary'}" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>` : ''}`}
-    ${obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : ''}
-    ${f.worktree && (!f.closed || offered(f, 'worktree_remove')) ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : ''}
-    ${f.home && f.closed ? '<button type="button" class="btn small" data-act="key" data-key="Closed" data-value="" title="Removes the Closed line from the home note">Reopen</button>' : offered(f, 'close') ? '<button type="button" class="btn small" data-stage="_close">Close feature</button>' : ''}</div>
+  // One prominent action (the stage's own session, deliver, monitor, or a fresh plan) stands alone in the bar;
+  // everything rarer (estimate, Obsidian, worktree, set stage, close) groups behind "⋯ More" so it never wraps
+  // into an orphaned "Close feature" on a narrow screen.
+  const suggested = f.closed ? '' : stageStartButton(f) || deliverButton(f) || monitorButton(f);
+  const nextAction = f.closed ? '' : (suggested
+    || (offered(f, 'plan') ? '<button type="button" class="btn small primary" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>' : ''));
+  const secondary = [
+    suggested && offered(f, 'plan') ? '<button type="button" class="btn small" data-start="plan">New planning session</button>' : '',
+    !f.closed ? '<button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>' : '',
+    obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : '',
+    (f.worktree && (!f.closed || offered(f, 'worktree_remove'))) ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : '',
+    !f.closed && f.home ? '<button type="button" class="btn small" data-stage="_set" title="Set the stage by hand">Set stage</button>' : '',
+    f.home && f.closed ? '<button type="button" class="btn small" data-act="key" data-key="Closed" data-value="" title="Removes the Closed line from the home note">Reopen</button>'
+      : offered(f, 'close') ? '<button type="button" class="btn small" data-stage="_close">Close feature</button>' : '',
+  ].filter(Boolean).join('');
+  return `<div class="bar feature-toolbar"><a class="btn small" href="#/">‹ Board</a><span class="meta">${esc(f.repo)}</span><span class="spacer"></span>
+    ${nextAction}${secondary ? more(`tbmenu-${f.key}`, '⋯ More', `<div class="bar menu-body">${secondary}</div>`) : ''}</div>
   ${f.homeMissing ? `<p class="meta" style="margin-top:10px">This feature has tickets but no plan note yet. The first change you make here (stage, close, Now / Next, a decision or a task) creates <code>${esc(f.home)}</code>.</p>` : ''}
   ${f.finished && !f.closed ? `<div class="card pad" style="margin-top:12px">${badge('done')} This feature is done: its last stage is reached.${f.stageMoved ? ` It moved from ${esc(f.stageMoved.from)} to ${esc(f.stageMoved.to)} by itself, because every check of ${esc(f.stageMoved.from)} is ticked.` : ''} It is under "Done and closed" on the Board.</div>` : ''}
   ${f.closed ? `<div class="card pad" style="margin-top:12px"><span class="badge b-blocked">Closed</span> This feature was closed on ${esc(f.closed)}. It is off the board lists and no queue runs it.</div>` : ''}
@@ -770,8 +784,8 @@ function featureView(f) {
   ${f.agents?.working ? `<div style="margin-top:6px">${stepLine(f.doing, f.doing?.id)}</div>` : ''}
   ${driverBox(f)}
   ${f.monitoring ? `<div class="card pad" style="margin-top:12px"><b>Release verification · ${esc(f.monitoring.status)}</b><p>${esc(f.monitoring.reason)}</p></div>` : ''}
-  ${f.failed.length ? `<div class="card pad red" style="margin-top:12px"><div class="label">A check failed</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="Open the session"><span class="txt one"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span><span class="meta">›</span></a>`).join('')}${f.home ? '<button type="button" class="btn small" data-act="key" data-key="Rechecked">Record successful recheck</button>' : ''}</div>` : ''}
-  ${f.kind === 'doc' ? '' : f.closed ? `<div class="stages" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}` : `<div class="stages">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${f.closed ? '' : nextStageButton(f)}${!f.closed && f.home ? '<button type="button" class="btn small" data-stage="_set" title="Set the stage by hand">Set stage</button>' : ''}</div>${stagePanel(f)}`}
+  ${f.failed.length ? `<div class="card pad red" style="margin-top:12px"><div class="label">A check failed</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="${esc(x.text || 'no details')} — open the session"><span class="txt wrap"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span></a>`).join('')}${f.home ? '<button type="button" class="btn small" data-act="key" data-key="Rechecked">Record successful recheck</button>' : ''}</div>` : ''}
+  ${f.kind === 'doc' ? '' : f.closed ? `<div class="stages" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}` : `<div class="stages">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${f.closed ? '' : nextStageButton(f)}</div>${stagePanel(f)}`}
   <div class="progress">${p.total ? `<div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div><b class="num">${p.done} of ${p.total}</b><span class="meta">${p.unit} done</span>` : ''}
     <span class="spacer"></span><span class="meta">Last activity ${ago(f.lastActivity)}</span></div>
   <nav class="tabs">${TABS.map(([id, label]) => `<button type="button" class="tab${id === tab ? ' on' : ''}" data-tab="${id}">${label}${counts[id] ? count(counts[id]) : ''}</button>`).join('')}</nav>
@@ -1782,6 +1796,13 @@ function paint(keepScroll) {
     if (keep.empties) document.getElementById('show-empty').checked = true;
   }
   applyFilter();
+  // Keep the active step and tab visible inside their own horizontal strips.
+  for (const active of app.querySelectorAll('.stages .current, .tabs .on')) {
+    const strip = active.parentElement;
+    if (strip.scrollWidth > strip.clientWidth) {
+      strip.scrollLeft = active.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - active.offsetWidth) / 2;
+    }
+  }
   if (current.pluginPage && current.data) pluginAfterPaint(current.data);
   else document.getElementById('plugin-css')?.remove();
   window.scrollTo(0, keepScroll ? y : 0);
@@ -2494,6 +2515,11 @@ async function goStart() {
 }
 
 document.addEventListener('click', (e) => {
+  const menu = app.querySelector('.feature-toolbar details[open]');
+  if (menu && !menu.querySelector('summary').contains(e.target)) {
+    menu.open = false;
+    opened.delete(menu.dataset.k);
+  }
   const hit = (sel) => e.target.closest(sel);
   if (hit('a[href="#"]')) e.preventDefault();
   let el;
@@ -2644,7 +2670,7 @@ document.addEventListener('click', (e) => {
     else if (s.files.length === 1 && current.stageOpen !== s.id) openDoc(s.files[0]);
     else { current.stageOpen = current.stageOpen === s.id ? null : s.id; paint(true); }
   } else if ((el = hit('[data-tab]'))) setTab(el.dataset.tab);
-  else if ((el = hit('[data-chip]'))) { current.chip = el.dataset.chip; paint(true); }
+  else if ((el = hit('[data-chip]'))) { current.chip = el.dataset.chip; paint(true); app.querySelector('[data-chip].on')?.focus({ preventScroll: true }); }
   else if ((el = hit('[data-view]'))) { current.workView = el.dataset.view; paint(true); }
   else if ((el = hit('[data-plandoc]'))) { current.planDoc = el.dataset.plandoc; paint(true); }
   else if ((el = hit('[data-jump]'))) document.getElementById(el.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2725,7 +2751,11 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'answer-text') { e.preventDefault(); document.querySelector('[data-send-text]')?.click(); return; }
-  if (e.key === 'Escape') drawer.hidden = true;
+  if (e.key === 'Escape') {
+    const menu = app.querySelector('.feature-toolbar details[open]');
+    if (drawer.hidden && menu) { menu.open = false; menu.querySelector('summary').focus(); }
+    else drawer.hidden = true;
+  }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.agents) { e.preventDefault(); e.target.click(); }
   // "/" jumps to the filter box, as on GitHub, unless you are typing.
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);

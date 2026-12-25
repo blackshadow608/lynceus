@@ -55,7 +55,7 @@ test('closed feature keeps historical stages and hides the estimate action', () 
     offered: (_, name) => name === 'worktree_remove', stageStartButton: () => '', deliverButton: () => '',
     monitorButton: () => '', cleanupCard: () => '', driverBox: () => '',
     agentsPill: () => '', failedPill: () => '', me: () => '', featureTab: () => '',
-    stagePanel: () => '', count: () => '',
+    stagePanel: () => '', count: () => '', more: (key, label, body) => body,
   };
   const view = runInNewContext('(' + section('function featureView(', '\n// ---- session ') + ')', local);
   const html = view({ title: 'Example', repo: 'repo', home: 'example.md', vaultName: 'vault',
@@ -67,4 +67,14 @@ test('closed feature keeps historical stages and hides the estimate action', () 
   assert.match(html, /data-stage="monitor"/);
   assert.match(html, /Reopen/);
   assert.match(html, /data-stage="_worktree"/);
+});
+
+test('failed work stays filterable even when every ticket is done', () => {
+  const row = load('(' + section('function boardRow(', '\nfunction boardView(') + ')');
+  const f = { title: 'Review', key: 'app/demo', repo: 'app', failedChecks: 1,
+    stages: [{ state: 'current' }], progress: { total: 1, done: 1, unit: 'tickets' } };
+  assert.match(row(f), /data-failed="1"/);
+  assert.match(row(f), /Review failed checks/);
+  assert.doesNotMatch(row(f), /All done/);
+  assert.match(row({ ...f, closed: '2026-12-25' }), /data-failed="0"/);
 });
