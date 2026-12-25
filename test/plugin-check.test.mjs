@@ -65,6 +65,13 @@ test('re-checking the installed plugin itself is not a clash with itself', () =>
   assert.equal(r.ok, true);
 });
 
+test('re-checking the installed plugin through a symlink to its folder is not a clash with itself', () => {
+  const link = path.join(root, 'installed-link');
+  fs.symlinkSync(path.join(plugins, 'installed'), link);
+  const r = checkPlugin(link);
+  assert.equal(r.ok, true);
+});
+
 test('invalid schedule is reported', () => {
   const dir = folder('bad-schedule', { note: 'Tasks/plugins/bad-schedule.md', schedule: '9:00' });
   const r = checkPlugin(dir);

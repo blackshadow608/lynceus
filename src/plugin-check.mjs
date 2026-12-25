@@ -20,11 +20,15 @@ function pageProblem(dir, rel) {
   return fileIn(dir, rel) ? null : `was not found: ${rel}`;
 }
 
+// The real path of `p`, so a symlink to an installed plugin's folder compares equal to it; `path.resolve` when the path
+// cannot be resolved (it does not exist, or a link in it is broken), so a check still runs on a folder that is not yet in place.
+const realOrResolved = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+
 // Every other active, installed plugin that already keeps this note (a different folder); null when none does, or the folder
 // checked is itself that installed plugin (no restart needed: re-checking a plugin already in place is not a clash with itself).
 function noteClash(dir, rel) {
-  const here = path.resolve(dir);
-  const other = listPlugins().find((p) => p.note && p.note.toLowerCase() === rel.toLowerCase() && path.resolve(p.dir) !== here);
+  const here = realOrResolved(dir);
+  const other = listPlugins().find((p) => p.note && p.note.toLowerCase() === rel.toLowerCase() && realOrResolved(p.dir) !== here);
   return other || null;
 }
 
