@@ -12,61 +12,69 @@ import { stopClaudeSession } from './live.mjs';
 // Session controls (screen, reply, stop) dispatch the same way: `screenFor` / `replyFor` / `stopFor` below read the
 // provider from the session id (`sessionIdentity`) and call that provider's own capability function, or refuse
 // when the provider is unknown or does not have the capability. No call falls through to Claude by default: a
-// provider with no `screen` / `reply` / `stop` entry, or no entry in `executors` at all (an unknown id prefix),
+// provider with no `screen` / `reply` / `stop` entry, or no entry in the registry at all (an unknown id prefix),
 // is refused, not guessed. `mcpReply` and `mcpScreen` are extra booleans only the MCP tools read (`src/mcp-tools.mjs`,
 // `src/mcp-supervise.mjs`): the MCP `agent_reply` and `agents` schemas are narrower than the page's, so a provider can
 // support the page's reply/screen and still decline the MCP ones.
+//
+// `createDispatcher(registry)` is the dispatcher itself, built from a registry (a `Map` of provider name → entry).
+// Production code below builds the real registry and keeps the one dispatcher built on it; `cloneRegistry` hands a
+// test a copy of the real entries (Claude, Codex) to add a third, test-only adapter to and build its own dispatcher
+// from, with `createDispatcher` — never by mutating the registry this module runs on.
+export function createDispatcher(registry) {
+  function capabilityFor(id, name, label) {
+    const { provider } = sessionIdentity(String(id || ''));
+    const fn = registry.get(provider)?.[name];
+    if (!fn) throw new Error(`This session's provider ("${provider}") does not support ${label}.`);
+    return fn;
+  }
+
+  // `async`, so an unknown provider or a missing capability is a rejection like any other refusal, never a sync throw.
+  const screenFor = async (args, opts) => capabilityFor(args.id, 'screen', 'a screen')(args, opts);
+  const replyFor = async (args) => capabilityFor(args.id, 'reply', 'a reply')(args);
+  const stopFor = async (args) => capabilityFor(args.id, 'stop', 'stop')(args);
+
+  // For the MCP tools, who ask before trying: a provider that is unknown, or that has not set the flag, answers false.
+  const canMcpScreen = (id) => !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpScreen;
+  const canMcpReply = (id) => !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpReply;
+
+  // `agent_reply`'s refusal when the provider does not take it through MCP (version 1: Codex needs a `turnId`,
+  // `requestId` and `token` the MCP schema does not carry); null when the provider does.
+  function mcpReplyRefusal(id) {
+    if (canMcpReply(id)) return null;
+    const { provider } = sessionIdentity(String(id || ''));
+    return `A ${provider} session is not answered through MCP in version 1: answer it on the page ("Answer the agent").`;
+  }
+
+  function queueRestriction(provider) {
+    const executor = registry.get(provider || 'claude');
+    if (!executor) return { why: `Unknown provider "${provider}" in the note` };
+    if (executor.queue) return null;
+    return { manualStart: true, why: executor.manual || 'Start this ticket from its ticket panel' };
+  }
+
+  function executorFor(provider, fromQueue) {
+    const executor = registry.get(provider);
+    if (!executor) throw new Error('Choose Claude or Codex.');
+    const restriction = fromQueue && queueRestriction(provider);
+    if (restriction) throw new Error(restriction.why + '.');
+    return executor.start;
+  }
+
+  return { screenFor, replyFor, stopFor, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor };
+}
+
 const executors = new Map([
   ['claude', { start: startClaude, queue: true, screen: claudeScreen, reply: claudeReply, stop: stopClaudeSession, mcpScreen: true, mcpReply: true }],
   ['codex', { start: startCodexTurn, manual: 'Start this Codex ticket from its ticket panel',
     screen: codexRequest, reply: codexRespond, stop: codexStop, mcpScreen: false, mcpReply: false }],
 ]);
 
-// Test-only: lets a test register another provider to exercise the dispatcher (an unknown-to-production adapter),
-// without adding a real one. Never called from production code.
-export function registerExecutorForTest(name, def) {
-  executors.set(name, def);
-}
+// Test-only: a copy of the real registry (Claude, Codex) a test can add a third adapter to and build its own,
+// isolated dispatcher from (`createDispatcher`). Never mutates the registry this module runs on.
+export const cloneRegistry = () => new Map(executors);
 
-export function queueRestriction(provider) {
-  const executor = executors.get(provider || 'claude');
-  if (!executor) return { why: `Unknown provider "${provider}" in the note` };
-  if (executor.queue) return null;
-  return { manualStart: true, why: executor.manual || 'Start this ticket from its ticket panel' };
-}
-
-export function executorFor(provider, fromQueue) {
-  const executor = executors.get(provider);
-  if (!executor) throw new Error('Choose Claude or Codex.');
-  const restriction = fromQueue && queueRestriction(provider);
-  if (restriction) throw new Error(restriction.why + '.');
-  return executor.start;
-}
-
-// The single dispatcher for session controls: provider of `id` → that provider's capability, or a closed refusal.
-function capabilityFor(id, name, label) {
-  const { provider } = sessionIdentity(String(id || ''));
-  const fn = executors.get(provider)?.[name];
-  if (!fn) throw new Error(`This session's provider ("${provider}") does not support ${label}.`);
-  return fn;
-}
-
-// `async`, so an unknown provider or a missing capability is a rejection like any other refusal, never a sync throw.
-export const screenFor = async (args, opts) => capabilityFor(args.id, 'screen', 'a screen')(args, opts);
-export const replyFor = async (args) => capabilityFor(args.id, 'reply', 'a reply')(args);
-export const stopFor = async (args) => capabilityFor(args.id, 'stop', 'stop')(args);
-
-// For the MCP tools, who ask before trying: a provider that is unknown, or that has not set the flag, answers false.
-export const canMcpScreen = (id) => !!executors.get(sessionIdentity(String(id || '')).provider)?.mcpScreen;
-export const canMcpReply = (id) => !!executors.get(sessionIdentity(String(id || '')).provider)?.mcpReply;
-
-// `agent_reply`'s refusal when the provider does not take it through MCP (version 1: Codex needs a `turnId`,
-// `requestId` and `token` the MCP schema does not carry); null when the provider does.
-export function mcpReplyRefusal(id) {
-  if (canMcpReply(id)) return null;
-  const { provider } = sessionIdentity(String(id || ''));
-  return `A ${provider} session is not answered through MCP in version 1: answer it on the page ("Answer the agent").`;
-}
+export const { screenFor, replyFor, stopFor, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor } = createDispatcher(executors);
 
 const MODEL_RE = /^[a-z][\w.[\]-]{1,60}$/i;
 
