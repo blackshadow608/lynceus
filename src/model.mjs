@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { workState } from './work-state.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -373,20 +374,24 @@ function driverOf(f, sessions, keys) {
 const failedChecks = (f) => openFailures(f.sessions.filter((s) => s.reasons.some((r) => r !== 'repo' && r !== 'read')))
   .map((s) => ({ id: s.id, title: s.title, ts: s.signal.validation.ts, text: s.signal.validation.text }));
 
-const brief = (f) => ({
-  key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: f.stages, stageSource: f.source, stageAhead: f.ahead,
-  progress: f.progress, needsMe: f.needsMe, lastActivity: f.lastActivity, unseen: f.unseen,
-  // Finished = the pipeline reached its last stage. `stageMoved` = a stage moved on by itself.
-  finished: f.finished, stageMoved: f.moved,
-  // A closed feature is finished or dropped: it leaves the board lists and no queue runs it.
-  closed: kvOf(f, /^closed/i) || null,
-  sessions: f.sessions.filter((s) => s.prompts > 0).length, active: f.sessions.some((s) => s.active),
-  agents: { working: linkedAgents(f, 'working'), waiting: linkedAgents(f, 'waiting') },
-  doing: newestDoing(f),
-  failedChecks: failedChecks(f).length,
-  next: kvOf(f, /^next/i), now: kvOf(f, /^now/i), nextStep: nextOf(f),
-  ...health(f),
-});
+const brief = (f) => {
+  const agents = { working: linkedAgents(f, 'working'), waiting: linkedAgents(f, 'waiting') };
+  return {
+    workState: workState(f, agents),
+    key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: f.stages, stageSource: f.source, stageAhead: f.ahead,
+    progress: f.progress, needsMe: f.needsMe, lastActivity: f.lastActivity, unseen: f.unseen,
+    // Finished = the pipeline reached its last stage. `stageMoved` = a stage moved on by itself.
+    finished: f.finished, stageMoved: f.moved,
+    // A closed feature is finished or dropped: it leaves the board lists and no queue runs it.
+    closed: kvOf(f, /^closed/i) || null,
+    sessions: f.sessions.filter((s) => s.prompts > 0).length, active: f.sessions.some((s) => s.active),
+    agents,
+    doing: newestDoing(f),
+    failedChecks: failedChecks(f).length,
+    next: kvOf(f, /^next/i), now: kvOf(f, /^now/i), nextStep: nextOf(f),
+    ...health(f),
+  };
+};
 
 export function board() {
   const { vault, sessions, linked } = load();

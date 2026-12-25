@@ -33,6 +33,10 @@ Without questions: `npm run setup -- --vault ~/notes --projects ~/projects --yes
 
 A setup made before the tool was called Lynceus: the steps to move it are in `docs/moving.md`.
 
+## Updating a stable copy
+
+Keep your everyday checkout separate from development. Stop the server after active sessions finish, then run `npm run update:stable` in the stable checkout and restart with `npm start`. This selects the newest stable version tag on the origin's main history. Use `npm run update:stable -- v0.2.0` for a specific version. Use `npm run rollback` to return to the preceding checkout without a network connection. These commands switch code only. Local settings, data and the external notes folder stay in place. They do not migrate notes or undo database changes. See [release checks and first upgrade](docs/releases.md).
+
 ## Your first feature
 
 1. Open the board and press **New feature**. Pick the repo (a folder under your projects folder) and give a name. The tool writes one note, `Plans/<repo>/<name>.md`, and makes a git worktree for the feature beside the repo.
@@ -80,7 +84,7 @@ A repo can tell the tool its base branch, its worktree setup, its checks, how it
 
 ## Codex (experimental)
 
-A ticket with `**Provider:** codex` is started from its ticket panel through `codex app-server`. Claude Code is the main path; Codex support is experimental (`docs/codex.md`).
+Choose Claude Code or Codex on a ticket’s start form. The choice applies to that session only. A ticket with `**Provider:** codex` defaults to Codex through `codex app-server` and requires a manual start. Claude Code is the main path; Codex support is experimental (`docs/codex.md`).
 
 ## Platforms
 

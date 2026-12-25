@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+test('stable updates select a numeric release, preserve local data and support offline rollback', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-release-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo'), stable = path.join(root, 'stable');
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd, stdio: 'pipe' });
+  git(root, 'init', '-b', 'main', repo);
+  fs.mkdirSync(path.join(repo, 'scripts'));
+  fs.copyFileSync('scripts/release.mjs', path.join(repo, 'scripts/release.mjs'));
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'config.local.json\ndata/\n');
+  const publish = (version) => {
+    fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ version }));
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-m', version);
+    git(repo, 'tag', 'v' + version);
+  };
+  publish('0.1.0');
+  git(root, 'clone', repo, stable);
+  const local = path.join(stable, 'config.local.json'), data = path.join(stable, 'data/db');
+  fs.mkdirSync(path.dirname(data));
+  fs.writeFileSync(local, 'local');
+  fs.writeFileSync(data, 'history');
+  publish('0.9.0');
+  publish('0.10.0');
+  git(repo, 'tag', 'v1.0.0-rc1');
+  const run = (...args) => execFileSync(process.execPath, ['scripts/release.mjs', ...args], { cwd: stable, stdio: 'pipe' });
+  const installed = () => JSON.parse(fs.readFileSync(path.join(stable, 'package.json'))).version;
+  fs.writeFileSync(path.join(stable, 'draft'), 'keep');
+  assert.throws(() => run('update'), /local changes/);
+  fs.unlinkSync(path.join(stable, 'draft'));
+  run('update');
+  assert.equal(installed(), '0.10.0');
+  run('update');
+  fs.renameSync(repo, repo + '-offline');
+  run('rollback');
+  assert.equal(installed(), '0.1.0');
+  assert.equal(fs.readFileSync(local, 'utf8'), 'local');
+  assert.equal(fs.readFileSync(data, 'utf8'), 'history');
+});
