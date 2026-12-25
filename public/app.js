@@ -2075,9 +2075,11 @@ async function openStart(kind, d) {
 
 // The start form itself. `f` needs key, title, startDirs, runDefault, home_; the feature page and the Tasks page both give them.
 // `note`: HTML shown above the buttons (the profile's warnings of the monitor step).
-function startForm(f, { kind, item, claim, run, prompt, deliver, note = '', bases = null, rules = null, items = null }) {
+function startForm(f, options, drafts = new Map(), selected = null) {
+  const { kind, item, claim, prompt, deliver, note = '', bases = null, rules = null, items = null } = options;
+  const run = options.run;
   // An empty model or effort inherits the provider's settings (`startRun`: one rule with the server's step list).
-  const { provider, model, effort } = startRun(kind, run, f.runDefault);
+  const { provider, model, effort } = startRun(kind, run, f.runDefault, selected);
   const codex = provider === 'codex';
   // `bases`: `{ <folder>: base }`, the review's base per worktree folder; a change of folder swaps it in the prompt.
   // `rules`: `{ <folder>: { profile, worktree } }`, swapped the same way (`swapRules`: the profile file and the worktree bullet).
@@ -2086,8 +2088,12 @@ function startForm(f, { kind, item, claim, run, prompt, deliver, note = '', base
   const opts = (list, v) => [['', 'your setting'], ...[...new Set([...list, v].filter(Boolean))].map((x) => [x, x])]
     .map(([val, label]) => `<option value="${esc(val)}"${val === v ? ' selected' : ''}>${esc(label)}</option>`).join('');
   const runHow = kind === 'plan' ? 'A planning session is a talk with you, so it keeps your own model and effort.'
+    : selected && selected !== (run?.provider || 'claude') ? 'Using the selected agent’s defaults for this session.'
     : run ? `Chosen: ${run.how || 'set in the note'}.` : 'The default from workflow.json: this item is not an agent task.';
   showDrawer(codex ? 'Start a Codex session' : 'Start a session', `<span>${esc(f.title)} · ${esc(item)}</span>`, `${codex ? '' : usageWarn()}<div class="form">
+    ${kind === 'ticket' && ['claude', 'codex'].includes(provider) ? `<div><label class="label" for="start-provider">Agent for this session</label>
+      <select id="start-provider"><option value="claude"${codex ? '' : ' selected'}>Claude Code</option><option value="codex"${codex ? ' selected' : ''}>Codex</option></select>
+      <p class="meta">Switching keeps separate drafts. The ticket and queue stay unchanged.</p></div>` : ''}
     <div><div class="label">Folder it runs in</div><select id="start-dir">${f.startDirs.map((p) => `<option value="${esc(p)}">${esc(homeShort(p, f.home_))}</option>`).join('')}</select></div>
     <div><div class="label">Name</div><input type="text" id="start-name" value="${esc(`${f.title}: ${item}`.slice(0, 70))}" autocomplete="off"></div>
     <div class="bar"><div><div class="label">Model</div><select id="start-model">${opts(codex ? [] : rd.models, model)}</select></div>
@@ -2095,7 +2101,7 @@ function startForm(f, { kind, item, claim, run, prompt, deliver, note = '', base
     <p class="meta" style="margin-top:-6px">${esc(runHow)}</p>
     <div><div class="label">Prompt</div><textarea id="start-prompt" rows="${kind === 'plan' ? 18 : 9}">${esc(promptFor(provider, prompt))}</textarea></div>
     <div><div class="label">Add to the prompt (optional)</div>
-      <textarea id="start-extra" rows="3" placeholder="For example: Use the /code-review skill. Look hardest at src/queue.mjs.">${esc(lastExtra(f.key, kind))}</textarea>
+      <textarea id="start-extra" rows="3" placeholder="For example: Use the /code-review skill. Look hardest at src/queue.mjs.">${esc(lastExtra(f.key, kind, provider))}</textarea>
       ${codex ? '' : '<div class="chips" id="start-skills" style="margin-top:6px"><span class="meta">Loading skills…</span></div>'}
       <p class="meta" style="margin:4px 0 0">This text goes at the end of the prompt. The tool remembers it for the next ${kind === 'stage' ? 'session of this stage' : 'session of this kind'} on this feature.</p></div>
     ${deliver ? deliverBox(deliver) : ''}
@@ -2105,7 +2111,26 @@ function startForm(f, { kind, item, claim, run, prompt, deliver, note = '', base
     ${codex ? '<p class="meta">Lynceus starts the turn with your local Codex settings. Follow it under Sessions.</p>' : '<p class="meta"><b>Start in the background</b> runs <code>claude --bg</code> in that folder with your normal Claude Code settings. You talk to it with <code>claude attach</code> or <code>claude agents</code>. It appears here under Sessions after a few seconds.</p>'}
     <p class="meta"><b>Copy as a terminal command</b> is better when you want to talk right away (planning): paste it in a terminal and the session opens there. <b>Copy prompt</b> copies only the text the session would get: paste it in a session that is already open.</p></div>`);
   current.start.kind = kind;
-  loadSkills();
+  const chooser = document.getElementById('start-provider');
+  if (chooser) {
+    const field = (id) => document.getElementById('start-' + id);
+    const draft = drafts.get(provider);
+    if (draft) {
+      for (const [id, value] of Object.entries(draft)) field(id).value = value;
+      current.start.rule = rules?.[draft.dir] || null;
+    }
+    chooser.onchange = () => {
+      const next = chooser.value;
+      drafts.set(provider, Object.fromEntries(['dir', 'name', 'model', 'effort', 'prompt', 'extra'].map((id) => [id, field(id).value])));
+      const dir = field('dir').value, name = field('name').value;
+      startForm(f, options, drafts, next);
+      field('name').value = name;
+      field('dir').value = dir;
+      field('dir').dispatchEvent(new Event('change', { bubbles: true }));
+      field('provider').focus();
+    };
+  }
+  if (!selected) loadSkills();
 }
 
 // Deliver form: the box "Agent may merge" swaps the merge rule in the prompt. With `[deliver] merge = agent` it is ticked and fixed.
@@ -2122,9 +2147,9 @@ function swapMerge(on) {
 }
 
 // The extra text is kept in this browser per feature and kind of session.
-const extraKey = (key, kind) => `lynceus:extra:${key}:${kind}`;
-function lastExtra(key, kind) { try { return localStorage.getItem(extraKey(key, kind)) || ''; } catch { return ''; } }
-function keepExtra(key, kind, text) { try { text ? localStorage.setItem(extraKey(key, kind), text) : localStorage.removeItem(extraKey(key, kind)); } catch { /* not kept */ } }
+const extraKey = (key, kind, provider) => `lynceus:extra:${key}:${kind}${kind === 'ticket' && provider === 'codex' ? ':codex' : ''}`;
+function lastExtra(key, kind, provider) { try { return localStorage.getItem(extraKey(key, kind, provider)) || ''; } catch { return ''; } }
+function keepExtra(key, kind, provider, text) { try { text ? localStorage.setItem(extraKey(key, kind, provider), text) : localStorage.removeItem(extraKey(key, kind, provider)); } catch { /* not kept */ } }
 
 // One button per skill the session will see; a click adds "Use the /<skill> skill." to the extra text.
 async function loadSkills() {
@@ -2162,7 +2187,7 @@ async function goStart() {
   // `claude --bg` needs a few seconds: without this a second click started a second session.
   btn.disabled = true;
   btn.textContent = 'Starting… (a few seconds)';
-  keepExtra(current.start.key, current.start.kind, (document.getElementById('start-extra')?.value || '').trim());
+  keepExtra(current.start.key, current.start.kind, current.start.provider, (document.getElementById('start-extra')?.value || '').trim());
   const { deliver: _deliver, ...started } = current.start;
   const body = { ...started, cwd: val('start-dir'), name: val('start-name'), prompt: fullPrompt(), model: val('start-model'), effort: val('start-effort') };
   let out;

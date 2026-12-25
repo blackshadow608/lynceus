@@ -1,7 +1,8 @@
 // The model and effort the start form shows first: a Codex item keeps its own (empty = Codex settings), a planning
 // session keeps the user's own, every other start takes the item's pick, else the run default (`runDefault`).
 // One rule for the page's form and the server's step list (`src/steps.mjs`).
-export function startRun(kind, run, rd) {
+export function startRun(kind, run, rd, selected = null) {
+  if (kind === 'ticket' && selected && selected !== (run?.provider || 'claude')) run = { provider: selected };
   const provider = run?.provider || 'claude';
   if (provider === 'codex') return { provider, model: run.model || '', effort: run.effort || '' };
   if (kind === 'plan') return { provider, model: '', effort: '' };
