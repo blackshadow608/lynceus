@@ -1265,3 +1265,11 @@ test('ticketKey: a task line with a key of the set pattern is read as a key; the
     assert.throws(() => act({ action: 'addTask', file: BOARD, text: 'bad key', owner: 'me', key: 'ABC-1234' }), /ticket like ABC-123\./);
   } finally { config.ticketKey = was; }
 });
+
+test('recording a feature recheck needs evidence and cannot roll back a newer result', () => {
+  const body = { action: 'key', file: BOARD, key: 'Rechecked' };
+  const value = '2026-01-01T11:00:00.000Z pass npm test';
+  act({ ...body, value });
+  assert.ok(read(BOARD).includes('**Rechecked:** ' + value));
+  for (const bad of ['', 'pass', '2025-01-01T10:00:00.000Z pass older']) refused(BOARD, { ...body, value: bad });
+});

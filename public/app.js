@@ -101,7 +101,7 @@ const planLine = (plan) => {
 const runBanner = (plan) => (plan ? `<div class="card pad ${plan.status === 'paused' ? 'amber' : 'blue'}" style="margin-bottom:16px"><div class="bar"><span class="badge ${plan.status === 'paused' ? 'b-needs-me' : 'b-live'}">${plan.status === 'paused' ? 'Paused' : 'queue running'}</span><div><b>${esc(plan.title)}</b><div class="meta">${planLine(plan)}</div></div><span class="spacer"></span><a class="btn" href="#/queue?scope=${enc(plan.scope)}">Show it ›</a></div></div>` : '');
 // A failed validation the agent reported (signal). A later "pass" clears it.
 const checkPill = (s) => (s.signal?.validation?.result === 'fail' ? `<span class="badge b-failed" title="${esc('The agent reported a failed check: ' + (s.signal.validation.text || 'no details'))}">✕ check failed</span>` : '');
-const failedPill = (n) => (n ? `<span class="badge b-failed" title="Agents reported a failed check in ${plural(n, 'session')} of this feature">✕ ${n} check${n === 1 ? '' : 's'} failed</span>` : '');
+const failedPill = (n, pass) => (n ? `<span class="badge b-failed" title="Agents reported a failed check in ${plural(n, 'session')} of this feature">✕ ${n} check${n === 1 ? '' : 's'} failed</span>` : pass ? `<span class="badge b-done" title="${esc([pass.ts, pass.text].filter(Boolean).join(' — '))}">✓ Check passed</span>` : '');
 // For a feature: how many agents work on it, and how many wait. Each label opens the list of those sessions.
 const agentsPill = (a, key) => (a ? `${a.working ? `<span class="badge b-live click" role="button" tabindex="0" data-agents="${esc(key)}" data-state="working" title="Agents working on this feature right now. Click to see which.">${plural(a.working, 'agent')} working ›</span>` : ''}${a.waiting ? `<span class="badge b-needs-me click" role="button" tabindex="0" data-agents="${esc(key)}" data-state="waiting" title="Agents that stopped and need you. Click to see which, since when and why.">! ${plural(a.waiting, 'agent')} wait${a.waiting === 1 ? 's' : ''} for you ›</span>` : ''}` : '');
 const me = (n) => (n ? `<span class="badge b-needs-me" title="${plural(n, 'item')} wait for you">${n} for you</span>` : '');
@@ -219,7 +219,7 @@ function boardRow(f) {
     : p.total && p.done === p.total ? '<span class="next-word done">All done</span>' : '';
   return `<a class="frow" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
       data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
-    <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
+    <span class="one"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks, f.passedCheck)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
       ${nextLine ? `<div class="meta one">${nextLine}</div>` : ''}${!f.closed && f.agents?.working ? stepLine(f.doing, f.doing?.id) : ''}</span>
     <span>${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.closed ? 'Closed' : f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
       <div class="strip" title="${esc(f.stages.map((s) => `${s.state === 'done' ? '✓' : s.state === 'current' && !f.closed ? '●' : '○'} ${s.label}`).join('  '))}">${f.stages.map((s) => `<i class="${s.state === 'current' && f.closed ? '' : s.state === 'current' && s.final ? 'done' : s.state}"></i>`).join('')}</div>`}</span>
@@ -762,10 +762,10 @@ function featureView(f) {
   ${f.finished && !f.closed ? `<div class="card pad" style="margin-top:12px">${badge('done')} This feature is done: its last stage is reached.${f.stageMoved ? ` It moved from ${esc(f.stageMoved.from)} to ${esc(f.stageMoved.to)} by itself, because every check of ${esc(f.stageMoved.from)} is ticked.` : ''} It is under "Done and closed" on the Board.</div>` : ''}
   ${f.closed ? `<div class="card pad" style="margin-top:12px"><span class="badge b-blocked">Closed</span> This feature was closed on ${esc(f.closed)}. It is off the board lists and no queue runs it.</div>` : ''}
   ${f.closed ? '' : cleanupCard(f)}
-  <div class="bar" style="margin-top:14px"><h1>${esc(f.title)}</h1>${agentsPill(f.agents, f.key)}${failedPill(f.failed.length)}${me(f.needsMe)}</div>
+  <div class="bar" style="margin-top:14px"><h1>${esc(f.title)}</h1>${agentsPill(f.agents, f.key)}${failedPill(f.failed.length, f.passedCheck)}${me(f.needsMe)}</div>
   ${f.agents?.working ? `<div style="margin-top:6px">${stepLine(f.doing, f.doing?.id)}</div>` : ''}
   ${driverBox(f)}
-  ${f.failed.length ? `<div class="card pad red" style="margin-top:12px"><div class="label">A check failed</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="Open the session"><span class="txt one"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span><span class="meta">›</span></a>`).join('')}</div>` : ''}
+  ${f.failed.length ? `<div class="card pad red" style="margin-top:12px"><div class="label">A check failed</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="Open the session"><span class="txt one"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span><span class="meta">›</span></a>`).join('')}${f.home ? '<button type="button" class="btn small" data-act="key" data-key="Rechecked">Record successful recheck</button>' : ''}</div>` : ''}
   ${f.kind === 'doc' ? '' : f.closed ? `<div class="stages" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}` : `<div class="stages">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${f.closed ? '' : nextStageButton(f)}${!f.closed && f.home ? '<button type="button" class="btn small" data-stage="_set" title="Set the stage by hand">Set stage</button>' : ''}</div>${stagePanel(f)}`}
   <div class="progress">${p.total ? `<div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div><b class="num">${p.done} of ${p.total}</b><span class="meta">${p.unit} done</span>` : ''}
     <span class="spacer"></span><span class="meta">Last activity ${ago(f.lastActivity)}</span></div>
@@ -1707,6 +1707,7 @@ function goSection(heading) {
 }
 
 async function load(fresh) {
+  const checksAsOf = new Date().toISOString();
   const r = parseRoute();
   if (fresh) {
     docCache.clear();
@@ -1722,6 +1723,7 @@ async function load(fresh) {
   showStatus();
   if (text === current.text) return;
   current.text = text;
+  current.checksAsOf = checksAsOf;
   current.data = res.ok ? JSON.parse(text) : null;
   paint(!fresh);
   markPanelStale();
@@ -2059,6 +2061,11 @@ async function doAct(el) {
     // src/markers.mjs, so `[DEV]foo` stays a word.
     addTask: () => { const k = val('task-text').trim().match(new RegExp(`^\\[(DEV|FIX|${settings.ticketKey})\\](?=\\s|$)\\s*([^]*)$`, 'u')); return { file: f.home, text: k ? k[2] : val('task-text'), key: k ? k[1] : 'DEV', owner: val('task-owner'), doneWhen: val('task-done'), repo: f.repo }; },
   }[d.act]();
+  if (d.act === 'key' && d.key === 'Rechecked') {
+    const details = prompt('Only after rerunning all failed checks successfully. What passed? This records the result without running tests.');
+    if (!details?.trim()) return;
+    body.value = current.checksAsOf + ' pass ' + details.trim();
+  }
   try { await post('/api/act', { action: d.act, ...body }); } catch (e) { toast(e.message, true); return; }
   Object.assign(current, { answering: null, addingDecision: false, addingTask: false, editing: null, stageOpen: null, confirmDelete: null, text: null });
   drawer.hidden = true;

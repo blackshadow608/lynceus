@@ -565,7 +565,7 @@ export const TOOLS = [
   },
   {
     name: 'note_act',
-    description: 'Use it only when no tool above fits. Any other edit of a note that the page makes, by action name: deleteTask, taskKey, text, research, answer, bulk, key, round, finish (done with a result), dropComment and the ones above. args holds the fields of that action (file, line, to, …). The action close is refused: closing a feature is the step "do close", which needs the user\'s OK. So is action key with key Closed and a value (that closes it), and with key Stage (the stage is computed; an agent never sets it); key Now and Next work, and key Closed with no value removes the line. Same checks as the page: refused notes, the exact line, a task an agent works on.',
+    description: 'Use it only when no tool above fits. Any other edit of a note that the page makes, by action name: deleteTask, taskKey, text, research, answer, bulk, key, round, finish (done with a result), dropComment and the ones above. args holds the fields of that action (file, line, to, …). The action close is refused: closing a feature is the step "do close", which needs the user\'s OK. So is action key with key Closed and a value (that closes it), and with key Stage (the stage is computed; an agent never sets it); key Rechecked records a successful rerun of all failed checks as "YYYY-MM-DDTHH:mm:ss.sssZ pass description" using the actual completion time, key Now and Next work, and key Closed with no value removes the line. Same checks as the page: refused notes, the exact line, a task an agent works on.',
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: { type: 'object', properties: {
       action: { type: 'string', description: `The action: ${NOTE_ACTIONS().join(', ')}.` },

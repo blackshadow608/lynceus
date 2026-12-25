@@ -23,7 +23,7 @@ import { trackerKeys } from './markers.mjs';
 import { agentOf, agentByPrefix, liveOf } from './live.mjs';
 import { summaryOf } from './summary.mjs';
 import { runOf, runNow, runConf, EFFORTS } from './pick.mjs';
-import { latestSignals, openFailures } from './signals.mjs';
+import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
 
@@ -397,10 +397,13 @@ function driverOf(f, sessions, keys) {
 
 // Linked sessions (not just the same repo) whose newest validation signal is a failure, and no
 // later linked session reported a pass.
-const failedChecks = (f) => openFailures(f.sessions.filter((s) => s.reasons.some((r) => r !== 'repo' && r !== 'read')))
-  .map((s) => ({ id: s.id, title: s.title, ts: s.signal.validation.ts, text: s.signal.validation.text }));
+const checksOf = (f) => checkStatus(
+  f.sessions.filter((s) => s.reasons.some((r) => r !== 'repo' && r !== 'read')),
+  kvOf(f, /^rechecked$/i),
+);
 
 const brief = (f) => {
+  const checks = checksOf(f);
   const agents = { working: linkedAgents(f, 'working'), waiting: linkedAgents(f, 'waiting') };
   return {
     workState: workState(f, agents),
@@ -413,7 +416,7 @@ const brief = (f) => {
     sessions: f.sessions.filter((s) => s.prompts > 0).length, active: f.sessions.some((s) => s.active),
     agents,
     doing: newestDoing(f),
-    failedChecks: failedChecks(f).length,
+    failedChecks: checks.failed.length, passedCheck: checks.passed,
     next: kvOf(f, /^next/i), now: kvOf(f, /^now/i), nextStep: nextOf(f),
     ...health(f),
   };
@@ -528,7 +531,7 @@ export function feature(key, { visit = true } = {}) {
     // No home note yet (a folder with only tickets): its place is next to the folder, and
     // the first edit from the page creates it, so every note button works.
     ...brief(f), home: f.home || (f.folder && f.kind === 'feature' ? `${f.folder}.md` : null), homeMissing: !f.home, folder: f.folder, kv: f.kv, intro: f.intro, tickets: f.tickets.map((t) => ({ ...t, startPrompt: ticketPrompt(f, t, startDirs(f)[0]) })), tasks: f.tasks.map((t) => ({ ...t, startPrompt: taskPrompt(f, t, startDirs(f)[0]) })), startRules: planRules(key)?.rules || {},
-    needsMeItems: needsMeItems(f), slug: f.slug, failed: failedChecks(f),
+    needsMeItems: needsMeItems(f), slug: f.slug, failed: checksOf(f).failed.map(({ id, title, signal }) => ({ id, title, ts: signal.validation.ts, text: signal.validation.text })),
     // The agent on each item: the newest session started for it that is still open.
     // A round session also works on every comment of its round; a session for one comment wins.
     running: runningOf(f),

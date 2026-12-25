@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { recheck } from './signals.mjs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config, today } from './config.mjs';
@@ -671,13 +672,18 @@ const actions = {
 
   // Set, change or remove a `**Key:** value` line above the first section (Stage, Now, Next).
   key({ file, key, value }) {
-    if (!/^(Stage|Now|Next|Closed)$/.test(key)) throw new Error('This line cannot be edited from here.');
+    if (!/^(Stage|Now|Next|Closed|Rechecked)$/.test(key)) throw new Error('This line cannot be edited from here.');
     const text = oneLine(value);
+    if (key === 'Rechecked' && !recheck(text)) throw new Error('Provide the completed UTC timestamp, pass and a description of the successful feature recheck.');
     if (key === 'Closed' && text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('The Closed line holds a date: YYYY-MM-DD.');
     edit(file, (lines) => {
       const end = headEnd(lines);
       const isKey = (l, k) => new RegExp(`^\\*\\*${k}\\b[^*]*\\*\\*`, 'i').test(l);
       const i = lines.findIndex((l, n) => n < end && isKey(l, key));
+      if (key === 'Rechecked' && i >= 0) {
+        const old = lines[i].match(/^\*\*Rechecked:\*\* (.+)$/i);
+        if (!old || !recheck(old[1]) || old[1].slice(0, 24) >= text.slice(0, 24)) throw new Conflict('Check the existing recheck before recording another result.');
+      }
       if (i >= 0 && text) lines[i] = `**${key}:** ${text}`;
       else if (i >= 0 && key === 'Stage' && LOOSE_NOTE.test(String(file)) && !lines.slice(0, end).some((l) => KIND_LINE.test(l))) {
         // A loose plan note is a feature by its Stage line or its Kind line: removing the first keeps it a feature.

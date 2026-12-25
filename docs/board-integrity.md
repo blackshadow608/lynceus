@@ -48,3 +48,9 @@ The tests exercise the real page request handlers and MCP protocol on the scratc
 The ten integration scenarios passed together after the two fixes. The failed-check case verifies the persisted pause after a restart, a second failure, and a successful retry that launches the next item once. The stale form case checks that neither a provider turn nor a run record survives.
 
 The browser pass used a populated scratch vault. Chrome and Playwright WebKit covered five widths, five main tabs and all three Tasks views. Chrome also exercised dark mode, reduced motion, delayed double-click submission, task status transitions and network retry. These runs do not cover a physical phone or native Safari.
+
+### Rechecking a feature
+
+Board and feature details use the latest dated validation from linked sessions or a recorded successful recheck. Sessions retain every original signal. A new failure takes precedence over an earlier or simultaneous pass. Closing a feature or releasing it does not certify its checks.
+
+After rerunning all outstanding checks outside Lynceus, use **Record successful recheck** on the feature and describe what passed. This records evidence through the time the page loaded. Refresh first to review any newer failures. The button does not run commands. Through MCP, use `note_act` with action `key`, the feature home file, key `Rechecked` and value `YYYY-MM-DDTHH:mm:ss.sssZ pass description` using the actual UTC completion time. Never record a partial run as a feature-wide pass.

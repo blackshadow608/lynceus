@@ -39,12 +39,28 @@ export function latestSignals(list = []) {
   return last;
 }
 
-// Sessions whose newest check failed and that no session in the list cleared with a later
-// pass: a review that reports a bug is cleared by the fix session that passes after it.
-// Each session carries `signal` from `latestSignals`. A fail with no time counts only while no pass exists.
-export function openFailures(sessions = []) {
+export function recheck(value = '', now = Date.now()) {
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) pass (\S.*)$/.exec(value);
+  if (!match) return null;
+  const time = Date.parse(match[1]);
+  if (!(time <= now) || new Date(time).toISOString() !== match[1]) return null;
+  return { ts: match[1], text: match[2] };
+}
+
+// External rechecks cover the feature only through the reported completion time.
+// Keep the original agent signals intact for Sessions.
+export function checkStatus(sessions = [], receipt = '') {
   const v = (s) => s.signal?.validation;
   const t = (s) => Date.parse(v(s)?.ts) || 0;
-  const lastPass = Math.max(-1, ...sessions.filter((s) => v(s)?.result === 'pass').map(t));
-  return sessions.filter((s) => v(s)?.result === 'fail' && t(s) > lastPass);
+  let pass = recheck(receipt);
+  for (const s of sessions) {
+    if (v(s)?.result === 'pass' && t(s) > (Date.parse(pass?.ts) || 0)) pass = v(s);
+  }
+  const lastPass = Date.parse(pass?.ts) || 0;
+  const failed = sessions.filter((s) => v(s)?.result === 'fail' && (!lastPass || t(s) >= lastPass));
+  return { failed, passed: failed.length ? null : pass };
+}
+
+export function openFailures(sessions) {
+  return checkStatus(sessions).failed;
 }
