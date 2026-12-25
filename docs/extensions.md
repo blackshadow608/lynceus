@@ -20,6 +20,16 @@ Start with the change a user should see. A plugin produces a note. An executor s
 
 Exit 0 and `ok` on a clean folder; exit 1 and one line per problem otherwise. Tests: `test/plugin-check.test.mjs`.
 
+## Manage a plugin from the board
+
+`src/plugin-manager.mjs` is the one place that moves a plugin between the staging folder (`config.pluginStagingDir`), its own managed store (`config.pluginManagedDir`) and the active plugins folder. Full contract and user guide: [plugins.md](plugins.md) "Manage plugins on the board". For code touching this area:
+
+- Never build a second manifest, name or note-clash rule here: `install` and `enable` both call `checkPlugin` (`src/plugin-check.mjs`) on the folder they are about to use. A new manifest field or activation rule in `src/plugins.mjs` is covered by the manager for free through that one function.
+- Enabled is derived from the filesystem (an active folder with this plugin's own `.lynceus-managed.json` marker), never stored as a flag anywhere under `data/`: a new field that needs to survive a `data/` wipe belongs in `manage.json` inside the managed store, not in a cache.
+- Every entry point (`install`, `enable`, `disable`, `remove`) validates the plugin name with `nameProblem` before it touches a path, and every write to a folder goes through `atomicBuild` (a temporary sibling, then one rename) or a rename-then-delete: no new code here should write into `pluginsDir/<name>` or `pluginManagedDir/<name>` a piece at a time.
+- A folder the manager did not put in the active plugins folder (no marker, or a marker naming another plugin) is unmanaged: a new action must check `ownsActive`-style ownership before it touches a name, the same way `enable`, `disable` and `remove` already do.
+- Exercise preview (valid, invalid, an unsafe symlinked path, a changed source), install, enable, disable and remove with stub plugin folders in a scratch `LYNCEUS_PLUGIN_STAGING` / `LYNCEUS_PLUGIN_MANAGED` / `LYNCEUS_PLUGINS`, never the real ones. See `test/plugin-manager.test.mjs`, `test/plugin-manager-routes.test.mjs` and [testing](testing.md).
+
 ## Add an executor in core
 
 The launch interface is internal. Installing a plugin does not register an executor.
