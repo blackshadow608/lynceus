@@ -244,3 +244,12 @@ test('restricted packages cannot read, replace or serve files through a broken m
   fs.symlinkSync(path.join(root, 'missing.md'), noteFile('limited'));
   assert.match(why('limited'), /Unsafe plugin note/);
 });
+
+test('a managed package with a missing manifest cannot fall back to a legacy page', () => {
+  reset();
+  const dir = put('managed');
+  fs.writeFileSync(path.join(dir, '.lynceus-managed.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'page.js'), 'export const page = true;');
+  fs.unlinkSync(path.join(dir, 'plugin.json'));
+  assert.equal(pluginFile('managed', 'page.js'), null);
+});

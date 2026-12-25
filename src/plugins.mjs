@@ -568,10 +568,14 @@ export function wasmFileProblem(root, rel) {
 // last check) — "no custom page in this sandbox" fails closed here even if it somehow did not fail closed earlier.
 export function pluginFile(name, rel) {
   if (typeof name !== 'string' || !NAME.test(name)) return null;
-  const p = getPlugin(name);
-  if (!p || p.state === 'broken' || p.sandbox !== 'legacy') return null;
   const dir = path.join(config.pluginsDir, name);
-  return isDir(dir) ? fileIn(dir, rel) : null;
+  if (!isDir(dir)) return null;
+  // Older hand-installed asset folders can have no manifest at all. Never
+  // downgrade a managed package or an unreadable manifest to that convention.
+  if (!fs.existsSync(path.join(dir, 'plugin.json')) && !fs.existsSync(path.join(dir, '.lynceus-managed.json')))
+    return fileIn(dir, rel);
+  const p = getPlugin(name);
+  return p?.sandbox === 'legacy' && p.state !== 'broken' ? fileIn(dir, rel) : null;
 }
 
 // The runs of the state with `tries`: for a scheduled run the scheduled tries of its day (the first run and its retries, the same on
