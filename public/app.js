@@ -572,20 +572,21 @@ function featureTab(f, tab) {
   const about = f.kv.filter((k) => !/^(stage|now|next|kind)/i.test(k.key));
   const newSessions = f.since ? f.since.sessions.filter((s) => s.prompts > 0).length : 0;
   const since = f.since && (newSessions || f.since.docs.length)
-    ? `<div class="bar meta" style="margin-top:14px"><span class="newdot"></span>Since your last visit (${when(f.since.ts)}):
+    ? `<div class="bar meta"><span class="newdot"></span>Since your last visit (${when(f.since.ts)}):
       ${newSessions ? `<button type="button" class="btn small" data-tab="sessions">${plural(newSessions, 'session')}</button>` : ''}
       ${f.since.docs.length ? `<button type="button" class="btn small" data-tab="activity">${plural(f.since.docs.length, 'file')} changed</button>` : ''}</div>` : '';
   const allBtn = (tab, label) => `<button type="button" class="btn small" data-tab="${tab}">${label} ›</button>`;
-  return `${since}
+  // 8px rhythm between sections comes from `.f-overview` spacing rules in feature.css, not inline styles here.
+  return `<div class="f-overview">${since}
     ${f.now || f.next || current.editing ? `<section class="${(f.now || current.editing === 'Now') && (f.next || current.editing === 'Next') ? 'two' : ''}">
       ${noteCard(f, 'Now', 'Now', f.now, '')}${noteCard(f, 'Next', 'Next step', f.next, ' blue')}</section>` : ''}
-    ${f.home && (!f.now || !f.next) && !current.editing ? `<div class="bar" style="margin-top:14px">${!f.now ? '<button type="button" class="btn small" data-edit="Now">+ Write what is happening now</button>' : ''}${!f.next ? '<button type="button" class="btn small" data-edit="Next">+ Write the next step</button>' : ''}</div>` : ''}
+    ${f.home && (!f.now || !f.next) && !current.editing ? `<div class="bar">${!f.now ? '<button type="button" class="btn small" data-edit="Now">+ Write what is happening now</button>' : ''}${!f.next ? '<button type="button" class="btn small" data-edit="Next">+ Write the next step</button>' : ''}</div>` : ''}
     ${waiting.length + comments.length + others.length ? `<section>${head('<span class="badge b-needs-me">!</span> Needs you', waiting.length + comments.length + others.length)}<div class="card amber">${waiting.slice(0, 6).map((it) => itemRow(it, false)).join('')}${others.slice(0, 6).map(otherNeed).join('')}${comments.slice(0, 6).map(commentNeed).join('')}</div></section>` : ''}
     ${open.length ? `<section>${head('Open work', open.length, `${f.home ? '<button type="button" class="btn small" data-form="task">+ Add task</button>' : ''}${allBtn('work', 'All work')}`)}<div class="card">${open.slice(0, 6).map((it) => itemRow(it)).join('')}</div></section>` : ''}
     ${!waiting.length && !open.length && all.length ? `<section><div class="card pad">${badge('done')} All tickets and tasks are done.</div></section>` : ''}
     ${f.summary ? `<section>${summaryBlock(f, 'overview')}</section>` : ''}
     ${real.length ? `<section>${head('Latest sessions', '', allBtn('sessions', 'All sessions'))}<div class="card">${real.slice(0, 3).map((s) => sessionRow(s)).join('')}</div></section>` : ''}
-    ${about.length || f.intro ? `<section>${more('about-' + f.key, 'About this feature', `<div class="card pad">${about.length ? `<dl class="kv">${about.map((k) => `<dt>${esc(k.key)}</dt><dd>${inline(k.value)}</dd>`).join('')}</dl>` : `<p>${inline(f.intro)}</p>`}</div>`)}</section>` : ''}`;
+    ${about.length || f.intro ? `<section>${more('about-' + f.key, 'About this feature', `<div class="card pad">${about.length ? `<dl class="kv">${about.map((k) => `<dt>${esc(k.key)}</dt><dd>${inline(k.value)}</dd>`).join('')}</dl>` : `<p>${inline(f.intro)}</p>`}</div>`)}</section>` : ''}</div>`;
 }
 
 // The form for a new task. It is written into the home note under `## Tasks`.
@@ -790,21 +791,26 @@ function featureView(f) {
     f.home && f.closed ? '<button type="button" class="btn small" data-act="key" data-key="Closed" data-value="" title="Removes the Closed line from the home note">Reopen</button>'
       : offered(f, 'close') ? '<button type="button" class="btn small" data-stage="_close">Close feature</button>' : '',
   ].filter(Boolean).join('');
-  return `<div class="bar feature-toolbar"><a class="btn small" href="#/">‹ Board</a><span class="meta">${esc(f.repo)}</span><span class="spacer"></span>
-    ${nextAction}${secondary ? more(`tbmenu-${f.key}`, '⋯ More', `<div class="bar menu-body">${secondary}</div>`) : ''}</div>
-  ${f.homeMissing ? `<p class="meta" style="margin-top:10px">This feature has tickets but no plan note yet. The first change you make here (stage, close, Now / Next, a decision or a task) creates <code>${esc(f.home)}</code>.</p>` : ''}
-  ${f.finished && !f.closed ? `<div class="card pad" style="margin-top:12px">${badge('done')} This feature is done: its last stage is reached.${f.stageMoved ? ` It moved from ${esc(f.stageMoved.from)} to ${esc(f.stageMoved.to)} by itself, because every check of ${esc(f.stageMoved.from)} is ticked.` : ''} It is under "Done and closed" on the Board.</div>` : ''}
-  ${f.closed ? `<div class="card pad" style="margin-top:12px"><span class="badge b-blocked">Closed</span> This feature was closed on ${esc(f.closed)}. It is off the board lists and no queue runs it.</div>` : ''}
+  return `<div class="f-head">
+    <nav class="f-crumb"><a href="#/">Board</a><span class="f-crumb-sep">/</span><span class="f-crumb-repo">${esc(f.repo)}</span></nav>
+    <div class="bar feature-toolbar f-head-row">
+      <div class="f-head-main"><h1 class="f-title">${esc(f.title)}</h1><div class="f-pills">${agentsPill(f.agents, f.key)}${failedPill(f.failed.length, f.passedCheck)}${me(f.needsMe)}</div></div>
+      <span class="spacer"></span>
+      ${nextAction}${secondary ? more(`tbmenu-${f.key}`, '⋯ More', `<div class="bar menu-body">${secondary}</div>`) : ''}
+    </div>
+    ${f.agents?.working ? `<div class="f-doing">${stepLine(f.doing, f.doing?.id)}</div>` : ''}
+  </div>
+  ${f.homeMissing ? `<p class="meta f-note">This feature has tickets but no plan note yet. The first change you make here (stage, close, Now / Next, a decision or a task) creates <code>${esc(f.home)}</code>.</p>` : ''}
+  ${f.finished && !f.closed ? `<div class="card pad f-note">${badge('done')} This feature is done: its last stage is reached.${f.stageMoved ? ` It moved from ${esc(f.stageMoved.from)} to ${esc(f.stageMoved.to)} by itself, because every check of ${esc(f.stageMoved.from)} is ticked.` : ''} It is under "Done and closed" on the Board.</div>` : ''}
+  ${f.closed ? `<div class="card pad f-note"><span class="badge b-blocked">Closed</span> This feature was closed on ${esc(f.closed)}. It is off the board lists and no queue runs it.</div>` : ''}
   ${f.closed ? '' : cleanupCard(f)}
-  <div class="bar" style="margin-top:14px"><h1>${esc(f.title)}</h1>${agentsPill(f.agents, f.key)}${failedPill(f.failed.length, f.passedCheck)}${me(f.needsMe)}</div>
-  ${f.agents?.working ? `<div style="margin-top:6px">${stepLine(f.doing, f.doing?.id)}</div>` : ''}
   ${driverBox(f)}
-  ${f.monitoring ? `<div class="card pad" style="margin-top:12px"><b>Release verification · ${esc(f.monitoring.status)}</b><p>${esc(f.monitoring.reason)}</p></div>` : ''}
-  ${f.failed.length ? `<div class="card pad red" style="margin-top:12px"><div class="label">A check failed</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="${esc(x.text || 'no details')} — open the session"><span class="txt wrap"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span></a>`).join('')}${f.home ? '<button type="button" class="btn small" data-act="key" data-key="Rechecked">Record successful recheck</button>' : ''}</div>` : ''}
-  ${f.kind === 'doc' ? '' : f.closed ? `<div class="stages" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}` : `<div class="stages">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${f.closed ? '' : nextStageButton(f)}</div>${stagePanel(f)}`}
+  ${f.monitoring ? `<div class="card pad f-note"><b>Release verification · ${esc(f.monitoring.status)}</b><p>${esc(f.monitoring.reason)}</p></div>` : ''}
+  ${f.failed.length ? `<div class="card pad red f-failed"><div class="f-failed-head"><span class="label">A check failed</span>${f.home ? '<button type="button" class="btn small primary" data-act="key" data-key="Rechecked">Record successful recheck</button>' : ''}</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="${esc(x.text || 'no details')} — open the session"><span class="txt wrap"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span></a>`).join('')}</div>` : ''}
+  ${f.kind === 'doc' ? '' : f.closed ? `<div class="stages f-stepper" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}` : `<div class="stages f-stepper">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${f.closed ? '' : nextStageButton(f)}</div>${stagePanel(f)}`}
   <div class="progress">${p.total ? `<div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div><b class="num">${p.done} of ${p.total}</b><span class="meta">${p.unit} done</span>` : ''}
     <span class="spacer"></span><span class="meta">Last activity ${ago(f.lastActivity)}</span></div>
-  <nav class="tabs">${TABS.map(([id, label]) => `<button type="button" class="tab${id === tab ? ' on' : ''}" data-tab="${id}">${label}${counts[id] ? count(counts[id]) : ''}</button>`).join('')}</nav>
+  <nav class="tabs f-tabs">${TABS.map(([id, label]) => `<button type="button" class="tab${id === tab ? ' on' : ''}" data-tab="${id}">${label}${counts[id] ? count(counts[id]) : ''}</button>`).join('')}</nav>
   ${featureTab(f, tab)}`;
 }
 

@@ -1,0 +1,57 @@
+/* Feature detail page only. Scoped classes (`f-…`) so nothing here reaches the Board, Tasks or
+   Queue pages, which keep their look from style.css. Reuses style.css's own tokens (--page,
+   --surface, --line, --ink, --meta, --blue, --link, --good, --amber, --red, …) so a change to
+   those values (the workspace design system) reaches this page without an edit here.
+   Rhythm: spacing in multiples of 8px; buttons 8px radius and cards 12px radius match style.css. */
+
+/* ---- header: breadcrumb, tightly grouped title, one action, overflow menu ---- */
+.f-head { margin-bottom: 24px; }
+.f-crumb { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--meta); margin-bottom: 8px; min-width: 0; }
+.f-crumb a { color: var(--meta); font-weight: 600; }
+.f-crumb a:hover { color: var(--ink); text-decoration: none; }
+.f-crumb-sep { color: var(--line-strong); }
+.f-crumb-repo { font-weight: 600; color: var(--meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.bar.f-head-row { align-items: flex-start; gap: 16px; row-gap: 12px; }
+.f-head-main { display: flex; flex-direction: column; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.f-title { font-size: 27px; font-weight: 650; line-height: 1.2; letter-spacing: -0.015em; margin: 0; overflow-wrap: anywhere; }
+.f-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.f-pills:empty { display: none; }
+.f-head-row > [data-start] { flex: none; }
+.f-doing { margin-top: 8px; }
+
+/* Status notices (home note missing, finished, closed, monitoring) between the header and the
+   stepper share one top margin, a multiple of 8px. */
+.f-note { margin-top: 16px; }
+
+/* ---- failed check: the recovery action sits in the card's own header, not after the list ---- */
+.card.pad.f-failed { margin-top: 16px; padding: 0; }
+.f-failed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid color-mix(in srgb, var(--red) 22%, var(--line)); }
+.f-failed-head .label { margin: 0; flex: 1 1 auto; min-width: 160px; }
+.f-failed .row { padding: 10px 16px; }
+
+/* ---- stage: a slim stepper, not a row of full-size pill buttons ---- */
+.stages.f-stepper { margin-top: 20px; gap: 4px; }
+.f-stepper .stage { padding: 5px 10px; font-size: 12.5px; border-radius: 8px; gap: 5px; }
+.f-stepper .stage.current { box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 22%, transparent); }
+.f-stepper .mark { font-size: 11px; }
+.f-stepper .arrow { width: 14px; height: 1px; background: var(--line-strong); font-size: 0; flex: none; align-self: center; }
+
+/* ---- tabs: understated, an underline rather than a segmented control ---- */
+.tabs.f-tabs { background: none; padding: 0; border-radius: 0; border-bottom: 1px solid var(--line); gap: 20px; margin-top: 20px; }
+.f-tabs .tab { padding: 8px 1px 9px; border-radius: 0; color: var(--meta); position: relative; }
+.f-tabs .tab:hover { background: none; color: var(--ink); }
+.f-tabs .tab.on { background: none; box-shadow: none; color: var(--ink); font-weight: 650; }
+.f-tabs .tab.on::after { content: ""; position: absolute; left: 1px; right: 1px; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--blue); }
+.f-tabs .tab:disabled.on::after { background: var(--line-strong); }
+
+/* ---- overview: aligned 8px rhythm between the sections that make up the first screen ---- */
+.f-overview > * + * { margin-top: 16px; }
+.f-overview section { margin-top: 0; }
+.f-overview section ~ section { margin-top: 24px; }
+.f-overview .card.pad { padding: 16px; }
+.f-overview .sec-head { margin-bottom: 8px; }
+
+@media (max-width: 480px) {
+  .f-head-main { flex-basis: 100%; }
+  .f-crumb-repo { max-width: 60vw; }
+}
