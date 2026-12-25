@@ -92,6 +92,15 @@ let running = null;
 let lastAttempt = -Infinity;
 
 const local = createLocalUsageCache({
+  async readAccount() {
+    // Scratch servers often redirect session logs without supplying a Codex stub.
+    // Never resolve the real CLI on PATH for those background reads.
+    const scratch = process.env.NODE_TEST_CONTEXT || process.env.STUB_STATE ||
+      (process.env.LYNCEUS_DATA && process.env.LYNCEUS_CODEX_SESSIONS);
+    if (scratch && !process.env.LYNCEUS_CODEX) return null;
+    const { codexRateLimits } = await import('./codex-runtime.mjs');
+    return codexRateLimits();
+  },
   async readSessions() {
     const { allSessions, sessionSource } = await import('./store.mjs');
     return allSessions().map((session) => session.provider === 'codex'
@@ -132,7 +141,8 @@ export function refreshUsage({ force = false } = {}) {
 
 const FILE_NOTE = 'The status line files that Claude Code sessions write after each reply (~/.local/share/agent-deck/context-usage).';
 const CMD_NOTE = 'The command claude -p "/usage" (runs locally, costs nothing).';
-const LOG_NOTE = 'Account rate-limit snapshots in indexed local Codex rollout logs. New data appears when Codex records another snapshot.';
+const ACCOUNT_NOTE = 'Read directly from Codex every five minutes and when you refresh.';
+const LOG_NOTE = 'If the account read fails, limits come from indexed local Codex rollout logs.';
 const ESTIMATE_NOTE = 'Token quota estimates are unavailable: indexed token totals do not establish how the provider calculates its account limits.';
 const OLD_MS = 30 * 60_000;
 
@@ -166,9 +176,12 @@ function claudeView(now, files) {
 
 export function usageView(now = Date.now(), files = readStatusFiles(), indexed = local.view()) {
   const claude = claudeView(now, files);
+  const { account } = indexed;
+  // Select a whole snapshot. A weekly-only account has no five-hour meter.
+  const limits = account?.limits ?? indexed.limits;
   const codexMeters = [
-    meter('session', 'Session', [indexed.limits?.session], now),
-    meter('week', 'Week', [indexed.limits?.week], now),
+    meter('session', 'Session', [limits?.session], now),
+    meter('week', 'Week', [limits?.week], now),
   ];
   return {
     ...claude,
@@ -176,7 +189,10 @@ export function usageView(now = Date.now(), files = readStatusFiles(), indexed =
       claude: { ...claude, stats: indexed.stats?.claude ?? null, estimateNote: ESTIMATE_NOTE },
       codex: {
         meters: codexMeters, stats: indexed.stats?.codex ?? null, estimateNote: ESTIMATE_NOTE,
-        sources: [{ name: 'Codex rollout logs', note: LOG_NOTE, at: Math.max(0, ...codexMeters.map((m) => m.at || 0)) || null, error: indexed.error }],
+        sources: [
+          { name: 'Codex account', note: ACCOUNT_NOTE, at: account?.at ?? null, error: account?.error ?? null },
+          { name: 'Codex rollout logs', note: LOG_NOTE, at: Math.max(indexed.limits?.session?.at || 0, indexed.limits?.week?.at || 0) || null, error: indexed.error },
+        ],
         refreshing: !!indexed.refreshing,
       },
     },

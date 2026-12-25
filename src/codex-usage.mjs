@@ -6,6 +6,24 @@ const MINUTE = 60_000;
 const SESSION_MINUTES = 5 * 60;
 const WEEK_MINUTES = 7 * 24 * 60;
 
+// The keyed account bucket wins over the single-bucket response of older clients.
+// Primary can be weekly. A missing duration says nothing about the window.
+export function parseCodexAccountLimits(raw, at = Date.now()) {
+  const keyed = raw?.rateLimitsByLimitId?.codex;
+  const limits = keyed ?? (raw?.rateLimits?.limitId === 'codex' ? raw.rateLimits : null);
+  const result = {};
+  if (!limits || (limits.limitId != null && limits.limitId !== 'codex')) return result;
+  for (const window of [limits.primary, limits.secondary]) {
+    if (!window) continue;
+    const { usedPercent: pct, windowDurationMins: minutes, resetsAt } = window;
+    const key = minutes === SESSION_MINUTES ? 'session' : minutes === WEEK_MINUTES ? 'week' : null;
+    if (!key || !Number.isFinite(pct) || pct < 0 || pct > 100) continue;
+    const reset = Number.isFinite(resetsAt) && resetsAt > 0 ? resetsAt * 1000 : null;
+    result[key] = { pct, resetsAt: reset, at, source: 'Codex account' };
+  }
+  return result;
+}
+
 // A rollout's token_count event may include an account-wide rate-limit snapshot.
 // Ignore model-specific buckets and use the actual window duration when supplied.
 export function parseCodexRateLimits(event) {
@@ -104,19 +122,44 @@ export function observedSessionStats(sessions, now = Date.now()) {
 
 // Keep the successful local data and deduplicate refreshes. Unchanged indexed files retain
 // their parsed snapshots so polling does not repeatedly read historical transcripts.
-export function createLocalUsageCache({ readSessions, readLimits = readCodexRateLimits, now = Date.now, intervalMs = MINUTE, forcedMs = 30_000 }) {
+export function createLocalUsageCache({ readSessions, readAccount, readLimits = readCodexRateLimits,
+  now = Date.now, intervalMs = MINUTE, forcedMs = 30_000 }) {
   let last = null, lastAttempt = -Infinity, error = null, running = null;
+  let account = null, accountAttempt = -Infinity;
   const files = new Map();
+
+  async function refreshAccount() {
+    try {
+      const raw = await readAccount();
+      const at = now();
+      const limits = parseCodexAccountLimits(raw, at);
+      if (limits.session || limits.week) {
+        account = { limits, at, error: null };
+        return;
+      }
+    } catch { /* RPC errors can contain private account information. */ }
+    account = { limits: null, at: account?.at ?? null, error: 'Could not read Codex account limits.' };
+  }
 
   function refresh({ force = false } = {}) {
     if (running) return running;
-    if (now() - lastAttempt < (force ? forcedMs : intervalMs)) return Promise.resolve();
-    lastAttempt = now();
+    const start = now();
+    const accountDue = readAccount && start - accountAttempt >= (force ? forcedMs : 5 * MINUTE);
+    if (!accountDue && start - lastAttempt < (force ? forcedMs : intervalMs)) return Promise.resolve();
+    lastAttempt = start;
     running = Promise.resolve().then(async () => {
+      if (accountDue) {
+        accountAttempt = start;
+        await refreshAccount();
+      }
       const sessions = await readSessions();
       const at = now();
       const stats = observedSessionStats(sessions, at);
       last = { ...last, at, stats };
+      if (account?.limits) {
+        error = null;
+        return;
+      }
       let limits = {};
       const seen = new Set();
       const codexSessions = sessions.filter((session) => session.provider === 'codex');
@@ -144,5 +187,5 @@ export function createLocalUsageCache({ readSessions, readLimits = readCodexRate
     return running;
   }
 
-  return { refresh, view: () => ({ ...last, error, refreshing: !!running }) };
+  return { refresh, view: () => ({ ...last, account, error, refreshing: !!running }) };
 }

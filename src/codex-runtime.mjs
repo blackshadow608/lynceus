@@ -8,7 +8,7 @@ import { sessionKey, sessionIdentity } from './session-id.mjs';
 
 // Each turn has its own stdio owner. An independent app-server can read the same rollout
 // while reporting an active turn as interrupted. Only events from the original owner count.
-async function connect(cwd, onMessage, onClose) {
+async function connect(cwd, onMessage, onClose, timeoutMs = 30_000) {
   const child = spawn(config.codexBin, ['app-server', '--listen', 'stdio://'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stderr.resume();
   const pending = new Map();
@@ -55,7 +55,7 @@ async function connect(cwd, onMessage, onClose) {
   function rpc(method, params) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => close(new Error(`Timed out waiting for Codex ${method}.`)), 30_000);
+      const timeout = setTimeout(() => close(new Error(`Timed out waiting for Codex ${method}.`)), timeoutMs);
       pending.set(id, {
         resolve: (value) => { clearTimeout(timeout); resolve(value); },
         reject: (error) => { clearTimeout(timeout); reject(error); },
@@ -68,6 +68,17 @@ async function connect(cwd, onMessage, onClose) {
     send({ method: 'initialized' });
     return { rpc, send, close, rejectRequest };
   } catch (e) { close(); throw e; }
+}
+
+// Never attach this read to a turn owner or forward account errors from the wire.
+export async function codexRateLimits() {
+  let client;
+  try {
+    client = await connect(undefined, null, null, 5000);
+    return await client.rpc('account/rateLimits/read');
+  } catch {
+    throw new Error('Could not read Codex account limits. Check the CLI and sign-in.');
+  } finally { client?.close(); }
 }
 
 let catalog;
