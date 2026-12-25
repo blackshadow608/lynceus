@@ -106,12 +106,16 @@ try {
           if (document.documentElement.scrollWidth > innerWidth + 1) result.push('horizontal overflow');
           if (/\bundefined\b|\bNaN\b|\[object Object\]/.test(app.innerText)) result.push('unrendered value');
           if (document.querySelectorAll('[data-nav].on').length !== 1) result.push('active tab count');
-          for (const stage of app.querySelectorAll('.frow .stage-word')) {
-            if (stage.closest('.frow').getClientRects().length && !stage.getClientRects().length) result.push('hidden stage');
-          }
           for (const row of app.querySelectorAll('.frow')) {
+            if (!row.getClientRects().length) continue;
             const stage = row.querySelector('.stage-word');
-            if (row.getClientRects().length && stage && !stage.getClientRects().length) result.push('hidden stage');
+            if (stage && !stage.getClientRects().length) result.push('hidden stage');
+            const cells = [...row.children].map((cell) => cell.getBoundingClientRect()).filter((box) => box.width && box.height);
+            for (const [index, a] of cells.entries()) for (const b of cells.slice(index + 1)) {
+              const dx = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const dy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              if (dx > 1 && dy > 1) result.push('overlapping feature columns');
+            }
           }
           for (const status of app.querySelectorAll('.stage-word, .badge')) {
             if (!status.getClientRects().length) continue;
