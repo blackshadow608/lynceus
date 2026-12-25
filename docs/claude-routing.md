@@ -1,7 +1,6 @@
 # Claude routing
 
-`src/pick.mjs` owns local stage defaults and cached task/ticket picks. Stage defaults
-are exposed for the driver to integrate into model, launch and UI choices.
+`src/pick.mjs` owns local stage defaults and cached task/ticket picks. The board and MCP use the same stage recommendations. Select your own setting in the form to inherit the local CLI configuration.
 
 `claudeStageChoice(step)` returns a fresh `{ model, effort }` pair:
 

@@ -13,7 +13,7 @@ run = [
   "npm test",
 ]
 
-# [review] pr is absent on purpose: no remote, no PR.
+# Direct delivery needs explicit authorization. There is no automatic PR command.
 
 [deliver]
 # source: CLAUDE.md:29 "The user merges the feature branch into the main checkout's branch."
@@ -21,4 +21,6 @@ merge = "me"
 method = "local"
 
 [monitor]
-success = "the feature note has a `**Monitored:** YYYY-MM-DD ok` line"
+success = "Verify test.yml on main and the release tag for the exact commit, then confirm the updated stable runtime, board and MCP. Leave monitoring open if any result is missing or unsuccessful."
+doc = "docs/releases.md"
+tools = ["GitHub Actions", "Lynceus MCP"]

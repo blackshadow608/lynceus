@@ -152,7 +152,7 @@ test('fix prompts: a tickets round says notes only, no commit, no push; a code r
   assert.match(workflow().prompts.fixAll, /\{ticketsRule\}/);
 });
 
-test('a code round: both fix prompts are word for word the text of main (same variables), plus the one line that says the MCP tools that act are not for the session', (t) => {
+test('a code round: both fix prompts are consistent with main plus the MCP rule and scoped validation guidance', (t) => {
   // A CI checkout has no local `main` (a pull request is a detached merge commit): `origin/main` if it is there, else no check.
   const repoDir = path.resolve(here, '..');
   const ref = ['main', 'origin/main'].find((r) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `${r}:workflow.json`], { cwd: repoDir }).status === 0);
@@ -165,6 +165,9 @@ test('a code round: both fix prompts are word for word the text of main (same va
   const noAct = (tpl) => {
     const line = workflow().prompts.fix.match(/^- The Lynceus MCP tools that act .* are not for this session.*$/m)?.[0];
     assert.ok(line, 'the fix prompt has the MCP line');
+    const evidence = workflow().prompts.fix.match(/\n\nValidation evidence: [^\n]+$/)?.[0];
+    assert.match(evidence, /"check".*"revision".*full-suite/);
+    if (!tpl.includes(evidence)) tpl += evidence;
     if (tpl.includes(line)) return tpl; // main has it after the merge
     return tpl.replace(/^(- Workflow rules: .*)$/m, `$1\n${line}`);
   };

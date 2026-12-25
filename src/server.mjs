@@ -1,6 +1,7 @@
 import { codexRequest, codexRespond, codexModels } from './codex-runtime.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { config, ROOT } from './config.mjs';
 import { ingest, archive } from './store.mjs';
@@ -32,7 +33,11 @@ import { estimateFeature } from './estimate-steps.mjs';
 const PUBLIC = path.join(ROOT, 'public');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
+// Capture at boot: changing the checkout cannot make an old process look upgraded.
+let commit = null;
+try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe', timeout: 2000 }).trim(); } catch { /* source archive */ }
 const routes = {
+  '/api/runtime': () => ({ commit, root: ROOT, vault: config.vault, data: config.dataDir }),
   '/api/board': () => board(),
   '/api/settings': () => ({ branchPrefix: config.branchPrefix, ticketKey: config.ticketKey, ticketKeyExample: config.ticketKeyExample }),
   // `steps`: what the feature offers now (`src/steps.mjs`); the page draws its step buttons and start form from it.

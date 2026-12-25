@@ -22,7 +22,7 @@ import { act, Conflict, repoFolders, twice, validateTaskClaim, taskLaunchContext
 import { trackerKeys } from './markers.mjs';
 import { agentOf, agentByPrefix, liveOf } from './live.mjs';
 import { summaryOf } from './summary.mjs';
-import { runOf, runNow, runConf, EFFORTS } from './pick.mjs';
+import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
@@ -114,7 +114,7 @@ const sessionBrief = (s, reasons) => ({
   activeMs: s.activeMs, outputTokens: s.tokens.output, contextTokens: s.contextTokens, model: s.model,
   active: s.active, agent: s.agent, itemDone: !!s.itemDone, subagents: s.subagents.length, firstPrompt: s.firstPrompt, reasons,
   kind: s.live?.kind, canStop: s.live?.canStop, canReply: s.live?.canReply, turnId: s.live?.turnId,
-  signal: latestSignals(s.signals), doing: s.doing || null,
+  signals: s.signals?.filter(e => e.type === 'validation'), signal: latestSignals(s.signals), doing: s.doing || null,
 });
 
 const maxTs = (list) => list.filter(Boolean).sort().at(-1) || null;
@@ -223,6 +223,13 @@ function runningOf(f) {
   return out;
 }
 
+function launchDefaults() {
+  const rd = { ...runConf(), efforts: EFFORTS };
+  rd.stages = Object.fromEntries(Object.entries({ plan: 'plan', ticketReview: 'ticket_review', stage: 'review', deliver: 'deliver', monitor: 'monitor', cleanup: 'cleanup' })
+    .map(([kind, step]) => [kind, claudeStageChoice(step, rd)]));
+  return rd;
+}
+
 const kvOf = (f, re) => f.kv.find((k) => re.test(k.key))?.value || '';
 
 // What waits for the user, as text: the items `needsOf` (`src/taskboard.mjs`) marks in `load()`.
@@ -238,6 +245,7 @@ const needsMeItems = (f) => [
 
 // The next step: what the note says, or else the first item that is not done.
 function nextOf(f) {
+  if (f.release && f.monitoring && !f.finished) return { state: null, text: f.monitoring.reason };
   const said = kvOf(f, /^next/i);
   if (said) return { state: null, text: said };
   if (f.release) return { state: null, text: f.finished ? 'Finish cleanup and close the feature' : `Monitor ${f.release.tag}` };
@@ -323,7 +331,7 @@ export async function taskStart(file, line) {
     item = { ...item, estimateId: step.estimateId, estimateRevision: step.estimateRevision, estimate: step.estimate, run: step.run || item.run };
   }
   const dirs = [...new Set([item.dir, ...(f ? startDirs(f) : [])])];
-  return { item: forPage(item), taskContext: taskLaunchContext(t), title: f?.title || path.basename(file, '.md'), key: item.featureKey, startDirs: dirs, runDefault: { ...runConf(), efforts: EFFORTS }, home_: os.homedir() };
+  return { item: forPage(item), taskContext: taskLaunchContext(t), title: f?.title || path.basename(file, '.md'), key: item.featureKey, startDirs: dirs, runDefault: launchDefaults(), home_: os.homedir() };
 }
 
 // The facts `busyWhy` (`src/busy.mjs`) needs for one task line: its state, its agent mark, its id in a queue.
@@ -416,6 +424,7 @@ const brief = (f) => {
     sessions: f.sessions.filter((s) => s.prompts > 0).length, active: f.sessions.some((s) => s.active),
     agents,
     doing: newestDoing(f),
+    release: f.release, monitoring: f.monitoring, monitorPolicy: f.monitoring ? kvOf(f, /^monitoring$/i) : null,
     failedChecks: checks.failed.length, passedCheck: checks.passed,
     next: kvOf(f, /^next/i), now: kvOf(f, /^now/i), nextStep: nextOf(f),
     ...health(f),
@@ -535,7 +544,7 @@ export function feature(key, { visit = true } = {}) {
     // The agent on each item: the newest session started for it that is still open.
     // A round session also works on every comment of its round; a session for one comment wins.
     running: runningOf(f),
-    queue: featureItems(key, { build: visit }).items.filter((i) => !i.done).map(forPage), runDefault: { ...runConf(), efforts: EFFORTS },
+    queue: featureItems(key, { build: visit }).items.filter((i) => !i.done).map(forPage), runDefault: launchDefaults(),
     outputs: outputsOf(f, sessions), startDirs: startDirs(f), worktree: worktreeInfo(f, repoChoices(vault.repos)), editor: config.editor, prompts: workflow().prompts || {}, vaultPath: config.vault, home_: os.homedir(),
     planDocs: [...new Set([f.home, ...f.docs.map((d) => d.rel).filter((r) => r.startsWith('Plans/') && !r.includes('/issues/'))].filter(Boolean))],
     driver: driverOf(f, sessions, vault.features.map((x) => x.key)),
@@ -969,7 +978,9 @@ function monitorOf(f) {
   const place = placeOf(f);
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const cfg = prof.config?.monitor || {};
-  const success = String(cfg.success || '').trim() || DEFAULT_SUCCESS;
+  const success = f.monitoring
+    ? 'The independent stable verifier must confirm CI on main and the tag, installed commit, MCP and board smoke checks. A note alone cannot pass this gate.'
+    : String(cfg.success || '').trim() || DEFAULT_SUCCESS;
   const tools = (Array.isArray(cfg.tools) ? cfg.tools : []).map((t) => String(t).trim()).filter(Boolean);
   const doc = String(cfg.doc || '').trim() || null;
   const closed = !!kvOf(f, /^closed/i);
@@ -985,7 +996,8 @@ function monitorOf(f) {
     doc: doc ? `\`${doc}\` (a path in the repo, or a skill: read it, or use it)` : 'none named in the profile: use the repo\'s CLAUDE.md / AGENTS.md',
     ...rulesVars(f, place.dir), today: todayOf(),
   }) : null;
-  return { open, why, item: MONITOR_ITEM, success, tools, doc, prompt, profile: profileLabel(prof), reading: !!prof.reading };
+  const instructions = open && f.monitoring ? prompt + '\n\nProject override: Read docs/releases.md. Report the exact CI state and hand off the stable update to the external coordinator. Never stop this server or write Monitored ok yourself. Current gate: ' + f.monitoring.status : prompt;
+  return { open, why, item: MONITOR_ITEM, success, tools, doc, prompt: instructions, profile: profileLabel(prof), reading: !!prof.reading };
 }
 
 // The ticket review step: "Review tickets ›" on the Work tab starts a session that reviews the tickets before the build

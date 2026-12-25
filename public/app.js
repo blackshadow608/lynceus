@@ -628,7 +628,7 @@ function deliverButton(f) {
 function monitorButton(f) {
   const m = f.monitor;
   if (!m) return '';
-  if (offered(f, 'monitor')) return `<button type="button" class="btn small primary" data-start="monitor" title="A session checks the change in production: ${esc(m.success)}. It writes a **Monitored:** line in the home note.">▶ Monitor ›</button>`;
+  if (offered(f, 'monitor')) return `<button type="button" class="btn small primary" data-start="monitor" title="A session checks the change in production: ${esc(m.success)}. ${f.monitoring ? 'The independent verifier records CI and runtime evidence.' : 'It writes a **Monitored:** line in the home note.'}">▶ Monitor ›</button>`;
   return m.why ? `<span class="meta" title="Monitor waits">Monitor waits: ${esc(m.why)}.</span>` : '';
 }
 
@@ -765,6 +765,7 @@ function featureView(f) {
   <div class="bar" style="margin-top:14px"><h1>${esc(f.title)}</h1>${agentsPill(f.agents, f.key)}${failedPill(f.failed.length, f.passedCheck)}${me(f.needsMe)}</div>
   ${f.agents?.working ? `<div style="margin-top:6px">${stepLine(f.doing, f.doing?.id)}</div>` : ''}
   ${driverBox(f)}
+  ${f.monitoring ? `<div class="card pad" style="margin-top:12px"><b>Release verification · ${esc(f.monitoring.status)}</b><p>${esc(f.monitoring.reason)}</p></div>` : ''}
   ${f.failed.length ? `<div class="card pad red" style="margin-top:12px"><div class="label">A check failed</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="Open the session"><span class="txt one"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span><span class="meta">›</span></a>`).join('')}${f.home ? '<button type="button" class="btn small" data-act="key" data-key="Rechecked">Record successful recheck</button>' : ''}</div>` : ''}
   ${f.kind === 'doc' ? '' : f.closed ? `<div class="stages" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}` : `<div class="stages">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'current' && s.final ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${s.id}" title="${esc(stageTip(s))}">${s.state === 'done' || (s.state === 'current' && s.final) ? '<span class="mark">✓</span>' : ''}${esc(s.state === 'current' && f.workState || s.label)}</button>`).join('')}${guess}${f.stageSource === 'note' && f.home ? '<span class="badge b-stage" title="A **Stage:** line in the home note sets the stage. The files and notes do not move it.">Stage set by hand</span><button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>' : ''}${f.closed ? '' : nextStageButton(f)}${!f.closed && f.home ? '<button type="button" class="btn small" data-stage="_set" title="Set the stage by hand">Set stage</button>' : ''}</div>${stagePanel(f)}`}
   <div class="progress">${p.total ? `<div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div><b class="num">${p.done} of ${p.total}</b><span class="meta">${p.unit} done</span>` : ''}
@@ -2169,6 +2170,7 @@ function startForm(f, options, drafts = new Map(), selected = null) {
   const opts = (list, v) => [['', 'your setting'], ...[...new Set([...list, v].filter(Boolean))].map((x) => [x, x])]
     .map(([val, label]) => `<option value="${esc(val)}"${val === v ? ' selected' : ''}>${esc(label)}</option>`).join('');
   const runHow = codex && options.estimate ? 'Codex estimate available. You can change the settings for this session.'
+    : !codex && rd.stages?.[kind] ? 'Claude stage recommendation. Change the model or effort for this session, or choose your setting.'
     : kind === 'plan' ? 'A planning session is a talk with you, so it keeps your own model and effort.'
     : selected && selected !== (run?.provider || 'claude') ? 'Using the selected agent’s defaults for this session.'
     : run ? `Chosen: ${run.how || 'set in the note'}.` : 'The default from workflow.json: this item is not an agent task.';

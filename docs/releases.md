@@ -13,3 +13,19 @@ Keep the stable clone on a detached release tag and the vault outside it. Finish
 After that, `npm run update:stable` fetches the latest stable numeric tag. It checks ancestry and the package version and refuses dirty checkouts. An explicit tag allows an intentional downgrade. A repeated update keeps the existing rollback point. Run `npm start`, refresh the browser and verify the board and a known ticket. Stop the server before `npm run rollback` and restart afterwards. The previous commit is stored locally in refs/lynceus/previous. A version predating these scripts requires Git for the next switch.
 
 The updater never runs setup. Review template changes separately before applying them to existing notes.
+
+## Verified releases of Lynceus
+
+Run `npm run preflight` once before parallel work. Give each worker a separate set of files and focused tests. Keep all required queue checks. Record the test identifier and revision in validation signals. A partial green run cannot attest to a full suite. Review the integrated diff and repeat the relevant reproductions after fixes. Keep direct publication subject to the owner's approval.
+
+For a new direct release add these headers to the feature home above its first section, replacing the placeholders with real values.
+
+```markdown
+**Delivery:** direct vX.Y.Z FULL_COMMIT_SHA
+**Monitoring:** github-stable OWNER/REPO
+```
+
+1. Check with `node src/release-ci.mjs OWNER/REPO vX.Y.Z FULL_COMMIT_SHA`. A missing, cancelled, failed or inaccessible required run blocks installation. Retry a complete run after runner capacity failures. A partial retry may lack evidence for the other job.
+2. Run the updater from an independent terminal with the stable clone as its current directory. Use the same environment as the server. Run `node /path/to/reviewed/scripts/install-verified.mjs OWNER/REPO vX.Y.Z FULL_COMMIT_SHA PORT PROJECT/FEATURE --dry-run` and inspect the JSON. Repeat without the flag only after authorization. The stable process must be a dedicated Node process without a watcher. Drain sessions and queues first. A failed upgrade attempts to restore the prior verified commit. Inspect recovery evidence before retrying.
+3. From the upgraded stable clone run `npm run monitor:stable -- OWNER/REPO vX.Y.Z FULL_COMMIT_SHA PROJECT/FEATURE`. This checks CI again, confirms the boot revision and local settings, and probes the board, ticket presence and MCP. Refresh the board. The local receipt under data/stable-monitor is scoped to the feature and release. A new tag or commit requires fresh evidence. Re-run after a later CI attempt or a rollback. A receipt records a point-in-time check and does not poll GitHub.
+4. Only then consider cleanup. A free-form Monitored line is insufficient for this opt-in policy. Existing projects retain the original behavior.

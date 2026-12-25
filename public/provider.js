@@ -1,10 +1,12 @@
-// The model and effort the start form shows first: a Codex item keeps its own (empty = Codex settings), a planning
-// session keeps the user's own, every other start takes the item's pick, else the run default (`runDefault`).
+// The model and effort the start form shows first: a Codex item keeps its own (empty = Codex settings), Claude stages use
+// local recommendations where configured, other starts use the item pick or run default (`runDefault`).
 // One rule for the page's form and the server's step list (`src/steps.mjs`).
 export function startRun(kind, run, rd, selected = null, estimate = null) {
   if (selected && selected !== (run?.provider || 'claude')) run = { provider: selected };
   const provider = run?.provider || 'claude';
   if (provider === 'codex') return { provider, model: run.model || estimate?.model || '', effort: run.effort || estimate?.effort || '' };
+  const stage = rd?.stages?.[kind];
+  if (stage) return { provider, model: run?.model || stage.model, effort: run?.effort || stage.effort };
   if (kind === 'plan') return { provider, model: '', effort: '' };
   return { provider, model: run?.model || rd?.model || '', effort: run?.effort || rd?.effort || '' };
 }

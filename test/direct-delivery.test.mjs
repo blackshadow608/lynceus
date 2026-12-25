@@ -229,3 +229,24 @@ test('only real header PR and delivery fields count across fenced headings', asy
     assert.equal(scan().release, null);
   }
 });
+
+test('opt-in stable gate binds real CI evidence, installation and smoke to the exact release', async () => {
+  const { saveReceipt } = await import('../src/stable-monitor.mjs');
+  const policy = '**Monitoring:** github-stable org/app';
+  home([direct, policy, ok].join('\n'));
+  assert.equal(scan().current, 'Monitor');
+  assert.match(page().monitor.prompt, /external coordinator/);
+  const runs = ['main', 'v1.2.3'].map((ref, i) => ({ ref, id: i+1, attempt: 1, url: 'https://github.com/org/app/actions/runs/' + (i+1) }));
+  const proof = { repo:'org/app', key, sha: commit, tag:'v1.2.3', installed:commit, smoke:true, status:'passed', runs, at:new Date().toISOString() };
+  for (const change of [{ installed:base }, { status:'failed' }, { status:'waiting' }, { runs:runs.slice(0,1) }, { smoke:false }, {sha:tip}]) {
+    saveReceipt(at('data'), { ...proof, ...change });
+    assert.equal(scan().current, 'Monitor');
+  }
+  saveReceipt(at('data'), proof);
+  assert.equal(row().workState, 'Done');
+  assert.match(await next(), /Do now: .*"step":"close"/);
+  home(['**Delivery:** direct v1.2.4 ' + tip, policy, ok].join('\n'));
+  assert.equal(scan().current, 'Monitor');
+  home([direct, '**Monitoring:** external service', ok].join('\n'));
+  assert.equal(scan().current,'Done');
+});

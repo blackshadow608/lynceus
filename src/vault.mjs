@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
 import { config, workflow, today as todayNow } from './config.mjs';
 import { worktreesOf } from './links.mjs';
@@ -287,6 +288,7 @@ function stagesOf(f) {
   const checkDirect = direct && explicit < 0 && !closedNote && built && clean;
   const release = checkDirect && evidence.length === 1 && singleRepo(f)
     ? verifiedRelease(mainOf(f.repo), evidence[0], f.worktrees.map((w) => w.branch).filter(Boolean)) : null;
+  const monitoring = stableMonitor(config.dataDir, f.key, direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [], release);
   let delivery = null;
   // An old monitor result must not hide a withdrawn release when the worktree is gone.
   const dl = () => (delivery ||= deliveryOf(f, { delivered: (monitoredOk && !direct) || closedNote }));
@@ -326,7 +328,7 @@ function stagesOf(f) {
       return d.trees.filter((t) => !t.remote).every((t) => t.branch && isGitMain(t.main) && branchDelivered(t.main, t.branch));
     }
     // Monitor: the last `**Monitored:** YYYY-MM-DD ok …` line.
-    if (rule === 'monitored') return monitoredOk;
+    if (rule === 'monitored') return monitoring ? monitoring.status === 'passed' : monitoredOk;
     if (rule === 'closed') return closedNote;
     if (rule.startsWith('file:')) return rule.slice(5).split('|').some((g) => local.some((p) => globRe(g).test(p)));
     // `checks:<file>`: the file exists, has checkbox lines, and every one that is not cancelled is ticked.
@@ -365,6 +367,7 @@ function stagesOf(f) {
     closed: 'the home note has a **Closed:** line',
     end: 'this is the last stage',
   };
+  if (monitoring) RULES.monitored = monitoring.reason;
   if (release) {
     RULES.reviewed = 'work is complete and the last code review has no open comments';
     RULES.delivered = `Git confirms direct release ${release.tag} at ${release.commit} on main`;
@@ -388,7 +391,7 @@ function stagesOf(f) {
   });
   const now = stages.find((s) => s.state === 'current');
   const unverified = checkDirect && !release && (now?.id === 'build' || now?.id === 'deliver');
-  return { stages, ahead, moved, release, unverified, source: explicit >= 0 ? 'note' : 'files', current: now?.label || 'Done', finished: !now || now.final };
+  return { stages, ahead, moved, release, monitoring, unverified, source: explicit >= 0 ? 'note' : 'files', current: now?.label || 'Done', finished: !now || now.final };
 }
 
 // ---- review rounds -----------------------------------------------------------

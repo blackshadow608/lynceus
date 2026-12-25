@@ -207,12 +207,12 @@ test('a step that is not offered is refused with the reason of the step list, an
   assert.equal(stubSessions().length, before);
 });
 
-test('do plan: the planning session gets the resume brief of GET /api/brief, in the feature worktree, with your own model', async () => {
+test('do plan: the planning session gets the resume brief of GET /api/brief, in the feature worktree, with the Claude planning recommendation', async () => {
   const brief = await page('/api/brief?key=app/tix');
   const { s, text } = await startsLikeTheForm('app/tix', 'plan');
   assert.equal(s.prompt, brief.prompt.trim());
-  assert.equal(s.model, null);
-  assert.match(text, /model your setting, effort your setting/);
+  assert.equal(s.model, 'opus');
+  assert.match(text, /model opus, effort high/);
 });
 
 test('do ticket_review: the session of "Review tickets ›", its prompt and folder', async () => {
@@ -245,6 +245,7 @@ test('do review: the agent review session, with the item of its folder and the e
   assert.equal(s.prompt, `${form.prompt.trimEnd()}\n\nAlso:\nLook hardest at the form.`);
   assert.equal(s.name, `One: ${form.item}`);
   assert.match(form.item, /^review round 1: app$/);
+  assert.deepEqual([s.model, s.effort], ['opus','high']);
 });
 
 test('do open_pr, deliver, monitor and cleanup: each session runs in the folder and with the prompt of its form', async () => {
