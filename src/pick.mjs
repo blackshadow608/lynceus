@@ -13,18 +13,33 @@ import { notify } from './events.mjs';
 // On 2026-11-30 every background session ran on the user's own setting (Opus, xhigh) and the
 // 5-hour spend limit was hit. Most tasks need much less.
 
-const PROMPT_VERSION = 3; // bump when the prompt or the schema changes: every task is picked again
+const PROMPT_VERSION = 4; // bump when the prompt or the schema changes: every task is picked again
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL_RE = /^[a-z][\w.[\]-]{1,60}$/i;
 
-export function runConf() {
-  const r = workflow().run || {};
+const CLAUDE_ALIASES = ['haiku', 'sonnet', 'opus'];
+
+export function runConf(r = workflow().run || {}) {
+  // Automatic picks use subscription aliases only; explicit note/default settings stay intact.
+  const models = (Array.isArray(r.models) ? r.models : CLAUDE_ALIASES).filter((m) => CLAUDE_ALIASES.includes(m));
   return {
-    picker: r.picker === undefined ? 'haiku' : r.picker || null,
-    models: Array.isArray(r.models) && r.models.length ? r.models : ['haiku', 'sonnet', 'opus'],
+    picker: models.length ? (r.picker === undefined ? 'haiku' : r.picker || null) : null,
+    models,
     model: r.default?.model || 'sonnet',
     effort: r.default?.effort || 'medium',
   };
+}
+
+// A stage default is a local lookup, never a paid pick. The driver applies it only after
+// explicit choices, and only when its available model/effort options contain the pair.
+export function claudeStageChoice(step, { models = runConf().models, efforts = EFFORTS } = {}) {
+  const defaults = {
+    plan: ['opus', 'high'], ticket_review: ['opus', 'high'], review: ['opus', 'high'],
+    monitor: ['sonnet', 'medium'], deliver: ['sonnet', 'high'], cleanup: ['sonnet', 'medium'],
+  };
+  if (!Object.hasOwn(defaults, step)) return null;
+  const [model, effort] = defaults[step];
+  return models.includes(model) && efforts.includes(effort) ? { model, effort } : null;
 }
 
 const SYSTEM = (models) => `You choose the model and the effort level for a Claude Code session. The session does one task alone in a code repo, with no person watching. You see only the task text. You do not use tools.
@@ -34,12 +49,13 @@ Models, cheapest first: ${models.join(', ')}. Effort levels, lowest first: low, 
 Cost grows fast with both. Choose the cheapest pair that will very likely finish the task right the first time. A failed run costs more than a bigger model.
 
 Guide:
-- haiku, low: a tiny mechanical change with an exact target: fix a typo, change one value, rename, move lines.
-- sonnet, medium: normal work, also in several files, when the task says what to change and has a clear "done when": a small feature, a bug in a known place, a UI tweak. Reading code is normal work.
-- sonnet, high: only when the task does not say where in the code the change goes, or it needs new tests.
-- opus, high: design choices, a new module, a hard bug, research, or a vague "done when".
-- opus, xhigh: only a large change across many parts, or a bug that was not fixed before.
-- A research session (the text says so) only reads code and notes and writes findings and questions; it changes no code: haiku or sonnet, effort low or medium, never opus. sonnet when the task touches much code or is vague.
+- sonnet, medium is the default for normal scoped work with clear acceptance criteria, including several files, reading unfamiliar code, and adding tests. A new module or a design choice alone does not require opus.
+- sonnet, high: complex but bounded work, such as a difficult local bug, a multi-file refactor, or substantial implementation and test reasoning within one subsystem.
+- opus, high: cross-cutting changes with concurrency or coordination hazards, data migration/integrity risks, or release, deployment and rollback risks spanning subsystems. Prefer it when an error could corrupt data or break a release.
+- haiku, low: only a trivial mechanical edit with an exact target and enough supplied context to verify it: a typo, one literal value, or a supported rename. Never haiku for ambiguous work, behavior changes, concurrency, data or release risks.
+- Do not escalate merely because tests are needed, code must be located, or the task is long. For vague work choose sonnet, high unless concrete cross-cutting risks justify opus, high. Do not routinely choose xhigh.
+- A research session only reads code and notes and writes findings and questions; it changes no code. Prefer sonnet, medium; sonnet, high for complex scoped investigation. Use opus, high only for cross-cutting concurrency, data or release risk analysis. Haiku is only for a trivial supported lookup.
+- Choose only from the allowed models above. Use Claude Code aliases (haiku, sonnet, opus), never fable or a dated API model ID. If a guide model is unavailable, choose an allowed model that can safely complete the work.
 
 why: one plain sentence, at most 15 words: what in the task led to this choice.`;
 
@@ -66,7 +82,7 @@ function pick(hash, text, conf) {
   const p = (async () => {
     try {
       const out = await askJson(text, { model: conf.picker, schema: schemaOf(conf.models), system: SYSTEM(conf.models), budgetUsd: 0.1, timeoutMs: 90_000 });
-      if (!conf.models.includes(out.model) || !EFFORTS.includes(out.effort)) throw new Error(`answer out of range: ${out.model} / ${out.effort}`);
+      if (!conf.models.includes(out.model) || !EFFORTS.slice(0, 4).includes(out.effort)) throw new Error(`answer out of range: ${out.model} / ${out.effort}`);
       savePick(hash, { model: out.model, effort: out.effort, why: String(out.why || '').replace(/\s+/g, ' ').trim().slice(0, 160), picker: conf.picker });
       failed.delete(hash);
     } catch (e) {
