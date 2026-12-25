@@ -15,7 +15,9 @@ import { stopClaudeSession } from './live.mjs';
 // provider with no `screen` / `reply` / `stop` entry, or no entry in the registry at all (an unknown id prefix),
 // is refused, not guessed. `mcpReply` and `mcpScreen` are extra booleans only the MCP tools read (`src/mcp-tools.mjs`,
 // `src/mcp-supervise.mjs`): the MCP `agent_reply` and `agents` schemas are narrower than the page's, so a provider can
-// support the page's reply/screen and still decline the MCP ones.
+// support the page's reply/screen and still decline the MCP ones. `canMcpScreen` / `canMcpReply` are true only when
+// the registry entry both sets the flag and has the matching function: a flag with no function behind it (a broken
+// entry) is never taken as support, so the MCP tools' guidance comes from what a provider can actually do.
 //
 // `createDispatcher(registry)` is the dispatcher itself, built from a registry (a `Map` of provider name → entry).
 // Production code below builds the real registry and keeps the one dispatcher built on it; `cloneRegistry` hands a
@@ -28,21 +30,30 @@ export function createDispatcher(registry) {
     if (!fn) throw new Error(`This session's provider ("${provider}") does not support ${label}.`);
     return fn;
   }
+  const hasCapability = (id, name) => typeof registry.get(sessionIdentity(String(id || '')).provider)?.[name] === 'function';
 
   // `async`, so an unknown provider or a missing capability is a rejection like any other refusal, never a sync throw.
   const screenFor = async (args, opts) => capabilityFor(args.id, 'screen', 'a screen')(args, opts);
   const replyFor = async (args) => capabilityFor(args.id, 'reply', 'a reply')(args);
   const stopFor = async (args) => capabilityFor(args.id, 'stop', 'stop')(args);
 
-  // For the MCP tools, who ask before trying: a provider that is unknown, or that has not set the flag, answers false.
-  const canMcpScreen = (id) => !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpScreen;
-  const canMcpReply = (id) => !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpReply;
+  // Whether the session's provider has the capability at all (on the page, through `screenFor` / `replyFor`),
+  // regardless of the MCP flag: the guidance for a provider with none of these must not point at the page either.
+  const canScreen = (id) => hasCapability(id, 'screen');
+  const canReply = (id) => hasCapability(id, 'reply');
 
-  // `agent_reply`'s refusal when the provider does not take it through MCP (version 1: Codex needs a `turnId`,
-  // `requestId` and `token` the MCP schema does not carry); null when the provider does.
+  // For the MCP tools, who ask before trying: true only with both the flag and the function it promises.
+  const canMcpScreen = (id) => canScreen(id) && !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpScreen;
+  const canMcpReply = (id) => canReply(id) && !!registry.get(sessionIdentity(String(id || '')).provider)?.mcpReply;
+
+  // `agent_reply`'s refusal when the provider does not take it through MCP; null when the provider does. A provider
+  // with its own `reply` (version 1: Codex, which needs a `turnId`, `requestId` and `token` the MCP schema does not
+  // carry) is pointed at the page; a provider with none at all has no page reply either, so the message says so
+  // instead of pointing somewhere that does not help.
   function mcpReplyRefusal(id) {
     if (canMcpReply(id)) return null;
     const { provider } = sessionIdentity(String(id || ''));
+    if (!canReply(id)) return `A ${provider} session has no reply control in this version: it cannot be answered through MCP or on the page.`;
     return `A ${provider} session is not answered through MCP in version 1: answer it on the page ("Answer the agent").`;
   }
 
@@ -61,7 +72,7 @@ export function createDispatcher(registry) {
     return executor.start;
   }
 
-  return { screenFor, replyFor, stopFor, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor };
+  return { screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor };
 }
 
 const executors = new Map([
@@ -74,7 +85,7 @@ const executors = new Map([
 // isolated dispatcher from (`createDispatcher`). Never mutates the registry this module runs on.
 export const cloneRegistry = () => new Map(executors);
 
-export const { screenFor, replyFor, stopFor, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor } = createDispatcher(executors);
+export const { screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor } = createDispatcher(executors);
 
 const MODEL_RE = /^[a-z][\w.[\]-]{1,60}$/i;
 

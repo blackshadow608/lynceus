@@ -7,7 +7,7 @@ import { usageView } from './usage.mjs';
 import { ingest } from './store.mjs';
 import { liveOf, liveLookup, onlyLynceusCalls } from './live.mjs';
 import { fingerprint } from './reply.mjs';
-import { screenFor, canMcpScreen } from './executors.mjs';
+import { screenFor, canReply, canMcpScreen } from './executors.mjs';
 import { briefText } from './brief.mjs';
 import { ticketsText, resolveKey } from './tickets.mjs';
 import { scanVault } from './vault.mjs';
@@ -137,7 +137,9 @@ const countStates = (rows) => {
 
 // The lines of one waiting session: its screen, choices and fingerprint. A session with no screen gives a reason, never an error.
 async function screenLines(r, lookup) {
-  if (!canMcpScreen(r.id)) return ['    keys: none. This session is answered on the page (agent_reply refuses it).'];
+  if (!canMcpScreen(r.id)) return [canReply(r.id)
+    ? '    keys: none. This session is answered on the page (agent_reply refuses it).'
+    : `    keys: none. This session's provider has no reply control in this version: it cannot be answered through MCP or on the page.`];
   if (r.kind && r.kind !== 'background') return ['    keys: none. This session is open in a terminal: answer it there.'];
   try {
     const { screen, choices, canType } = await screenFor({ id: r.id }, { lookup });
