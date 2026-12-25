@@ -20,9 +20,10 @@ import { stopClaudeSession } from './live.mjs';
 // entry) is never taken as support, so the MCP tools' guidance comes from what a provider can actually do.
 //
 // `createDispatcher(registry)` is the dispatcher itself, built from a registry (a `Map` of provider name → entry).
-// Production code below builds the real registry and keeps the one dispatcher built on it; `cloneRegistry` hands a
-// test a copy of the real entries (Claude, Codex) to add a third, test-only adapter to and build its own dispatcher
-// from, with `createDispatcher` — never by mutating the registry this module runs on.
+// Production code below builds the real registry and keeps the one dispatcher built on it. A test builds its own
+// registry, with only its own test adapters (never a copy of this module's Map: its entry objects are shared by
+// reference, so a shallow copy still lets a test mutate a production entry), and its own dispatcher from it with
+// `createDispatcher`; it exercises real Claude and Codex through this module's own exports instead.
 export function createDispatcher(registry) {
   function capabilityFor(id, name, label) {
     const { provider } = sessionIdentity(String(id || ''));
@@ -80,10 +81,6 @@ const executors = new Map([
   ['codex', { start: startCodexTurn, manual: 'Start this Codex ticket from its ticket panel',
     screen: codexRequest, reply: codexRespond, stop: codexStop, mcpScreen: false, mcpReply: false }],
 ]);
-
-// Test-only: a copy of the real registry (Claude, Codex) a test can add a third adapter to and build its own,
-// isolated dispatcher from (`createDispatcher`). Never mutates the registry this module runs on.
-export const cloneRegistry = () => new Map(executors);
 
 export const { screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, queueRestriction, executorFor } = createDispatcher(executors);
 

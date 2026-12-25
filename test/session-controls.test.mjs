@@ -7,9 +7,10 @@ import { execFileSync } from 'node:child_process';
 
 // The session-control dispatcher of src/executors.mjs: `screenFor`, `replyFor`, `stopFor` read the provider from the
 // session id (`sessionIdentity` of src/session-id.mjs) and call that provider's own capability. `createDispatcher`
-// builds the dispatcher from a registry Map, so a test builds its own isolated instance (`cloneRegistry` plus a
-// test-only adapter) to exercise a third provider, instead of a production registry mutator (there is none): the
-// module's own dispatcher, built on its own registry, must stay unaware of anything a test adds to a clone.
+// builds the dispatcher from a registry Map, so a test builds its own registry — holding only its own test-only
+// adapters, never a copy of the production Map (whose entry objects are shared by reference, so even a shallow copy
+// would let a test mutate a production entry) — to exercise a third provider. Real Claude and Codex are exercised
+// below through this module's own exports (`screenFor` etc.), never through a test registry.
 //
 // Every path this file's imports can reach (Codex sessions and archive, plugins, local config) is pointed at a
 // scratch folder, with stub binaries for `claude` and `codex`, before the first import of tool code; the scratch
@@ -37,18 +38,17 @@ const waitingId = execFileSync(process.execPath, [stubClaude, '--bg', '--name', 
 before(() => new Promise((r) => setTimeout(r, 3000)));
 
 const {
-  screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, createDispatcher, cloneRegistry,
+  screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, canMcpReply, mcpReplyRefusal, createDispatcher,
 } = await import('../src/executors.mjs');
 const { fingerprint } = await import('../src/reply.mjs');
 
 test('an isolated dispatcher reaches a third adapter by its own id prefix, and never mutates the production registry', async () => {
-  const registry = cloneRegistry();
-  registry.set('stub3', {
+  const registry = new Map([['stub3', {
     screen: async ({ id }) => ({ id, screen: 'stub3 screen', choices: [], canType: false }),
     reply: async () => { throw new Error('stub3 declines to reply.'); },
     stop: async ({ id }) => ({ id, agent: 'stopped' }),
     mcpScreen: true, mcpReply: true,
-  });
+  }]]);
   const iso = createDispatcher(registry);
   const screen = await iso.screenFor({ id: 'stub3:a1' });
   assert.equal(screen.screen, 'stub3 screen');
@@ -62,8 +62,7 @@ test('an isolated dispatcher reaches a third adapter by its own id prefix, and n
 });
 
 test('an adapter that truly omits reply fails closed like an unknown provider, not a crash, and gives truthful MCP guidance', async () => {
-  const registry = cloneRegistry();
-  registry.set('stub4', { screen: async ({ id }) => ({ id, screen: 'stub4 screen', choices: [], canType: false }), mcpScreen: true });
+  const registry = new Map([['stub4', { screen: async ({ id }) => ({ id, screen: 'stub4 screen', choices: [], canType: false }), mcpScreen: true }]]);
   const iso = createDispatcher(registry);
   const screen = await iso.screenFor({ id: 'stub4:b1' });
   assert.equal(screen.screen, 'stub4 screen');
