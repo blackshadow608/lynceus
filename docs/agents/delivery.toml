@@ -21,6 +21,6 @@ merge = "me"
 method = "local"
 
 [monitor]
-success = "Verify test.yml on main and the release tag for the exact commit, then confirm the updated stable runtime, board and MCP. Leave monitoring open if any result is missing or unsuccessful."
+success = "Verify Linux CI on main and the pre-install macOS suite for the exact tagged commit, then confirm the updated stable runtime, board and MCP. Leave monitoring open if any result is missing or unsuccessful."
 doc = "docs/releases.md"
 tools = ["GitHub Actions", "Lynceus MCP"]

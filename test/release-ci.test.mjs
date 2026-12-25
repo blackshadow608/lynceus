@@ -12,12 +12,12 @@ const run = (ref, fields = {}) => ({
   event: 'push', head_branch: ref, head_sha: sha, path: '.github/workflows/test.yml',
   status: 'completed', conclusion: 'success', ...fields,
 });
-const jobs = (fields = {}) => ['ubuntu-latest', 'macos-latest'].map((os) => ({
+const jobs = (fields = {}) => ['ubuntu-latest'].map((os) => ({
   name: `test (${os})`, status: 'completed', conclusion: 'success', ...fields,
 }));
 const list = (key, items, count = items.length, headers = {}) => new Response(JSON.stringify({ total_count: count, [key]: items }), { headers });
 
-function fixture({ main = [run('main')], release = [run(tag)], jobLists = {}, override } = {}) {
+function fixture({ main = [run('main')], jobLists = {}, override } = {}) {
   const calls = [];
   const fetchImpl = async (url, options) => {
     calls.push(url);
@@ -34,8 +34,8 @@ function fixture({ main = [run('main')], release = [run(tag)], jobLists = {}, ov
       assert.equal(parsed.searchParams.get('head_sha'), sha);
       assert.equal(parsed.searchParams.get('per_page'), '100');
       const ref = parsed.searchParams.get('branch');
-      assert.ok(['main', tag].includes(ref));
-      return list('workflow_runs', ref === 'main' ? main : release);
+      assert.equal(ref, 'main');
+      return list('workflow_runs', main);
     }
     const attempt = parsed.pathname.match(new RegExp(`^/repos/${repo}/actions/runs/(\\d+)/attempts/(\\d+)/jobs$`));
     assert.ok(attempt, `Unexpected URL ${url}`);
@@ -46,7 +46,7 @@ function fixture({ main = [run('main')], release = [run(tag)], jobLists = {}, ov
   return { calls, verify: (input = {}) => verifyCI({ repo, tag, sha, fetchImpl, ...input }) };
 }
 
-test('requires exact successful test workflow push evidence for main and tag, selecting latest run and attempt', async () => {
+test('requires exact successful test workflow push evidence for main only, selecting latest run and attempt', async () => {
   const { calls, verify } = fixture({ main: [
     run('main', { id: 90, run_number: 9, run_attempt: 5, conclusion: 'failure' }),
     run('main', { id: 101, run_number: 11, run_attempt: 1, conclusion: 'failure' }),
@@ -60,11 +60,9 @@ test('requires exact successful test workflow push evidence for main and tag, se
   assert.equal(evidence.status, 'passed');
   assert.deepEqual(evidence.runs, [
     { ref: 'main', url: `https://github.com/${repo}/actions/runs/101`, id: 101, attempt: 2 },
-    { ref: tag, url: `https://github.com/${repo}/actions/runs/200`, id: 200, attempt: 1 },
   ]);
   assert.deepEqual(calls.filter((url) => url.includes('/jobs')).sort(), [
     `https://api.github.com/repos/${repo}/actions/runs/101/attempts/2/jobs?per_page=100`,
-    `https://api.github.com/repos/${repo}/actions/runs/200/attempts/1/jobs?per_page=100`,
   ]);
 });
 
@@ -77,31 +75,27 @@ test('a newer failure or pending rerun supersedes an earlier successful run', as
     [{ run_attempt: 2, status: 'queued', conclusion: null }, 'waiting'],
     [{ run_attempt: 2, conclusion: null }, 'unknown'],
   ]) {
-    const { verify, calls } = fixture({ release: [run(tag), run(tag, fields)] });
+    const { verify, calls } = fixture({ main: [run('main'), run('main', fields)] });
     const check = await verify();
     assert.equal(check.status, expected);
-    assert.equal(check.runs[1].attempt, 2);
-    assert.ok(!calls.some((url) => url.includes('/runs/200/')));
+    assert.equal(check.runs[0].attempt, 2);
+    assert.ok(!calls.some((url) => url.includes('/jobs')));
   }
   const { verify } = fixture({ main: [run('main'), run('main', { id: 101, run_number: 11, conclusion: 'failure' })] });
   assert.equal((await verify()).status, 'failed');
 });
 
-test('missing exact push on either ref cannot pass', async () => {
-  for (const input of [
-    { main: [] }, { release: [] }, { release: [run('main')] },
-    { main: [run('main', { head_sha: otherSha })] },
-    { release: [run(tag, { event: 'pull_request' })] },
-    { release: [run(tag, { path: `.github/workflows/test.yml@refs/heads/${tag}` })] },
-  ]) {
-    assert.equal((await fixture(input).verify()).status, 'waiting');
+test('a different ref, event or SHA cannot substitute for main', async () => {
+  for (const main of [[], [run(tag)], [run('main', { head_sha: otherSha })],
+    [run('main', { event: 'pull_request' })], [run('main', { path: '.github/workflows/other.yml' })]]) {
+    assert.equal((await fixture({ main }).verify()).status, 'waiting');
   }
 });
 
-test('both required jobs must succeed in each latest attempt', async () => {
-  for (const ref of ['100/1', '200/1']) {
+test('the required Linux job must succeed in the latest attempt', async () => {
+  for (const ref of ['100/1']) {
     for (const [jobList, expected] of [
-      [jobs().slice(0, 1), 'unknown'],
+      [[{...jobs()[0], name:'test (macos-latest)'}], 'unknown'],
       [[...jobs(), jobs()[0]], 'unknown'],
       [jobs({ conclusion: 'failure' }), 'failed'],
       [jobs({ conclusion: 'cancelled' }), 'failed'],
@@ -115,7 +109,7 @@ test('both required jobs must succeed in each latest attempt', async () => {
       assert.equal((await fixture({ jobLists: { [ref]: jobList } }).verify()).status, expected, ref);
     }
   }
-  const { verify } = fixture({ main: [run('main', { run_attempt: 2 })], jobLists: { '100/2': [jobs()[0]] } });
+  const { verify } = fixture({ main: [run('main', { run_attempt: 2 })], jobLists: { '100/2': [] } });
   assert.equal((await verify()).status, 'unknown');
 });
 
@@ -127,7 +121,6 @@ test('malformed, ambiguous, or paginated evidence fails closed', async () => {
   ]) {
     assert.equal((await fixture({ main }).verify()).status, 'unknown');
   }
-  assert.equal((await fixture({ release: [run(tag, { id: 100 })] }).verify()).status, 'unknown');
   for (const response of [
     () => new Response('bad json'),
     () => new Response('{}'),
@@ -141,7 +134,7 @@ test('malformed, ambiguous, or paginated evidence fails closed', async () => {
   }
   for (const response of [
     () => list('jobs', jobs(), 3),
-    () => list('jobs', jobs(), 2, { link: '<https://api.github.com/page2>; rel="next"' }),
+    () => list('jobs', jobs(), 1, { link: '<https://api.github.com/page2>; rel="next"' }),
     () => list('jobs', [null]),
   ]) {
     const { verify } = fixture({ override: (url) => url.pathname.includes('/runs/100/') ? response() : undefined });
@@ -162,7 +155,7 @@ test('a network error or timeout, including during JSON reading, is unknown', as
   const evidence = await check;
   assert.equal(evidence.status, 'unknown');
   assert.match(evidence.reason, /timed out/);
-  assert.equal(signals.length, 2);
+  assert.equal(signals.length, 1);
   assert.ok(signals.every((signal) => signal.aborted));
 });
 
@@ -181,7 +174,7 @@ test('the standalone CLI returns successful JSON with injected offline evidence'
   const responses = {
     main: { total_count: 1, workflow_runs: [run('main')] },
     [tag]: { total_count: 1, workflow_runs: [run(tag)] },
-    jobs: { total_count: 2, jobs: jobs() },
+    jobs: { total_count: 1, jobs: jobs() },
   };
   const preload = `globalThis.fetch = async (url) => new Response(JSON.stringify(${JSON.stringify(responses)}[new URL(url).searchParams.get('branch') ?? 'jobs']));`;
   const cli = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, 'src/release-ci.mjs', repo, tag, sha], { encoding: 'utf8' });

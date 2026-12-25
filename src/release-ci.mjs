@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const requiredJobs = ['test (ubuntu-latest)', 'test (macos-latest)'];
+const requiredJobs = ['test (ubuntu-latest)'];
 const pending = new Set(['queued', 'in_progress', 'requested', 'waiting', 'pending']);
 const unsuccessful = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'neutral', 'skipped', 'stale', 'startup_failure']);
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
@@ -94,7 +94,7 @@ async function verifyRef({ repo, sha, ref, fetchImpl }) {
       const jobState = stateOf(job);
       if (jobState !== 'passed') return result(jobState, `${ref}: ${name} ${jobState} (${job.conclusion ?? job.status})`, evidence);
     }
-    return result('passed', `${ref}: both required jobs passed`, evidence);
+    return result('passed', `${ref}: required Linux job passed`, evidence);
   } catch (error) {
     return result('unknown', `${ref}: ${error?.message ?? String(error)}`, evidence);
   }
@@ -106,11 +106,8 @@ export async function verifyCI({ repo, tag, sha, fetchImpl = globalThis.fetch } 
       typeof sha !== 'string' || !/^[a-f\d]{40}$/i.test(sha) || typeof fetchImpl !== 'function') {
     return result('unknown', 'Expected a GitHub owner/repo, stable tag vX.Y.Z and full commit SHA');
   }
-  const checks = await Promise.all(['main', tag].map((ref) => verifyRef({ repo, sha: sha.toLowerCase(), ref, fetchImpl })));
-  const status = ['failed', 'unknown', 'waiting', 'passed'].find((status) => checks.some((check) => check.status === status));
-  const runs = checks.flatMap((check) => check.runs);
-  if (status === 'passed' && runs[0].id === runs[1].id) return result('unknown', 'Main and tag returned the same workflow run', runs);
-  return result(status, checks.map((check) => check.reason).join('; '), runs);
+  // The installer independently peels the release tag and verifies its ancestry.
+  return verifyRef({ repo, sha: sha.toLowerCase(), ref: 'main', fetchImpl });
 }
 
 // Usage: node src/release-ci.mjs owner/repo vX.Y.Z <full-sha>

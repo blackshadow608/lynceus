@@ -979,7 +979,7 @@ function monitorOf(f) {
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const cfg = prof.config?.monitor || {};
   const success = f.monitoring
-    ? 'The independent stable verifier must confirm CI on main and the tag, installed commit, MCP and board smoke checks. A note alone cannot pass this gate.'
+    ? 'The independent stable verifier must confirm Linux CI on main and a pre-install Mac test of the same tagged revision, installed commit, MCP and board smoke checks. A note alone cannot pass this gate.'
     : String(cfg.success || '').trim() || DEFAULT_SUCCESS;
   const tools = (Array.isArray(cfg.tools) ? cfg.tools : []).map((t) => String(t).trim()).filter(Boolean);
   const doc = String(cfg.doc || '').trim() || null;

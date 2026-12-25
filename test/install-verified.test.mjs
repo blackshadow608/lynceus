@@ -77,6 +77,10 @@ function fixture(t) {
     }
   }
   const io = {
+    verifyMac(root, id) {
+      assert.equal(id, sha);
+      return { sha:id, platform:'darwin', status:'passed', at:new Date().toISOString() };
+    },
     env: {}, root, sleep: async () => {},
     run(tool, a, options) {
       assert.equal(options.cwd, root);
@@ -118,7 +122,7 @@ function fixture(t) {
     },
     async verifyCI(input) {
       s.ciCalls.push(input);
-      return { status: s.ci, reason: 'CI ' + s.ci, runs: ['main', tag].map((ref, i) => ({
+      return { status: s.ci, reason: 'CI ' + s.ci, runs: ['main'].map((ref, i) => ({
         ref, id: i + 1, attempt: 1, url: 'https://github.com/' + repo + '/actions/runs/' + (i + 1),
       })) };
     },
@@ -158,7 +162,7 @@ test('installs only the exact published SHA, records proof and repeats without c
   f.response = route => route === '/api/runtime' && f.head === old && new Response('', { status: 404 });
   const r = await f.install();
   assert.equal(r.status, 'passed', JSON.stringify(r));
-  assert.deepEqual(f.ciCalls, [{ repo, tag, sha }]);
+  assert.deepEqual(f.ciCalls, [{ repo, tag, sha }, { repo, tag, sha }]);
   assert.deepEqual(f.ancestry, [[old, sha], [sha, main]]);
   assert.deepEqual(f.actions, ['stop ' + f.pid, 'checkout ' + sha, 'start ' + sha, 'remember']);
   assert.equal(f.children[0].detached, true);
@@ -166,7 +170,7 @@ test('installs only the exact published SHA, records proof and repeats without c
   assert.equal(r.previousSha, old);
   assert.equal(r.smoke, true);
   assert.deepEqual(r.checks, { board: true, mcp: true, key, version: '1.2.3', runtime: sha });
-  assert.deepEqual(r.runs.map(run => run.ref), ['main', tag]);
+  assert.deepEqual(r.runs.map(run => run.ref), ['main']);
   assert.equal(r.before.markdownFiles, 2);
   assert.match(r.before.configSha256, /^[0-9a-f]{64}$/);
   assert.match(r.before.markdownSha256, /^[0-9a-f]{64}$/);
@@ -217,6 +221,8 @@ test('fails closed before any shutdown, even on a late change', async t => {
     ['not on main', { unrelated: sha }, /merge-base/],
     ['tracked settings', { tracked: 'config.local.json' }, /local settings/],
     ...['failed', 'waiting', 'unknown'].map(ci => ['CI ' + ci, { ci }, /CI/]),
+    ['failed local tests', f => { f.io.verifyMac = () => { throw Error('macOS suite failed'); }; }, /macOS suite failed/],
+    ['wrong local revision', f => { f.io.verifyMac = () => ({ status:'passed', platform:'darwin', sha:old, at:new Date().toISOString() }); }, /macOS verification/],
     ['incomplete CI', f => { f.io.verifyCI = async () => ({ status: 'passed', runs: [{ ref: 'main' }, { ref: tag }] }); }, /CI evidence/],
     ['waiting agent', { agents: '0 working, 1 waiting (all features).' }, /Agents/],
     ['unknown agents', { agents: '' }, /Agents/],

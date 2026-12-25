@@ -1,4 +1,6 @@
 // Run from the upgraded stable checkout, independently of any Lynceus worker.
+import fs from 'node:fs';
+import { macFile } from '../src/mac-verification.mjs';
 import { execFileSync } from 'node:child_process';
 import { config, ROOT } from '../src/config.mjs';
 import { saveReceipt } from '../src/stable-monitor.mjs';
@@ -29,6 +31,9 @@ try {
   } else {
     if (git('rev-parse', 'HEAD') !== sha || git('rev-parse', tag + '^{commit}') !== sha || git('status','--porcelain'))
       throw Error('Expected a clean checkout at the exact release');
+    const mac = JSON.parse(fs.readFileSync(macFile(config.dataDir, sha), 'utf8'));
+    if (mac.repo !== repo || mac.tag !== tag || mac.sha !== sha || mac.platform !== 'darwin' ||
+        mac.status !== 'passed' || !(Date.parse(mac.at) <= Date.now())) throw Error('Missing local macOS verification');
     const runtime = await get('/api/runtime');
     if (runtime.commit !== sha || runtime.root !== ROOT || runtime.vault !== config.vault || runtime.data !== config.dataDir)
       throw Error('Wrong running process, revision or configuration');
@@ -41,7 +46,7 @@ try {
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'next',arguments:{key}}})});
     if (rpc.result?.isError || !rpc.result?.content?.[0]?.text?.startsWith(key + ' ·')) throw Error('MCP probe failed');
     if (git('rev-parse','HEAD') !== sha) throw Error('Checkout changed during verification');
-    record({status:'passed',runs:ci.runs,installed:sha,smoke:true});
+    record({status:'passed',runs:ci.runs,installed:sha,smoke:true,mac});
   }
 } catch (error) {
   record({status:'failed',reason:error.message});

@@ -236,9 +236,9 @@ test('opt-in stable gate binds real CI evidence, installation and smoke to the e
   home([direct, policy, ok].join('\n'));
   assert.equal(scan().current, 'Monitor');
   assert.match(page().monitor.prompt, /external coordinator/);
-  const runs = ['main', 'v1.2.3'].map((ref, i) => ({ ref, id: i+1, attempt: 1, url: 'https://github.com/org/app/actions/runs/' + (i+1) }));
-  const proof = { repo:'org/app', key, sha: commit, tag:'v1.2.3', installed:commit, smoke:true, status:'passed', runs, at:new Date().toISOString() };
-  for (const change of [{ installed:base }, { status:'failed' }, { status:'waiting' }, { runs:runs.slice(0,1) }, { smoke:false }, {sha:tip}]) {
+  const runs = ['main'].map((ref, i) => ({ ref, id: i+1, attempt: 1, url: 'https://github.com/org/app/actions/runs/' + (i+1) }));
+  const proof = { mac:{ platform:'darwin', status:'passed', sha:commit }, repo:'org/app', key, sha: commit, tag:'v1.2.3', installed:commit, smoke:true, status:'passed', runs, at:new Date().toISOString() };
+  for (const change of [{ installed:base }, { status:'failed' }, { status:'waiting' }, { runs:[] }, { mac:null }, { mac:{ platform:'darwin', status:'passed', sha:tip } }, { smoke:false }, {sha:tip}]) {
     saveReceipt(at('data'), { ...proof, ...change });
     assert.equal(scan().current, 'Monitor');
   }
