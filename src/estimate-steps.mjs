@@ -27,13 +27,16 @@ function taskText(t) {
 
 const withoutDoneDate = (text) => text.replace(/\s+✅\uFE0F?\s*\d{4}-\d{2}-\d{2}(?=\s*$)/u, '').trimEnd();
 
-function ticketScope(t, sections) {
+function ticketScopeText(t, sections) {
   const requirements = sections.filter((s) => /^(acceptance|done when|requirements|scope|goal|description)\b/i.test(s));
-  return [`Ticket: ${t.num || ''} ${t.title || t.rel}`, ...requirements].join('\n')
-    .split('\n').map((line) => {
-      const box = line.match(TASK);
-      return box && /^[ xX/]$/.test(box[2]) ? `${box[1]}] ${withoutDoneDate(box[4])}` : line;
-    }).join('\n');
+  return [`Ticket: ${t.num || ''} ${t.title || t.rel}`, ...requirements].join('\n');
+}
+
+function ticketScope(text) {
+  return text.split('\n').map((line) => {
+    const box = line.match(TASK);
+    return box && /^[ xX/]$/.test(box[2]) ? `${box[1]}] ${withoutDoneDate(box[4])}` : line;
+  }).join('\n');
 }
 
 // Review covers the entire feature, including completed work. Status, dates, session
@@ -97,10 +100,12 @@ function entriesOf(f) {
   });
   const reviewTickets = tickets.filter((t) => t.state !== 'cancelled');
   const reviewTasks = tasks.filter((t) => t.state !== 'cancelled');
-  const ticketRequirements = reviewTickets.map((t) => ticketScope(t, documents.get(t)));
+  const rawRequirements = reviewTickets.map((t) => ticketScopeText(t, documents.get(t)));
+  const ticketRequirements = rawRequirements.map(ticketScope);
+  const openTasks = tasks.filter((t) => !completed(t)).map(taskText);
   const scope = [
     ...ticketRequirements,
-    ...tasks.filter((t) => !completed(t)).map(taskText),
+    ...openTasks,
   ].join('\n');
   for (const [step, objective] of Object.entries(OBJECTIVES)) {
     if (f.kind && f.kind !== 'feature' && ['ticket_review', 'cleanup'].includes(step)) continue;
@@ -110,6 +115,10 @@ function entriesOf(f) {
     if (step === 'review') {
       const evidence = reviewEvidence(f, reviewTickets, reviewTasks, documents);
       item.choiceText = text;
+      // v0.3.2 excluded completed tasks and normalized checkboxes differently.
+      // Reconstruct its exact input to recognize saved choices from that release.
+      const legacyScope = [...rawRequirements.map((s) => s.replace(/\[[ xX]\]/g, '[]')), ...openTasks].join('\n');
+      item.legacyChoiceText = [featureText, `Objective: ${objective}`, legacyScope].filter(Boolean).join('\n\n');
       if (evidence) item.text += `\n\n${evidence}`;
     }
     entries.push({ step, item });

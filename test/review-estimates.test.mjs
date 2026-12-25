@@ -1,5 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,4 +145,83 @@ test('review evidence refresh leaves other stage estimates and a manual choice i
   assert.equal(savedEstimate(key, current), null);
   await estimateFeature(changed, { id });
   assert.equal(calls().length, count + 1);
+});
+
+const choicesFile = 'Lynceus model choices.md';
+const completedHome = homeText.replace('- [ ]', '- [x]').replace('Check restart', 'Check restart ✅ 2026-12-25');
+const legacyText = [
+  'Feature: Review feature\nRepository: app\nGoal: Keep writes atomic',
+  'Objective: Review the implemented changes against the feature goals and tickets, run checks and record findings.',
+  'Ticket: 01 Save changes\nDone when\n\n- [] One write per request\n',
+].join('\n\n');
+const legacyManual = { id, model: 'gpt-6.2-sol', effort: 'medium', complexity: 'low', why: 'Selected manually.', manual: true };
+const legacyToken = createHash('sha256').update(JSON.stringify([key, id, legacyText])).digest('hex');
+const choicesNote = () => fs.readFileSync(path.join(vault, choicesFile), 'utf8');
+
+function seedLegacyChoice() {
+  put(home, completedHome);
+  put(ticket, ticketText);
+  // The actual v0.3.2 Markdown record uses the old scope hash, omitting the completed task.
+  put(choicesFile, `# Lynceus model choices\n\n- ${legacyToken} ${JSON.stringify({ key, choice: legacyManual })}\n`);
+}
+
+test('v0.3.2 manual review choice survives an upgrade and reset removes the legacy row', async () => {
+  seedLegacyChoice();
+  const first = review();
+  assert.equal(first.legacyChoiceText, legacyText);
+  assert.match(first.choiceText, /state survives restart/);
+  const before = choicesNote();
+  const count = calls().length;
+  assert.deepEqual(savedEstimate(key, first), legacyManual);
+  assert.deepEqual(attachEstimates(feature(), [{ step: 'review', kind: 'stage' }])[0].estimate, legacyManual);
+  assert.equal(choicesNote(), before, 'reads leave the vault untouched');
+  assert.equal(calls().length, count);
+
+  put(ticket, ticketText.replace('One write per request', 'One write per transaction'));
+  assert.equal(savedEstimate(key, review()), null, 'edited acceptance criteria invalidate the old hash');
+  put(ticket, ticketText);
+  assert.deepEqual(savedEstimate(key, review()), legacyManual);
+  assert.deepEqual(await estimateFeature(feature(), { id, choice: null }), { estimates: [] });
+  assert.equal(savedEstimate(key, review()), null);
+  assert.ok(!choicesNote().includes(legacyToken));
+});
+
+test('explicit estimation upgrades a legacy review choice to the complete scope', async () => {
+  seedLegacyChoice();
+  const count = calls().length;
+  assert.deepEqual(await estimateFeature(feature(), { id }), { estimates: [legacyManual] });
+  assert.equal(calls().length, count);
+  assert.ok(!choicesNote().includes(legacyToken));
+  assert.deepEqual(savedEstimate(key, review()), legacyManual);
+
+  put(home, completedHome.replace('state survives restart', 'state survives two restarts'));
+  assert.equal(savedEstimate(key, review()), null, 'completed task requirements are part of the migrated scope');
+  put(home, completedHome);
+  assert.deepEqual(savedEstimate(key, review()), legacyManual);
+  assert.deepEqual(await estimateFeature(feature(), { id, choice: null }), { estimates: [] });
+  assert.equal(savedEstimate(key, review()), null);
+});
+
+test('replacement choices cannot be recovered as legacy choices for expanded scope', async () => {
+  seedLegacyChoice();
+  const replacement = { model: 'gpt-6.2-astra', effort: 'high' };
+  const { estimates: [manual] } = await estimateFeature(feature(), { id, choice: replacement });
+  assert.equal(manual.model, replacement.model);
+  assert.ok(!choicesNote().includes(legacyToken));
+  assert.deepEqual(savedEstimate(key, review()), manual);
+  put(home, completedHome.replace('state survives restart', 'state survives two restarts'));
+  assert.equal(savedEstimate(key, review()), null);
+  put(home, completedHome);
+  await estimateFeature(feature(), { id, choice: null });
+
+  // A new choice whose scope happens to equal the old hash must also reject new completed tasks.
+  put(home, completedHome.split('\n## Tasks')[0] + '\n');
+  const { estimates: [newManual] } = await estimateFeature(feature(), { id, choice: replacement });
+  assert.deepEqual(savedEstimate(key, review()), newManual);
+  put(home, completedHome);
+  assert.equal(savedEstimate(key, review()), null);
+  await estimateFeature(feature(), { id, choice: null });
+  assert.equal(savedEstimate(key, review()), null);
+  put(home, completedHome.split('\n## Tasks')[0] + '\n');
+  assert.deepEqual(savedEstimate(key, review()), newManual, 'reset does not erase a choice for another scope');
 });

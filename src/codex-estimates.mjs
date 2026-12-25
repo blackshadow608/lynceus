@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { choiceLine, writeChoice } from './write.mjs';
+import { choiceLine, Conflict, writeChoice } from './write.mjs';
 import { config } from './config.mjs';
 import { codexModels } from './codex-runtime.mjs';
 
@@ -29,6 +29,30 @@ function validEstimate(value) {
     Object.keys(value).length === FIELDS.length && FIELDS.every((field) => Object.hasOwn(value, field) && nonempty(value[field]));
 }
 
+function checkedEstimate(value, item) {
+  const { manual, ...record } = value || {};
+  return validEstimate(record) && record.id === item.id ? (manual === true ? value : record) : null;
+}
+
+// Only explicit vault choices from v0.3.2 qualify for the legacy lookup.
+// New review choices carry a scope marker, even if their hash matches an old one.
+function legacyChoice(key, item, token) {
+  if (item.legacyChoiceText === undefined) return null;
+  const legacyToken = hash([key, item.id, item.legacyChoiceText]);
+  if (legacyToken === token) return null;
+  const row = choiceLine(legacyToken);
+  if (!row) return null;
+  try {
+    const record = JSON.parse(row.slice(legacyToken.length + 3));
+    const value = checkedEstimate(record?.choice, item);
+    return record?.key === key && record.reviewScope === undefined && value?.manual
+      ? { token: legacyToken, row, value } : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 function supported(models, choice) {
   return models.some((model) => model.model === choice?.model && model.efforts.includes(choice.effort));
 }
@@ -39,9 +63,10 @@ export function savedEstimate(key, item) {
   const token = choiceToken(key, item);
   const row = choiceLine(token);
   try {
-    const value = row ? JSON.parse(row.slice(token.length + 3)).choice : JSON.parse(fs.readFileSync(file, 'utf8'));
-    const { manual, ...record } = value || {};
-    return validEstimate(record) && record.id === item.id ? (manual === true ? value : record) : null;
+    if (row) return checkedEstimate(JSON.parse(row.slice(token.length + 3)).choice, item);
+    const legacy = legacyChoice(key, item, token);
+    if (legacy) return legacy.value;
+    return checkedEstimate(JSON.parse(fs.readFileSync(file, 'utf8')), item);
   } catch (error) {
     if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
     throw error;
@@ -60,11 +85,25 @@ function storeEstimate(key, item, value) {
   }
 }
 
+// An explicit estimate can bind an older choice to the full current scope.
+// Merely opening the board must leave the choices note untouched.
+function upgradeReviewChoice(key, item, value) {
+  if (!value.manual || item.legacyChoiceText === undefined) return;
+  const token = choiceToken(key, item);
+  const row = choiceLine(token);
+  if (row && JSON.parse(row.slice(token.length + 3)).reviewScope === true) return;
+  const legacy = legacyChoice(key, item, token);
+  writeChoice(token, row, { key, choice: value, reviewScope: true });
+  if (legacy) writeChoice(legacy.token, legacy.row, null);
+}
+
 export async function saveChoice(key, item, choice) {
   const file = itemFile(key, item);
   const token = choiceToken(key, item);
   const expected = choiceLine(token);
+  const legacy = legacyChoice(key, item, token);
   if (choice === null) {
+    if (legacy) writeChoice(legacy.token, legacy.row, null);
     writeChoice(token, expected, null);
     fs.rmSync(file, { force: true });
     return null;
@@ -72,9 +111,11 @@ export async function saveChoice(key, item, choice) {
   if (!nonempty(choice?.model) || !nonempty(choice?.effort) || !supported(await codexModels(), choice)) {
     throw new Error('Choose a model and effort supported by your installed Codex.');
   }
+  if (legacyChoice(key, item, token)?.row !== legacy?.row) throw new Conflict('Model choice changed. Reload and retry.');
   const value = { id: item.id, model: choice.model, effort: choice.effort,
     complexity: savedEstimate(key, item)?.complexity ?? 'unknown', why: 'Selected manually.', manual: true };
-  writeChoice(token, expected, { key, choice: value });
+  writeChoice(token, expected, { key, choice: value, ...(item.legacyChoiceText !== undefined && { reviewScope: true }) });
+  if (legacy) writeChoice(legacy.token, legacy.row, null);
   return value;
 }
 
@@ -132,7 +173,7 @@ async function evaluate(models, items) {
       '-c', 'approval_policy="never"', '--model', EVALUATOR, '-c', 'model_reasoning_effort="low"',
       '--output-schema', schema, '--output-last-message', output, '-'];
     // The evaluator needs the full current evidence, but not the manual choice's scope key.
-    const prompt = PROMPT + JSON.stringify({ models, items: items.map(({ choiceText, ...item }) => item) });
+    const prompt = PROMPT + JSON.stringify({ models, items: items.map(({ choiceText, legacyChoiceText, ...item }) => item) });
     // Resolve a configured relative executable before changing the child's working folder.
     const bin = config.codexBin.includes(path.sep) ? path.resolve(config.codexBin) : config.codexBin;
     await new Promise((resolve, reject) => {
@@ -188,8 +229,10 @@ async function runBatch(key, items) {
   const missing = [];
   for (const item of items) {
     const saved = savedEstimate(key, item);
-    if (saved && supported(models, saved)) estimates.set(item.id, saved);
-    else if (saved?.manual) throw new Error('Saved model unavailable. Reset the choice or select a supported model.');
+    if (saved && supported(models, saved)) {
+      upgradeReviewChoice(key, item, saved);
+      estimates.set(item.id, saved);
+    } else if (saved?.manual) throw new Error('Saved model unavailable. Reset the choice or select a supported model.');
     else missing.push(item);
   }
   if (missing.length) {
