@@ -16,14 +16,14 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'u
 const runner = `
   import { queueOp, runSummary } from './src/queue.mjs';
   const scope = ${JSON.stringify(scope)};
-  const op = process.argv[1];
-  await queueOp({ scope, op, count: 1 });
+  const [op, branch] = process.argv.slice(1);
+  await queueOp({ scope, op, branch, count: 1 });
   if (op === 'start') {
     while (runSummary(scope).status === 'running') await new Promise((resolve) => setTimeout(resolve, 100));
   }
 `;
 
-function scratch(t) {
+function scratch(t, extraEnv = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-queue-retry-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const vault = path.join(root, 'vault');
@@ -56,11 +56,13 @@ function scratch(t) {
     LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: state,
     LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: profiles,
     QUEUE_CHECK_LOG: log, QUEUE_CHECK_PASS: pass,
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
+    ...extraEnv,
   };
   const saved = () => JSON.parse(fs.readFileSync(queueFile, 'utf8'));
   const read = () => saved().runs.find((r) => r.scope === scope);
-  const action = (op) => {
-    execFileSync(process.execPath, ['--input-type=module', '-e', runner, op], { cwd: path.join(here, '..'), env, timeout: 30_000 });
+  const action = (op, branch = '') => {
+    execFileSync(process.execPath, ['--input-type=module', '-e', runner, op, branch], { cwd: path.join(here, '..'), env, timeout: 30_000 });
     return read();
   };
   const checks = () => fs.readFileSync(log, 'utf8').trim().split('\n');
@@ -94,7 +96,7 @@ function scratch(t) {
     assert.equal(sessions(), 1);
     assert.equal(git(app, 'rev-parse', 'main'), main);
   };
-  return { app, main, profile, queueFile, saved, read, configure, start, stillPaused, finish, checks, allow };
+  return { app, main, profile, queueFile, saved, read, action, configure, start, stillPaused, finish, checks, allow };
 }
 
 test('retry after restart rejects main and another branch, and rechecks the original work branch', (t) => {
@@ -155,5 +157,24 @@ test('retry does not trust a saved command or infer missing requirements from th
   delete original.runs.find((r) => r.scope === scope).current.workBranch;
   fs.writeFileSync(s.queueFile, JSON.stringify(original));
   s.stillPaused(sessionId, /no saved work branch/);
+  assert.deepEqual(s.checks(), ['work']);
+});
+
+test('merging the session branch after restart requires the original work branch', (t) => {
+  const s = scratch(t, { STUB_WORKTREE: '1', STUB_DIVERGE: 'clean' });
+  s.allow();
+  const paused = s.action('start');
+  assert.equal(paused.status, 'paused', paused.reason);
+  assert.equal(paused.pauseKind, 'branch');
+  const branch = paused.current.mergeable[0].branch;
+  git(s.app, 'checkout', '-qb', 'other', 'main');
+  assert.throws(() => s.action('merge', branch), /on other.*work branch work/);
+  assert.equal(s.read().status, 'paused');
+  assert.equal(git(s.app, 'rev-parse', 'HEAD'), s.main);
+  git(s.app, 'checkout', '-q', 'work');
+  const done = s.action('merge', branch);
+  assert.equal(done.status, 'idle', done.reason);
+  git(s.app, 'merge-base', '--is-ancestor', branch, 'work');
+  assert.equal(git(s.app, 'rev-parse', 'main'), s.main);
   assert.deepEqual(s.checks(), ['work']);
 });
