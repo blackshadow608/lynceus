@@ -44,12 +44,12 @@ Plain text, not an import: a docs file loads only when you read it.
 | `data/` files, `src/queue.mjs`, `src/outcomes.mjs`, `src/store.mjs`, `src/picks.mjs` | `docs/data-and-queue-runs.md` |
 | `src/write.mjs`, `src/markers.mjs`, note parser in `src/vault.mjs` | `docs/writes.md` |
 | `src/plugins.mjs` (the run of a plugin script), `src/pty-keys.py` | `docs/external-scripts.md` |
-| `src/plugins.mjs`, `plugins/`, `plugin.json`, the plugin routes and pages (`public/app.js`, `page.js`), `data/plugins/` | `docs/plugins.md` |
+| `public/plugin-tasks.js`, `src/plugins.mjs`, `plugins/`, `plugin.json`, the plugin routes and pages (`public/app.js`, `page.js`), `data/plugins/` | `docs/plugins.md` |
 | `examples/plugins/`, `plugins/README.md` (the example plugin, the default plugins folder) | `docs/plugins.md` |
 | `src/worktree.mjs`, `src/links.mjs`, `src/runs.mjs`, worktree folders, review in two repos | `docs/worktrees.md` |
 | `src/profile.mjs`, `profile-loader/`, `docs/agents/delivery.toml`, `profiles/`, the profile keys | `docs/profiles.md` |
 | `src/config.mjs`, `src/setup.mjs` (`npm run setup`), `src/skills.mjs`, `skills.json` (the skills of the flow and their pin), `config.default.json`, `config.local.json` | `docs/settings.md` |
-| `src/claude.mjs`, `src/doing.mjs`, `src/wording.mjs`, `src/summary.mjs`, `src/pick.mjs` | `docs/sessions.md` |
+| `src/executors.mjs`, launch in `src/model.mjs`, `src/claude.mjs`, `src/doing.mjs`, `src/wording.mjs`, `src/summary.mjs`, `src/pick.mjs` | `docs/sessions.md`, `docs/extensions.md`, `docs/codex.md` |
 | `src/codex-runtime.mjs`, `src/codex-history.mjs`, `src/session-id.mjs`, `public/provider.js`, `test/stub-codex.mjs` | `docs/codex.md` |
 | Stage rules (`stagesOf`), PR, deliver, monitor, clean up, ticket review steps, `src/stagegit.mjs` | `docs/stages.md` |
 | `src/rules.mjs`, prompts in `workflow.json`, `src/brief.mjs`, `public/swapbase.js`, `vault-template/` (the starter vault) | `docs/rules-page.md` |

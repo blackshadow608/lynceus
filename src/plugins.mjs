@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { config } from './config.mjs';
 import { notify } from './events.mjs';
 import { NO_WRITE } from './vault.mjs';
-import { TASK, fenced } from './markers.mjs';
+import { TASK, fenced, wordsOf } from './markers.mjs';
 
 // Plugins: a folder `<pluginsDir>/<name>/` with a `plugin.json`. The core finds them, runs one on "Run again" and puts the
 // new note in place after a good run. The contract and the files: docs/plugins.md.
@@ -387,17 +387,23 @@ export function startSchedule(paused = () => false) {
 
 // ---- view ---------------------------------------------------------------------------------------
 
+// Recovery can publish a note and append a run. Read both only after checking the lock.
+function pluginSnapshot(p) {
+  const since = runningSince(p.name);
+  return { since, state: readState(p.name), text: p.notePath ? readText(p.notePath) : '' };
+}
+
 // `GET /api/plugins`: every plugin with its state, title, note, running since, last run, the count of open `[ ]` lines, the next
 // planned run (`next`), the end of the retry window (`retryUntil`), and the last change: `changedAt`, `seenAt`, `unseen` and
 // `change` (counts of the lines of the last change, for the notification).
 export function pluginsView() {
   return {
     plugins: listPlugins().map((p) => {
-      const s = readState(p.name);
+      const { since, state: s, text } = pluginSnapshot(p);
       return {
         name: p.name, title: p.title, state: p.state, why: p.why, note: p.note,
-        runningSince: runningSince(p.name), lastRun: s.runs[0] || null,
-        open: p.notePath ? openLines(readText(p.notePath)) : 0,
+        runningSince: since, lastRun: s.runs[0] || null,
+        open: openLines(text),
         changedAt: s.changedAt, seenAt: s.seenAt, unseen: isUnseen(s),
         change: s.changed ? { added: s.changed.added.length, removed: s.changed.removed.length } : null, ...planView(p, s),
       };
@@ -442,14 +448,19 @@ function withTries(s) {
 export function pluginView(name) {
   const p = getPlugin(name);
   if (!p) return null;
-  const s = readState(p.name);
-  const mod = p.state === 'broken' ? null : pluginFile(p.name, p.page);
-  const css = p.state === 'broken' ? null : pluginFile(p.name, 'page.css');
+  const { since, state: s, text } = pluginSnapshot(p);
+  const builtin = p.page === 'builtin:tasks';
+  const mod = builtin || p.state === 'broken' ? null : pluginFile(p.name, p.page);
+  const css = builtin || p.state === 'broken' ? null : pluginFile(p.name, 'page.css');
   const runs = withTries(s);
   return {
     name: p.name, title: p.title, state: p.state, why: p.why, note: p.note, vault: config.vaultName,
-    text: p.notePath ? readText(p.notePath) : '',
-    runningSince: runningSince(p.name),
+    text,
+    tasks: taskLines(text).map(line => {
+      const [, , box, , body] = TASK.exec(line);
+      return { line, box, words: wordsOf(body.replace(/\s+\^[\w-]+\s*$/, '')) };
+    }),
+    runningSince: since,
     lastGood: runs.find((r) => r.ok) || null, lastFailed: runs.find((r) => !r.ok) || null, runs, ...planView(p, s),
     changed: s.changed, changedAt: s.changedAt, unseen: isUnseen(s),
     page: p.state === 'broken' ? null : p.page, css: !!css, v: Math.max(mod?.mtime || 0, css?.mtime || 0),

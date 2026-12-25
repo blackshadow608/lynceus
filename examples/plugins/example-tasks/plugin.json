@@ -6,5 +6,5 @@
   "retry": { "everyMin": 5, "forMin": 60 },
   "timeoutMs": 60000,
   "note": "Tasks/plugins/example-tasks.md",
-  "page": "page.js"
+  "page": "builtin:tasks"
 }

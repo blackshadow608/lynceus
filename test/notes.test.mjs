@@ -1273,3 +1273,13 @@ test('recording a feature recheck needs evidence and cannot roll back a newer re
   assert.ok(read(BOARD).includes('**Rechecked:** ' + value));
   for (const bad of ['', 'pass', '2025-01-01T10:00:00.000Z pass older']) refused(BOARD, { ...body, value: bad });
 });
+
+test('newFeature distinguishes a same-named external worktree from the requested repository', async () => {
+  const { actInternal } = await import('../src/write.mjs');
+  const external = path.join(scratch, 'worktrees', 'other', 'app');
+  const local = path.join(config.projectsDir, 'app-other');
+  write(BOARD, read(BOARD) + `\n## Worktrees\n- app: ${external} — branch other\n- svc: ${local} — branch svc\n`);
+  const create = repo => actInternal({ action: 'newFeature', repo, title: 'Folder identity' });
+  assert.throws(() => create('app-other'), /worktree folder/);
+  assert.equal(create('app').file, 'Plans/app/folder-identity.md');
+});

@@ -10,13 +10,13 @@ import { profileOf, profileNow, profileLabel, branchName } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
 import { runMap, markOf, noteItemDone } from './runmap.mjs';
-import { allSessions, allSeen, setSeen, sessionSource, allRuns, addRun, ingest } from './store.mjs';
+import { allSessions, allSeen, setSeen, sessionSource, allRuns, ingest } from './store.mjs';
 import { parseSession, subagentStep } from './sessions.mjs';
 import { findSessionById, matchesSessionId } from './session-id.mjs';
-import { startCodex, codexModels, codexLives } from './codex-runtime.mjs';
+import { codexLives } from './codex-runtime.mjs';
 import { promptFor } from '../public/provider.js';
 import { fillPrompt } from '../public/swapbase.js';
-import { updateRunTurn, removeRun } from './store.mjs';
+import { executorFor, queueRestriction } from './executors.mjs';
 import { config, workflow, today as todayOf, ROOT } from './config.mjs';
 import { act, Conflict, repoFolders, twice, validateTaskClaim, taskLaunchContext } from './write.mjs';
 import { trackerKeys } from './markers.mjs';
@@ -650,10 +650,6 @@ export function openPath({ path: p, how }) {
   }));
 }
 
-// Start a Claude Code background session. It shows up in `claude agents`, and here once its log exists.
-const MODEL_RE = /^[a-z][\w.[\]-]{1,60}$/i;
-
-// `model` and `effort` empty = the user's own Claude Code setting.
 const launching = new Set();
 
 export async function startSession(opts, callbacks = {}) {
@@ -677,8 +673,7 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     provider = feature?.tickets.find((t) => `${t.num} ${t.title}` === label)?.note.provider;
   }
   provider ||= 'claude';
-  if (!['claude', 'codex'].includes(provider)) throw new Error('Choose Claude or Codex.');
-  if (callbacks.fromQueue && provider === 'codex') throw new Error('Start this Codex ticket from its ticket panel.');
+  const start = executorFor(provider, callbacks.fromQueue);
   const dir = path.resolve(String(cwd || ''));
   const allowed = [os.homedir(), config.projectsDir].some((root) => dir.startsWith(root + path.sep));
   if (!allowed || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('This folder does not exist.');
@@ -708,55 +703,15 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     }
   }
   validateTask();
-  if (provider === 'codex') {
-    if (model || effort) {
-      const models = await codexModels();
-      const selected = model ? models.find((m) => m.model === model) : models.find((m) => m.isDefault);
-      if (!selected || (effort && !selected.efforts.includes(effort))) throw new Error('Choose a model and effort supported by your installed Codex.');
-      validateTask();
-    }
-    const args = [...(model ? ['--model', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--', text];
-    if (dryRun) return { dryRun: true, cwd: dir, command: 'codex', args };
-    let savedId;
+  const result = await start({ key, item, dir, text, name, model, effort, dryRun, validateTask, callbacks });
+  if (!dryRun && claim) {
+    // The session may already have edited this task. A failed claim must never cause a retry.
     try {
-      const result = await startCodex({ cwd: dir, prompt: text, model, effort,
-        onThread: async (thread) => {
-          // Thread setup awaits the provider. Recheck just before it dispatches the turn.
-          validateTask();
-          addRun({ sessionId: thread.id, featureKey: key, item, prompt: text, cwd: dir, model, effort });
-          savedId = thread.id;
-          if (callbacks.onThread) {
-            await callbacks.onThread(thread);
-            validateTask();
-          }
-        },
-        onTurn: async (turn) => {
-          updateRunTurn(turn.id, turn.turnId);
-          await callbacks.onTurn?.(turn);
-        },
-      });
-      if (claim) { try { validateTask(); act({ action: 'task', file: claim.file, line: claim.line, to: 'doing' }); } catch { /* The turn may already have edited this task. */ } }
-      return { sessionId: result.id, turnId: result.turnId, provider, cwd: dir, model, effort };
-    } catch (e) {
-      if (savedId && !e.uncertain) removeRun(savedId);
-      throw e;
-    }
+      validateTask();
+      act({ action: 'task', file: claim.file, line: claim.line, to: 'doing' });
+    } catch { /* The session is already running. */ }
   }
-  if (model && !MODEL_RE.test(model)) throw new Error(`"${model}" is not a model name.`);
-  if (effort && !EFFORTS.includes(effort)) throw new Error(`Effort must be one of: ${EFFORTS.join(', ')}.`);
-  const args = ['--bg', '--name', String(name || 'lynceus').slice(0, 80), ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), '--', text];
-  if (dryRun) return { dryRun: true, cwd: dir, command: 'claude', args };
-  return new Promise((resolve, reject) => execFile(config.claudeBin, args, { cwd: dir, timeout: 60_000 }, (err, stdout, stderr) => {
-    if (err) return reject(new Error((stderr || err.message).trim().slice(0, 500)));
-    // Claude picks the session id and prints its first 8 characters: "backgrounded · 9336bb1b · name".
-    // That short id is what `claude attach` takes, and the full session id starts with it.
-    const sessionId = stdout.match(/backgrounded · ([0-9a-f]{6,})/)?.[1];
-    if (!sessionId) return reject(new Error(`Claude started, but printed no session id: ${stdout.trim().slice(0, 200)}`));
-    addRun({ sessionId, featureKey: key, item, prompt: text, cwd: dir, output: stdout.trim(), model, effort });
-    // Mark the task line as in progress, as the /next-ai-task skill does when it takes a task.
-    if (claim) { try { validateTask(); act({ action: 'task', file: claim.file, line: claim.line, to: 'doing' }); } catch { /* the task changed: the session still runs */ } }
-    resolve({ sessionId, output: stdout.trim(), cwd: dir, model, effort });
-  }));
+  return result;
 }
 
 // ---- queue items of one feature ------------------------------------------------
@@ -805,12 +760,8 @@ function staged(item, r, { kind, path: file, build }) {
   } else if (phase === 'build') {
     out.prompt = `${item.prompt}\n\n${fillTpl(prompts.researched, { notes: researchNotes(r) })}`;
   }
-  const provider = out.runInput.note?.provider;
-  if (out.ready && provider && provider !== 'claude') {
-    out.ready = false;
-    if (provider === 'codex') out.manualStart = true;
-    out.why = provider === 'codex' ? 'Start this Codex ticket from its ticket panel' : `Unknown provider "${provider}" in the note`;
-  }
+  const restriction = queueRestriction(out.runInput.note?.provider);
+  if (out.ready && restriction) Object.assign(out, restriction, { ready: false });
   out.run = runOf(out.runInput, { build: build && out.ready });
   return out;
 }
@@ -851,7 +802,7 @@ export function featureItems(key, { build = false, vault = load().vault } = {}) 
     // Blocked only by other open tickets of this feature: a run starts it once they are done
     // (`runOrder`). Not when it will still need me: my answers, another provider, no folder.
     const provider = item.runInput.note?.provider;
-    item.after = t.state === 'blocked' && t.owner !== 'me' && !noDir && item.phase !== 'answers' && (!provider || provider === 'claude')
+    item.after = t.state === 'blocked' && t.owner !== 'me' && !noDir && item.phase !== 'answers' && !queueRestriction(provider)
       ? t.blockedBy.filter((n) => byNum[n] && byNum[n].state !== 'done').map((n) => byNum[n].rel) : [];
     return item;
   });

@@ -55,3 +55,7 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-25 Distinguish active session counts from active feature counts and show Closed on archived rows — why: one feature can have several sessions, and a historical stage does not mean work is active.
 - 2026-12-25 Require the saved branch and configured checks on a queue retry and verify worktree ancestry for tagged releases — why: success on a different revision cannot verify the intended change.
 - 2026-12-25 Keep cleanup available on closed features and disable planning in both interfaces — why: an archived feature may still own a worktree but should not start a new planning session.
+- 2026-12-25 Reconcile plugin locks before reading note and run history in both views — why: recovery can publish a new note during the first read.
+- 2026-12-25 Offer builtin:tasks and parsed task rows alongside custom plugin pages — why: a task plugin can reuse core parsing and exact-line buttons without shipping browser code.
+- 2026-12-25 Register launch adapters and queue permission together in src/executors.mjs — why: Claude and Codex acknowledge starts differently while both need the same worktree, duplicate and task checks.
+- 2026-12-25 Compare full paths when New feature checks for a listed worktree — why: external worktrees can have the same folder name as their main checkout.

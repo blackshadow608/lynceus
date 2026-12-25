@@ -216,3 +216,41 @@ test('GET /plugin-files: a folder that is a symlink to a plugin elsewhere serves
     assert.equal((await raw('/plugin-files/linked-plugin/page.js')).status, 200);
   } finally { fs.rmSync(path.join(plugins, 'linked-plugin')); fs.rmSync(real, { recursive: true }); }
 });
+
+test('built-in page edits the original line, hides completed tasks and refuses a stale click', async () => {
+  const { pluginTasks } = await import('../public/plugin-tasks.js');
+  const manifest = path.join(plugins, 'stub/plugin.json');
+  const original = fs.readFileSync(manifest, 'utf8');
+  const ui = {
+    plain: s => s,
+    esc: s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
+    more: (key, label, content) => `<details data-k="${key}"><summary>${label}</summary>${content}</details>`,
+  };
+  const page = async () => (await get('/api/plugin?name=stub')).body;
+  const mark = (line, to) => post('/api/act', { action: 'task', file: 'Tasks/plugins/stub.md', line, to });
+  try {
+    fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(original), page: 'builtin:tasks' }));
+    fs.mkdirSync(path.dirname(NOTE), { recursive: true });
+    const line = '- [ ] Read "A & B" <test> #me ^stable';
+    fs.writeFileSync(NOTE, '- [x] Earlier ^old\n' + line + '\n');
+    const data = await page();
+    assert.deepEqual([data.page, data.css, data.v], ['builtin:tasks', false, 0]);
+    const html = pluginTasks(data, ui);
+    assert.doesNotMatch(html, /<test>/);
+    assert.ok(html.includes('data-line="' + ui.esc(line) + '"'));
+    assert.ok(html.indexOf('Mark done') < html.indexOf('<details'));
+    assert.match(html, /Closed \(1\)/);
+    assert.match(pluginTasks({ ...data, runningSince: 'now' }, ui), /data-line="[^"]+" disabled/);
+    assert.match(pluginTasks({ ...data, tasks: [] }, ui), /No tasks yet/);
+    assert.equal((await mark(line, 'doing')).status, 200);
+    assert.equal((await mark(line, 'done')).status, 409);
+    const doing = (await page()).tasks[1];
+    assert.equal(doing.box, '/');
+    assert.equal((await mark(doing.line, 'done')).status, 200);
+    const done = await page();
+    assert.match(pluginTasks(done, ui), /No open tasks/);
+    assert.match(done.tasks[1].line, /✅ \d{4}-\d{2}-\d{2} \^stable$/);
+    assert.equal((await mark(done.tasks[1].line, 'todo')).status, 200);
+    assert.equal((await page()).tasks[1].line, line);
+  } finally { fs.writeFileSync(manifest, original); }
+});

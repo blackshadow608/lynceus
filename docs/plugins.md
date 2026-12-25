@@ -2,6 +2,14 @@
 
 A plugin is a folder with a `plugin.json` and a script. The core finds it, runs it on "Run again" and puts the note it made in place. Describes `src/plugins.mjs`, `plugins/`, `data/plugins/`, the plugin pages of `public/app.js`. Also the change alerts (a green dot, a browser notification) and the plugin line of the Tasks page.
 
+## Quick start
+
+See [Extending Lynceus](extensions.md) for a two-file plugin. The example uses `builtin:tasks`. This page loads no plugin JS or CSS. It shows open work first and groups completed and cancelled tasks under Closed. Start marks a task in progress, Reset returns it to To do, Mark done completes it and Reopen restores it. These buttons only change the note. During a run they are disabled.
+
+Every page receives `data.tasks` in note order. Each row has `box` (the state character), `words` (display text without task markers or a trailing block ID) and `line` (the exact Markdown for edits). Code fences are excluded. Both plugin views reconcile a leftover lock before reading note text or run history.
+
+## Manifest and execution
+
 - **The folder.** `plugins/` in this repo: the default place for your own plugins, gitignored but for its `README.md`. The `pluginsDir` key of `config.local.json` (may point outside the repo, `~/` expanded) and then `LYNCEUS_PLUGINS` replace it (`config.pluginsDir` in `src/config.mjs`; tests point it at a scratch folder). Each subfolder is a plugin, named by its folder: `[a-z0-9-]+`. A folder that starts with a dot and a plain file are not plugins. No folder means no plugins. The folder is read on every call: a new plugin shows up with no restart. Only install a plugin you trust: its command runs with your rights.
 - **`plugin.json`.** All fields are required.
 
@@ -14,14 +22,14 @@ A plugin is a folder with a `plugin.json` and a script. The core finds it, runs 
     "retry": { "everyMin": 5, "forMin": 60 },
     "timeoutMs": 60000,
     "note": "Tasks/plugins/example-tasks.md",
-    "page": "page.js"
+    "page": "builtin:tasks"
   }
   ```
 
   - `title`: the name shown to people.
   - `command`: the program and its arguments, one word per item. No shell. `{dir}` (the plugin folder), `{note}` (the absolute note path) and `{out}` (the temp file, below) are replaced in each word; a leading `~/` is the home folder.
   - `cwd`: the folder the command runs in (`{dir}` and `~/` work here too).
-  - `schedule` (`"HH:MM"`, local time) and `retry` (`everyMin`, `forMin`, minutes, decimals allowed): see "The schedule". `page`: the page module of the plugin, see "The pages".
+  - `schedule` (`"HH:MM"`, local time) and `retry` (`everyMin`, `forMin`, minutes, decimals allowed): see "The schedule". `page`: either `builtin:tasks` or the relative path of a custom page module.
   - `timeoutMs`: the time limit of a run, above 0.
   - `note`: the note the plugin keeps, relative to the vault, ending with `.md`. It must not be a refused note (`NO_WRITE`: `Tasks/generated/`, `Workflow/`, …). The place for plugin notes is `Tasks/plugins/` (a convention: only that folder is in `SKIP_QUEUE`, so a plugin note elsewhere would show on the Tasks page and in the queue).
 - **The example plugin:** `examples/plugins/example-tasks/` (`plugin.json`, `example.mjs`, `page.js`, `page.css`). It is **not** in the active folder, so nothing runs by itself: copy it to try it, `cp -R examples/plugins/example-tasks plugins/`. Its script writes two task lines with block ids (`^example-1`, `^example-2`) and keeps the state box (and `✅ date`) of each line across runs by reading the note again just before the write. Test: `test/example-plugin.test.mjs`. A test never uses `plugins/` or `examples/` in place: it sets `LYNCEUS_PLUGINS` (`docs/testing.md`).
@@ -58,22 +66,14 @@ A plugin is a folder with a `plugin.json` and a script. The core finds it, runs 
 - **The pages.** Top menu "Plugins" (`#nav-plugins` in `public/index.html`) shows only when `GET /api/plugins` has a plugin (`loadPluginsNav`, checked at load and on each server event). Both pages are live: they draw again on server events, like the Tasks page.
   - **`#/plugins`** (`pluginListView`): one line per plugin: a state word in a box, the title, "N to do" (not for a broken plugin) and `›`. Words: green "✓ updated 2 h ago", blue "running", red "failed" (the last run failed) or "broken", grey "not set up" or "never run". The reason of broken, not set up or failed is the title of the line and shows under it (`broken: <why>`, `not set up: <why>`, `failed: <why>`).
   - **`#/plugins/<name>`** (`pluginPageView`): the core draws the header (back link, title, state word, "Open note", "Run again": only for a plugin that is ok, disabled while it runs), the reason card (red for broken or a failed last run, plain for not set up), the last good run, then the body of the plugin, then the last runs (folded; each with `click` or `schedule`, and "N tries" when a scheduled run took more than one try that day). A broken plugin has no body and no run button. An unknown name shows "Not found".
-  - **`GET /api/plugin?name=`** (`pluginView`) → `data`: `{ name, title, state, why, note, vault, text, runningSince, lastGood, lastFailed, runs, next, retryUntil, changed, changedAt, unseen, page, css, v }`. `text` is the raw note ('' when there is none yet); `runs` the last 10, newest first, `{ start, end, ok, why, by, tries }` (`tries`: for a scheduled run the number of scheduled tries of that run's day, the first run and its retries, the same on each of them; 1 for a click run); `next` and `retryUntil` as in `GET /api/plugins`; `lastGood` and `lastFailed` the newest of each (or null); `changed` `{ added, removed }` and `changedAt` the task lines of the last good run that changed any; `page` the module name (null when broken); `css` is true when `page.css` exists; `v` changes when either file does. An unknown name, `..`, a path: 404.
+  - **`GET /api/plugin?name=`** (`pluginView`) → `data`: `{ name, title, state, why, note, vault, text, tasks, runningSince, lastGood, lastFailed, runs, next, retryUntil, changed, changedAt, unseen, page, css, v }`. `text` is the raw note ('' when there is none yet); `runs` the last 10, newest first, `{ start, end, ok, why, by, tries }` (`tries`: for a scheduled run the number of scheduled tries of that run's day, the first run and its retries, the same on each of them; 1 for a click run); `next` and `retryUntil` as in `GET /api/plugins`; `lastGood` and `lastFailed` the newest of each (or null); `changed` `{ added, removed }` and `changedAt` the task lines of the last good run that changed any; `page` the built-in identifier or module name (null when broken); For custom pages `css` is true when `page.css` exists; `v` changes when either file does. An unknown name, `..`, a path: 404.
   - **`GET /plugin-files/<name>/<path>`** serves the page module and its css, and nothing else: only `.js` and `.css` (the real file too), only inside that plugin's folder. It refuses (404) `..`, a part that starts with a dot, a backslash, a symlink whose target is outside the folder (the folder itself may be a symlink), another type, a folder and an unknown plugin. `cache-control: no-store`.
   - **The module** (`page` of `plugin.json`, usually `page.js`) is loaded with `import('/plugin-files/<name>/<page>?v=<v>')` once per version of its files, and it must export `render(data, ui)`, which returns a string of HTML (the body). `page.css`, when it exists, is loaded as a stylesheet while the page is open and applies to the whole page: scope every selector to your own class. A missing module, a module with no `render`, an error in `render` or a result that is not a string shows a red card with the error, never a blank page. Files that `page.js` imports with a relative path are cached by the browser: reload the tab after you change them.
   - **`ui`**: `esc(text)` (escape for HTML), `ago(iso)` ("2 h ago"), `mark(line, to)` (`POST /api/act` with action `task`, the note of the plugin and the raw `line`; `to` is `todo`, `doing` or `done`; a refusal shows as a toast in its own words; the page reads the note again; returns true when it wrote; plugin code that calls it without a click is as trusted as the plugin), `runAgain()` (`POST /api/plugin-run`) and `openNote()` (an `obsidian://open` link).
   - **Click wiring.** Plugin HTML cannot hold functions, so the core handles clicks on data attributes (one document listener, so the wiring survives a repaint): `data-plugin-mark="<todo|doing|done>"` with `data-line="<raw line, escaped with ui.esc>"` (the `task` write), `data-plugin-run` (Run again), `data-plugin-open` (open the note). While the plugin runs, the core disables every `data-plugin-mark` button, and `mark()` refuses with the same words as the write rule.
   - **Only install a plugin you trust:** its `page.js` runs in the tool's page with the tool's rights, and its HTML is put in the page as it is. **Follow the UI rules of `CLAUDE.md`** in the body: first screen with what matters, one line per item, a state is a word in a box, short plain words.
-  - **Example** (abridged from `test/fixtures/plugins/stub/page.js`, which also shows the state of each line and an empty note):
+  - **Custom page example** in [page.js](../examples/plugins/example-tasks/page.js). Change the example manifest to `"page": "page.js"` to try it. The original `data.text` remains available.
 
-    ```js
-    const TASK = /^- \[(.)\] (.*)$/;
-    export function render(data, ui) {
-      const tasks = data.text.split('\n').filter((l) => TASK.test(l));
-      return `<div class="card">${tasks.map((line) => `<div class="row"><span class="txt one">${ui.esc(TASK.exec(line)[2])}</span>
-        <button type="button" class="btn small" data-plugin-mark="done" data-line="${ui.esc(line)}">Mark done</button></div>`).join('')}</div>`;
-    }
-    ```
 - **Change alerts** (`isUnseen`, `markSeen` in `src/plugins.mjs`; `loadPluginsNav`, `pluginSeen`, `notifyChange` in `public/app.js`).
   - **Changed and seen.** A change is the task lines (`changed`, `changedAt`) of the last good run that differed from the note before it. Only a run is a change: a click write (the `task` write) never is, and a run that changes nothing keeps the old `changedAt`. A change is **unseen** when `changedAt` is after `seenAt`: time, not a hash (`unseen` in `GET /api/plugins` and `GET /api/plugin`; `change`, in `GET /api/plugins`, is the counts `{ added, removed }` of the last change, for the notification).
   - **`POST /api/plugin-seen`** `{ name }` (in `posts`, so it needs the page's `Origin`) sets `seenAt` to now and answers `{ ok, seenAt }`; an unknown name is refused with the names of the plugins. It writes no note. It tells the open tabs (`notify`) only when it cleared an unseen change. The page sends it when a plugin page opens, and again when a run changes the plugin while its page is open and visible (so an open page never shows a dot for its own plugin).

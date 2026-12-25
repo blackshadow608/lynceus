@@ -1,3 +1,4 @@
+import { pluginTasks } from './plugin-tasks.js';
 import { codexChoice, promptFor, startRun } from './provider.js';
 import { matchNotes } from './notepick.js';
 import { swapBase, swapRules } from './swapbase.js';
@@ -1491,6 +1492,7 @@ function pluginModule(d) {
 
 function pluginBody(d) {
   if (d.state === 'broken') return '';
+  if (d.page === 'builtin:tasks') return pluginTasks(d, { esc, plain, more });
   const m = pluginModule(d);
   if (m.loading) return '<p class="empty">Loading the page…</p>';
   if (m.error) return redCard(`The page of this plugin could not be loaded: ${m.error}`);

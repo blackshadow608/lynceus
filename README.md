@@ -76,6 +76,8 @@ The tool has an MCP endpoint (`POST /mcp`) so a Claude Code or Codex session can
 
 ## Plugins
 
+See [Extending Lynceus](docs/extensions.md) for plugin and executor instructions. Use `"page": "builtin:tasks"` for a task list without writing browser code.
+
 A plugin is a folder with a `plugin.json` and a script. It runs by its schedule, writes a note into your vault and gets its own page. `examples/plugins/example-tasks` is a small working example; copy it to `plugins/` to try it. Your own plugins live in `plugins/` (ignored by git) or in the folder the `pluginsDir` setting names. Only install a plugin you trust. Contract: `docs/plugins.md`.
 
 ## Repo profiles

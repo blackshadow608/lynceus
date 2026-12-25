@@ -1,6 +1,6 @@
 {
   "name": "lynceus",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A local board for agent work: shows each feature (stage, plan, tickets, sessions), writes small edits to your Markdown notes, and starts Claude Code sessions.",
   "license": "MIT",
   "type": "module",

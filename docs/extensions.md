@@ -1,0 +1,33 @@
+# Extending Lynceus
+
+Start with the change a user should see. A plugin produces a note. An executor starts an agent session for an item. A plugin command runs on a schedule and must never be used to bypass session launch checks.
+
+## Ship a task plugin
+
+1. Start outside the active plugins folder. Copy just `plugin.json` and `example.mjs` from [example-tasks](../examples/plugins/example-tasks). Choose a unique lower-case folder name and a matching note under `Tasks/plugins/`. Review the command and schedule before enabling it. An overdue job may run immediately.
+2. Keep `"page": "builtin:tasks"`. Produce Markdown with stable block IDs. On the next run copy the state and completion date by ID. Write a temporary file beside `{out}`, then rename it to `{out}` as the last successful step. The host publishes the note.
+3. For a custom layout, switch to `"page": "page.js"` and supply the optional files in the example. Use `data.tasks` for checkboxes and `data.text` for other content. Escape both labels and attributes. A custom page runs with the board's privileges. A built-in page still runs a trusted local command on schedule.
+4. Test with a fixture copy in a scratch directory. Check an empty note, a fenced example, quotes in a task, a stale click, and a second run after marking a task done. See [the full contract](plugins.md) and [test setup](testing.md).
+
+## Add an executor in core
+
+The launch interface is internal. Installing a plugin does not register an executor.
+
+- Enter through `startSession` in `src/model.mjs`. It owns the item lock, worktree checks, prompt, duplicate protection and the one post-launch claim. Keep the form and MCP on this path.
+- Register a named adapter in `src/executors.mjs`. It receives the validated folder (`dir`), prompt (`text`), key, item, name, model, effort, dryRun, validateTask and callbacks. Validate provider options. For a preview return `{dryRun: true, cwd, command, args}` without dispatch or a run record. Recheck the task after asynchronous preparation immediately before dispatch.
+- Persist the run at the first reliable session ID. Return `{sessionId, cwd, model, effort}` with provider-specific information as needed. For a multi-step launch distinguish definite refusal from lost acknowledgement. Keep uncertain runs so retry cannot duplicate work. Claude reports a short ID. Codex reports a thread, then a turn.
+- Leave queue access off until the queue can observe ownership, completion, cancellation and restart for this provider. A registry entry alone does not provide lifecycle support. Review `session-id.mjs`, `live.mjs`, `sessions.mjs`, `store.mjs`, the form, MCP and model selection. Preserve bare Claude IDs and namespaced Codex IDs.
+- Exercise preview, invalid choice, stale task, two simultaneous starts, loss of acknowledgement, retry, and post-launch edits with stubs. See [Codex](codex.md) and [sessions](sessions.md).
+
+## Review and delivery order
+
+| Feature | Evidence and scope | Acceptance |
+| --- | --- | --- |
+| 1. Consistent plugin recovery · implemented | Checking a stale lock can publish output. Both views now recover before reading history and text. | Either view can be first. A repeat read records no second run. |
+| 2. Built-in task UI · implemented | The example duplicated Markdown parsing. The host now supplies task rows and a reusable page. | Two files suffice. Completing and reopening preserves the block ID. Existing custom pages still receive raw text. |
+| 3. Launch adapters · implemented | Claude CLI parsing and Codex thread bookkeeping moved out of the common launch path. | The queue and launch guard use one admission rule. Unknown providers fail closed. |
+| 4. Plugin author checks · next | Reuse manifest validation and file rules in a read-only check before activation. | Show actionable errors for duplicate notes, missing custom pages and malformed schedules. Never execute a command or touch a note. |
+| 5. Session controls | Screen, reply and stop switch providers independently in server, live and MCP. Route by session identity and explicit capabilities. | A third stub can decline reply without falling through to Claude. Preserve fingerprint, turn and ownership refusals. |
+| 6. Shared launch draft | Browser and MCP compose folder changes and prompt edits separately. Share the transformation alongside public/swapbase.js. | A → B → A preserves manual edits. Both paths produce the same folder, item, prompt and provider choices. No model calls while editing. |
+
+Keep Node built-ins and browser modules for this work. A framework would still need these lifecycle and trust rules. Consider a separate build or type-checking step only after measuring recurring contract failures and testing the cost on a fresh install. Before distributing untrusted plugins, design process isolation and permission checks for both commands and pages.

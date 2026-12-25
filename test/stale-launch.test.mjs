@@ -213,3 +213,16 @@ test('a fresh build form claims the task without discarding its completion crite
   assert.ok(allRuns()[started.sessionId]);
   assert.equal(read(), `${requirements.replace('[ ]', '[/]')}\n`);
 });
+
+test('launch selects only registered providers and checks queue permission even for previews', async () => {
+  const preview = provider => ({ provider, cwd, prompt: 'preview', dryRun: true });
+  for (const provider of ['constructor', 'other', '__proto__'])
+    await assert.rejects(startSession(preview(provider)), /Choose Claude or Codex/);
+  await assert.rejects(startSession(preview('codex'), { fromQueue: true }), /ticket panel/);
+  const claude = await startSession(preview(undefined), { fromQueue: true });
+  assert.equal(claude.command, 'claude');
+  assert.deepEqual(claude.args.slice(-2), ['--', 'preview']);
+  const codex = await startSession(preview('codex'));
+  assert.deepEqual(codex.args, ['--', 'preview']);
+  assert.equal(codex.command, 'codex');
+});

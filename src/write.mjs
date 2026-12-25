@@ -726,9 +726,11 @@ actions.newFeature = ({ repo, title, problem, goal }) => {
   const folder = oneLine(repo);
   if (!name || !slug) throw new Error('Give the feature a name.');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(folder)) throw new Error('Choose the repo the feature belongs to: a folder name, letters, digits, dots and dashes only.');
-  if (scanVault().features.some((f) => f.worktrees.some((w) => path.basename(w.dir) === folder))) throw new Error(`${folder} is the worktree folder of a feature, not a repo. Choose its repo.`);
+  // External worktrees often share the main checkout's final folder name.
+  const checkout = path.resolve(config.projectsDir, folder);
+  if (scanVault().features.some((f) => f.worktrees.some((w) => w.dir === checkout))) throw new Error(`${folder} is the worktree folder of a feature, not a repo. Choose its repo.`);
   // Also a worktree no note lists: its `.git` is a file that points to the main checkout.
-  if (fs.lstatSync(path.join(config.projectsDir, folder, '.git'), { throwIfNoEntry: false })?.isFile()) throw new Error(`${folder} is a git worktree, not a repo. Choose its repo.`);
+  if (fs.lstatSync(path.join(checkout, '.git'), { throwIfNoEntry: false })?.isFile()) throw new Error(`${folder} is a git worktree, not a repo. Choose its repo.`);
   const dir = path.join(config.vault, 'Plans', folder);
   const file = path.join(dir, `${slug}.md`);
   if (fs.existsSync(file) || fs.existsSync(path.join(dir, slug))) throw new Error(`A plan named "${slug}" already exists in ${folder}.`);

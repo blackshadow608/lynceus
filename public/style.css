@@ -378,3 +378,10 @@ pre.screen { background: var(--page); border: 1px solid var(--line); border-radi
 .bulkbar { position: sticky; top: 58px; z-index: 4; margin: 12px 0; border-color: var(--line-strong); }
 .bulkbar .bar { flex-wrap: wrap; row-gap: 6px; }
 .bulkmsg { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--amber-bg); color: var(--ink); font-weight: 600; }
+
+.plugin-tasks .task-actions { display: flex; gap: 6px; }
+@media (max-width: 560px) {
+  .plugin-tasks .row { flex-wrap: wrap; gap: 8px; }
+  .plugin-tasks .task-actions { width: 100%; justify-content: flex-end; }
+  .plugin-tasks .txt { white-space: normal; overflow-wrap: anywhere; }
+}

@@ -329,3 +329,28 @@ test('a #me task line in a note under Tasks/plugins/ is not on the Tasks page an
   assert.ok(!words(scanQueue()).some((w) => /Plugin line|Agent line/.test(w)));
   fs.rmSync(path.join(vault, 'Tasks/Mine.md'));
 });
+
+for (const first of ['list', 'detail']) test(`restart: first ${first} read includes the recovered run and note`, async () => {
+  reset();
+  put('stub', { page: 'builtin:tasks' });
+  const { pluginView } = await import('../src/plugins.mjs');
+  const dead = spawnSync(process.execPath, ['-e', '0']);
+  fs.mkdirSync(path.dirname(lockFile()), { recursive: true });
+  fs.writeFileSync(lockFile(), JSON.stringify({ pid: dead.pid, startedAt: Date.now() - 1000 }));
+  const text = BASE + '\n```\n- [ ] ignored\n```\n';
+  fs.writeFileSync(path.join(data, 'plugins', 'stub.out'), text);
+  if (first === 'list') {
+    const [row] = pluginsView().plugins;
+    assert.equal(row.lastRun?.ok, true);
+    assert.equal(row.open, 1);
+    assert.equal(row.unseen, true);
+  }
+  const view = pluginView('stub');
+  assert.equal(view.text, text);
+  assert.equal(view.runs[0]?.ok, true);
+  assert.equal(view.runningSince, null);
+  assert.equal(pluginView('stub').runs.length, 1);
+  assert.deepEqual(view.tasks.map(t => [t.box, t.words, t.line]), [
+    [' ', 'First task', BASE.split('\n')[2]], ['x', 'Second task', BASE.split('\n')[3]],
+  ]);
+});

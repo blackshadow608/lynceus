@@ -36,3 +36,5 @@ Every write to a note: the marker list, the refused notes and each write excepti
 Saving a supported pair creates or edits one list entry in `Lynceus model choices.md` at the vault root. The key covers feature, item ID and source text. Reset removes the matching entry and cached estimate. Duplicate rows, linked files and conflicting edits are refused. Keep this note when moving the vault. Automatic recommendations are disposable local data.
 
 Task launches compare the original line and its launch context before starting the provider. A changed repository, block, completion criterion or research state requires a fresh form. Research validates the same task even though it leaves the box open. A conflict returns HTTP 409 without dispatching the obsolete prompt.
+
+New feature compares the resolved repository path under the projects directory with full worktree paths in notes. An external worktree may share a name with the main checkout. A listed worktree at the requested path and an unlisted checkout with a Git file are still refused.
