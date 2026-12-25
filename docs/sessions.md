@@ -1,6 +1,6 @@
 # Sessions and `claude -p`
 
-How `claude -p` is used, with the two exceptions that run by themselves. Describes `src/claude.mjs`, `src/doing.mjs`, `src/wording.mjs`, `src/summary.mjs`, `src/pick.mjs`. The rules for start, stop and key presses are in CLAUDE.md; the code is in `src/live.mjs`, `src/reply.mjs`, `src/screen.mjs`.
+How `claude -p` is used, with the two exceptions that run by themselves. Describes `src/claude.mjs`, `src/doing.mjs`, `src/wording.mjs`, `src/summary.mjs`, `src/pick.mjs`. The rules for start, stop and key presses are in CLAUDE.md; the code is in `src/live.mjs`, `src/reply.mjs`, `src/screen.mjs`. Screen, reply and stop reach a session's own provider through the dispatcher in `src/executors.mjs` (`screenFor`, `replyFor`, `stopFor`): it reads the provider from the session id (`sessionIdentity` of `src/session-id.mjs`) and calls that provider's own capability, never Claude's by default, so an id whose provider is unknown or missing a capability is refused instead of guessed.
 
 - **`claude -p` runs only through `askJson`** in `src/claude.mjs` (no tools, `--safe-mode`, no saved session, JSON out), one call at a time (one shared queue inside `askJson`). Its uses:
 - **"What is it doing?"** (`src/doing.mjs`), only from a click on a session: 2 to 3 plain lines about the session from its log, kept in the `summaries` table by the size of the log.

@@ -7,10 +7,13 @@ export function sessionKey(provider, nativeId) {
   throw new Error(`Unknown session provider: ${provider}`);
 }
 
+// Any `<prefix>:` names its provider (Codex's own `codex:`, or another provider's); a bare id (Claude's own
+// session ids: hex and hyphens, never a colon) is Claude. General on purpose: a session-control dispatcher
+// routes an id to its provider's capabilities this way, registered or not, so an unknown prefix fails closed
+// instead of being read as Claude.
 export function sessionIdentity(key) {
-  return key.startsWith(CODEX_PREFIX)
-    ? { provider: 'codex', nativeId: key.slice(CODEX_PREFIX.length) }
-    : { provider: 'claude', nativeId: key };
+  const i = key.indexOf(':');
+  return i < 0 ? { provider: 'claude', nativeId: key } : { provider: key.slice(0, i), nativeId: key.slice(i + 1) };
 }
 
 export function matchesSessionId(fullKey, key) {

@@ -1,14 +1,15 @@
 import { featureState } from './model.mjs';
 import { queueOp, runInfo, runSummary, scopesOf, clearStalePauses } from './queue.mjs';
-import { reply } from './reply.mjs';
-import { stopSession, liveOf } from './live.mjs';
+import { liveOf } from './live.mjs';
+import { replyFor, stopFor, mcpReplyRefusal } from './executors.mjs';
 import { limitSpent } from './usage.mjs';
 import { ingest, queueSessionIds } from './store.mjs';
 import { listen } from './events.mjs';
 import { Refusal, asButton, keyOf, oneLine } from './mcp-tools.mjs';
 
 // The MCP tools that supervise the work a driver started: `queue_op`, `agent_reply`, `agent_stop`, `wait`. Each of the
-// first three runs what its page button runs (`queueOp`, `reply`, `stopSession`), with that button's refusals. Docs: docs/mcp.md.
+// first three runs what its page button runs (`queueOp`, the session-control dispatcher of `src/executors.mjs` for
+// reply and stop), with that button's refusals. Docs: docs/mcp.md.
 
 const waitCall = (key) => `wait ${JSON.stringify({ key })}`;
 const nextCall = (key) => `next ${JSON.stringify({ key })}`;
@@ -83,11 +84,12 @@ export async function queueOpTool({ key, op, scope, branch }) {
 
 export async function agentReply({ id, fingerprint, choice, keys, text }) {
   id = id.trim();
-  if (id.startsWith('codex:')) throw new Refusal('A codex session is not answered through MCP in version 1: answer it on the page ("Answer the agent").');
+  const refusal = mcpReplyRefusal(id);
+  if (refusal) throw new Refusal(refusal);
   if (keys != null && (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string'))) throw new Refusal('Argument "keys" must be a list of key names: 1-9, enter, esc, up, down, tab.');
   if (choice != null && !/^[1-9]$/.test(String(choice))) throw new Refusal('Argument "choice" is the number of a choice, 1 to 9.');
   const all = [...(choice != null ? [String(choice)] : []), ...(keys || [])];
-  const out = await asButton(() => reply({ id, keys: all, text: text || '', fingerprint }));
+  const out = await asButton(() => replyFor({ id, keys: all, text: text || '', fingerprint }));
   const screen = (out.screen || '').split('\n').map((l) => l.trimEnd()).filter((l) => l.trim()).slice(-8);
   return [
     `Sent to ${out.id}: ${[...all, ...(text ? [JSON.stringify(text)] : [])].join(' ')}.`,
@@ -99,8 +101,7 @@ export async function agentReply({ id, fingerprint, choice, keys, text }) {
 
 export async function agentStop({ id }) {
   id = id.trim();
-  const turnId = id.startsWith('codex:') ? liveOf(id)?.turnId : undefined;
-  const out = await asButton(() => stopSession({ id, turnId }));
+  const out = await asButton(() => stopFor({ id, turnId: liveOf(id)?.turnId }));
   return `Stopped ${out.id || id}: its agent is now ${out.agent || 'not listed'}. Its log is kept.\nNext: "next" of its feature.`;
 }
 

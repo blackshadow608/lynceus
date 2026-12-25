@@ -1,5 +1,5 @@
 import { assertIdleRuns } from './drain.mjs';
-import { codexRequest, codexRespond, codexModels } from './codex-runtime.mjs';
+import { codexModels } from './codex-runtime.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -19,9 +19,8 @@ import { subscribe, takeStale, notify, onNotesChanged } from './events.mjs';
 import { onFacts } from './stagegit.mjs';
 import { planPrompt } from './brief.mjs';
 import { openInHerdr } from './herdr.mjs';
-import { screenOf, reply } from './reply.mjs';
+import { screenFor, replyFor, stopFor } from './executors.mjs';
 import { rebuild, whenBuilt } from './summary.mjs';
-import { stopSession } from './live.mjs';
 import { whatDoing } from './doing.mjs';
 import { usageView, usageOp, startUsagePolling } from './usage.mjs';
 import { worktreeOp, newFeatureOp, gitRepos, treeFolders } from './worktree.mjs';
@@ -63,7 +62,7 @@ const routes = {
   '/api/skills': (q) => skillsFor(q.get('dir')),
   '/api/session': (q) => session(q.get('id')),
   '/api/brief': (q) => planPrompt(q.get('key')),
-  '/api/screen': (q) => (q.get('id')?.startsWith('codex:') ? codexRequest : screenOf)({ id: q.get('id') }),
+  '/api/screen': (q) => screenFor({ id: q.get('id') }),
   '/api/doc': (q) => {
     const text = readDoc(q.get('path') || '');
     return text === null ? null : { path: q.get('path'), text, vault: config.vaultName };
@@ -77,8 +76,8 @@ const posts = {
   '/api/start': startSession,
   '/api/queue': queueOp,
   '/api/herdr': openInHerdr,
-  '/api/reply': (body) => (String(body.id).startsWith('codex:') ? codexRespond : reply)(body),
-  '/api/stop': stopSession,
+  '/api/reply': replyFor,
+  '/api/stop': stopFor,
   '/api/summary': rebuild,
   '/api/doing': whatDoing,
   '/api/usage': usageOp,

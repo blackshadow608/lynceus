@@ -6,7 +6,8 @@ import { runInfo, scopesOf, clearStalePauses } from './queue.mjs';
 import { usageView } from './usage.mjs';
 import { ingest } from './store.mjs';
 import { liveOf, liveLookup, onlyLynceusCalls } from './live.mjs';
-import { screenOf, fingerprint } from './reply.mjs';
+import { fingerprint } from './reply.mjs';
+import { screenFor, canMcpScreen } from './executors.mjs';
 import { briefText } from './brief.mjs';
 import { ticketsText, resolveKey } from './tickets.mjs';
 import { scanVault } from './vault.mjs';
@@ -136,10 +137,10 @@ const countStates = (rows) => {
 
 // The lines of one waiting session: its screen, choices and fingerprint. A session with no screen gives a reason, never an error.
 async function screenLines(r, lookup) {
-  if (r.provider === 'codex' || String(r.id).startsWith('codex:')) return ['    keys: none. A codex session is answered on the page (agent_reply refuses it).'];
+  if (!canMcpScreen(r.id)) return ['    keys: none. This session is answered on the page (agent_reply refuses it).'];
   if (r.kind && r.kind !== 'background') return ['    keys: none. This session is open in a terminal: answer it there.'];
   try {
-    const { screen, choices, canType } = await screenOf({ id: r.id }, { lookup });
+    const { screen, choices, canType } = await screenFor({ id: r.id }, { lookup });
     const shown = screen.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim()).slice(-20);
     return [
       '    screen:', ...shown.map((l) => `      | ${l}`),

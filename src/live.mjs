@@ -1,4 +1,4 @@
-import { codexLive, codexStop } from './codex-runtime.mjs';
+import { codexLive } from './codex-runtime.mjs';
 import { execFile } from 'node:child_process';
 import { config } from './config.mjs';
 import { notify } from './events.mjs';
@@ -64,9 +64,10 @@ export async function liveLookup() {
 // Claude's own facts about a session that is listed: { kind, shortId, name } or null. From the last read.
 export const liveOf = (sessionId) => sessionId.startsWith('codex:') ? codexLive(sessionId) : live.get(sessionId) || null;
 
-// Stop a background session: `claude stop` ends it and keeps its log. Only from a click on a Stop button.
-export async function stopSession({ id, turnId }) {
-  if (String(id).startsWith('codex:')) return codexStop({ id, turnId });
+// Stop a background Claude session: `claude stop` ends it and keeps its log. Only from a click on a Stop button
+// (or the MCP call of it), reached through the dispatcher of `src/executors.mjs` (`stopFor`): a Codex id never
+// reaches here, that capability is `codexStop` of `src/codex-runtime.mjs`.
+export async function stopClaudeSession({ id }) {
   const s = await liveNow(String(id || ''));
   if (s === undefined) throw new Error('Claude did not give its list of sessions. Try again.');
   if (!s) throw new Error('No agent holds this session now. Nothing to stop.');

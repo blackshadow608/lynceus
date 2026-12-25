@@ -30,6 +30,15 @@ The launch interface is internal. Installing a plugin does not register an execu
 - Leave queue access off until the queue can observe ownership, completion, cancellation and restart for this provider. A registry entry alone does not provide lifecycle support. Review `session-id.mjs`, `live.mjs`, `sessions.mjs`, `store.mjs`, the form, MCP and model selection. Preserve bare Claude IDs and namespaced Codex IDs.
 - Exercise preview, invalid choice, stale task, two simultaneous starts, loss of acknowledgement, retry, and post-launch edits with stubs. See [Codex](codex.md) and [sessions](sessions.md).
 
+### Session controls (screen, reply, stop)
+
+A started session is not only launched: the page and the MCP tools also read its screen, answer it and stop it, independently of launch and of the queue. These three controls dispatch by the same adapter registry, through `screenFor`, `replyFor` and `stopFor` in `src/executors.mjs`:
+
+- The dispatcher reads the session's provider from its id (`sessionIdentity` of `src/session-id.mjs`: a `<prefix>:` names the provider, a bare id is Claude) and calls that provider's own `screen`, `reply` or `stop` function. A provider with no entry for the capability, or no entry in the registry at all (an id with an unrecognised prefix), is refused: `This session's provider ("<x>") does not support <capability>.` No call ever falls through to Claude's own function by default.
+- `mcpScreen` and `mcpReply` are extra booleans on an executor, read only by the MCP tools (`canMcpScreen`, `canMcpReply`, `mcpReplyRefusal`): the MCP `agents` and `agent_reply` schemas are narrower than the page's (Codex's reply needs a `turnId`, `requestId` and `token` the MCP schema does not carry), so a provider can support the page's screen and reply and still decline the MCP ones.
+- Each capability keeps its own checks: Claude's `reply` still checks the fingerprint of the screen it reads just before the keys (`src/reply.mjs`), Claude's `stop` still checks the session is a background one Claude's own list still shows (`src/live.mjs`), Codex's `reply` and `stop` still check the request or turn is the open one this tool owns (`src/codex-runtime.mjs`). The dispatcher adds no check of its own beyond picking the right capability.
+- A test registers a third, in-process adapter with `registerExecutorForTest` (test-only, never called from production code) to exercise the dispatcher: an id with its prefix must reach that adapter's own `screen`/`reply`/`stop`, including a `reply` that declines, and never Claude's.
+
 ## Review and delivery order
 
 | Feature | Evidence and scope | Acceptance |
@@ -38,7 +47,7 @@ The launch interface is internal. Installing a plugin does not register an execu
 | 2. Built-in task UI · implemented | The example duplicated Markdown parsing. The host now supplies task rows and a reusable page. | Two files suffice. Completing and reopening preserves the block ID. Existing custom pages still receive raw text. |
 | 3. Launch adapters · implemented | Claude CLI parsing and Codex thread bookkeeping moved out of the common launch path. | The queue and launch guard use one admission rule. Unknown providers fail closed. |
 | 4. Plugin author checks · implemented | `npm run plugin:check` reuses `check()` and `noteOf()` from `src/plugins.mjs` in a read-only command. | Actionable errors for duplicate notes, missing or escaping custom pages and malformed schedules. Never executes a command or touches a note. |
-| 5. Session controls | Screen, reply and stop switch providers independently in server, live and MCP. Route by session identity and explicit capabilities. | A third stub can decline reply without falling through to Claude. Preserve fingerprint, turn and ownership refusals. |
+| 5. Session controls · implemented | Screen, reply and stop switch providers independently in server, live and MCP. Route by session identity and explicit capabilities. | A third stub can decline reply without falling through to Claude. Preserve fingerprint, turn and ownership refusals. |
 | 6. Shared launch draft | Browser and MCP compose folder changes and prompt edits separately. Share the transformation alongside public/swapbase.js. | A → B → A preserves manual edits. Both paths produce the same folder, item, prompt and provider choices. No model calls while editing. |
 
 Keep Node built-ins and browser modules for this work. A framework would still need these lifecycle and trust rules. Consider a separate build or type-checking step only after measuring recurring contract failures and testing the cost on a fresh install. Before distributing untrusted plugins, design process isolation and permission checks for both commands and pages.
