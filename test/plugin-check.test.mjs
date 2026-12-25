@@ -11,8 +11,16 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-plugin-check-'));
 const vault = path.join(root, 'vault'), plugins = path.join(root, 'plugins'), data = path.join(root, 'data');
+const sessions = path.join(root, 'sessions'), codexHome = path.join(root, 'codex'), codexSessions = path.join(codexHome, 'sessions');
 fs.mkdirSync(path.join(vault, 'Tasks', 'plugins'), { recursive: true });
-Object.assign(process.env, { LYNCEUS_VAULT: vault, LYNCEUS_DATA: data, LYNCEUS_PLUGINS: plugins });
+// A scratch copy of every folder this read-only check must never read or watch for real (docs/testing.md): no real
+// `~/.claude/projects` or `~/.codex`, and no real `config.local.json` of the checkout.
+const SCRATCH_ENV = {
+  LYNCEUS_VAULT: vault, LYNCEUS_DATA: data, LYNCEUS_PLUGINS: plugins,
+  LYNCEUS_SESSIONS: sessions, CODEX_HOME: codexHome, LYNCEUS_CODEX_SESSIONS: codexSessions,
+  LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'),
+};
+Object.assign(process.env, SCRATCH_ENV);
 const { checkPlugin } = await import('../src/plugin-check.mjs');
 
 const BASE = {
@@ -154,7 +162,7 @@ test('plugin.json invalid JSON', () => {
 const repoRoot = path.resolve(here, '..');
 const run = (dir) => execFileSync(process.execPath, [path.join(repoRoot, 'scripts/plugin-check.mjs'), dir], {
   cwd: repoRoot,
-  env: { ...process.env, LYNCEUS_VAULT: vault, LYNCEUS_DATA: data, LYNCEUS_PLUGINS: plugins },
+  env: { ...process.env, ...SCRATCH_ENV },
   stdio: 'pipe',
 });
 
