@@ -1,23 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { check, noteOf, listPlugins, fileIn } from './plugins.mjs';
+import { check, noteOf, listPlugins, fileProblem, nameProblem } from './plugins.mjs';
 
 // `npm run plugin:check -- <folder>`: docs/extensions.md step 4. Validates a plugin folder before it is copied into the
 // active plugins folder (or while it already sits there) without running its command or writing its note. Reuses the same
-// manifest rule (`check`, `noteOf`) and the same file resolver (`fileIn`) the server runs on activation, so the two never
-// drift apart.
+// manifest rule (`check`, `noteOf`), the same folder-name rule (`nameProblem`) and the same file resolver (`fileProblem`,
+// the reason form of `fileIn`) the server runs on activation, so the two never drift apart.
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
-// `json.page` as a safe path inside `dir`: the syntax check gives the specific reason (`..`, a dot part, a backslash, the
-// wrong extension); `fileIn` (shared with `pluginFile`) resolves what is left, so a symlink to another type or out of the
-// folder is caught the same way here as at runtime, for a folder that may sit outside the active plugins folder.
+// `json.page` as a safe path inside `dir`: a page must be `.js` specifically, even though `fileProblem` (shared with
+// `pluginFile`) also recognises `.css`; `fileProblem` gives the rest of the reason (missing, outside the folder, or really
+// a different kind of file, for example a `.js` link to a `.css` file), for a folder that may sit outside the active
+// plugins folder.
 function pageProblem(dir, rel) {
-  if (typeof rel !== 'string' || !rel) return 'a file name';
-  const parts = rel.split('/');
-  if (parts.some((s) => !s || s.startsWith('.') || /[\\\0]/.test(s))) return `must stay inside the plugin folder: ${rel}`;
-  if (path.extname(rel).toLowerCase() !== '.js') return `must be a .js file: ${rel}`;
-  return fileIn(dir, rel) ? null : `was not found: ${rel}`;
+  if (typeof rel === 'string' && rel && path.extname(rel).toLowerCase() !== '.js') return `must be a .js file: ${rel}`;
+  return fileProblem(dir, rel);
 }
 
 // The real path of `p`, so a symlink to an installed plugin's folder compares equal to it; `path.resolve` when the path
@@ -37,7 +35,8 @@ export function checkPlugin(dir) {
   if (!isDir(dir)) return { ok: false, errors: [`"${dir}" is not a folder`] };
   const name = path.basename(dir);
   const errors = [];
-  if (!/^[a-z0-9-]+$/.test(name)) errors.push(`the folder name must be lower-case letters, digits and "-": "${name}"`);
+  const nameWhy = nameProblem(name);
+  if (nameWhy) errors.push(`${nameWhy}: "${name}"`);
   let text;
   try { text = fs.readFileSync(path.join(dir, 'plugin.json'), 'utf8'); }
   catch { return { ok: false, errors: [...errors, 'plugin.json was not found'] }; }

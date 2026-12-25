@@ -11,11 +11,12 @@ Start with the change a user should see. A plugin produces a note. An executor s
 
 ## Check a plugin before activation
 
-`npm run plugin:check -- <folder>` (`src/plugin-check.mjs`, `scripts/plugin-check.mjs`) validates a plugin folder — anywhere on disk, not only the active plugins folder — without running its command or writing its note. It reuses the same manifest rule (`check`, `noteOf`) and the same file resolver (`fileIn`, all exported from `src/plugins.mjs`) that activation itself runs, so the two checks cannot drift apart.
+`npm run plugin:check -- <folder>` (`src/plugin-check.mjs`, `scripts/plugin-check.mjs`) validates a plugin folder — anywhere on disk, not only the active plugins folder — without running its command or writing its note. It reuses the same manifest rule (`check`, `noteOf`), the same folder-name rule (`nameProblem`) and the same file resolver (`fileProblem`, the reason form of `fileIn`, all exported from `src/plugins.mjs`) that activation itself runs, so the two checks cannot drift apart.
 
 - A malformed `plugin.json` (missing field, bad `schedule`, bad `retry`, a `note` outside the vault or refused): the same reason `check()` gives on activation.
-- A **duplicate note**: the folder's `note` is already kept by a different, installed plugin (`LYNCEUS_PLUGINS` / `pluginsDir`). Re-checking a plugin already in its own active folder is not a clash with itself.
-- A **custom page** (`page` not `builtin:tasks`): must end in `.js`, and resolve inside the folder through `fileIn` — the same resolver `pluginFile` calls at runtime (no `..`, no dot part, no backslash, no symlink out of the folder, no symlink to a different recognised type such as a `.css` file) — checked directly against the given folder, since it may sit outside the active plugins folder where `pluginFile` cannot look.
+- A bad **folder name**: the same reason `nameProblem()` gives on activation.
+- A **duplicate note**: the folder's `note` is already kept by a different, installed plugin (`LYNCEUS_PLUGINS` / `pluginsDir`), compared by real path so a symlink to an installed plugin's own folder is not a clash with itself.
+- A **custom page** (`page` not `builtin:tasks`): must end in `.js`, and resolve inside the folder through `fileProblem` — the same resolver `pluginFile` calls at runtime (no `..`, no dot part, no backslash, no symlink out of the folder, no symlink to a different recognised type such as a `.css` file) — checked directly against the given folder, since it may sit outside the active plugins folder where `pluginFile` cannot look.
 
 Exit 0 and `ok` on a clean folder; exit 1 and one line per problem otherwise. Tests: `test/plugin-check.test.mjs`.
 

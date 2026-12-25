@@ -80,6 +80,13 @@ test('re-checking the installed plugin through a symlink to its folder is not a 
   assert.equal(r.ok, true);
 });
 
+test('a folder name with an upper-case letter is reported', () => {
+  const dir = folder('Bad_Name', { note: 'Tasks/plugins/bad-name.md' });
+  const r = checkPlugin(dir);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('\n'), /the folder name must be lower-case letters, digits and "-": "Bad_Name"/);
+});
+
 test('invalid schedule is reported', () => {
   const dir = folder('bad-schedule', { note: 'Tasks/plugins/bad-schedule.md', schedule: '9:00' });
   const r = checkPlugin(dir);

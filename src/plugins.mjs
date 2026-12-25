@@ -16,6 +16,9 @@ let notifyMod = null;
 const notify = () => { (notifyMod ??= import('./events.mjs')).then((m) => m.notify()); };
 
 const NAME = /^[a-z0-9-]+$/;
+// The reason a plugin's folder name is not valid, or null. Exported so `npm run plugin:check` (`src/plugin-check.mjs`)
+// reads one copy of the rule instead of its own literal regex.
+export const nameProblem = (name) => (NAME.test(name) ? null : 'the folder name must be lower-case letters, digits and "-"');
 const FIELDS = ['title', 'command', 'cwd', 'schedule', 'retry', 'timeoutMs', 'note', 'page'];
 const KEEP_RUNS = 10;
 
@@ -104,7 +107,8 @@ function missingPath(p) {
 function read(name) {
   const dir = path.join(config.pluginsDir, name);
   const base = { name, dir, title: name, state: 'broken', why: null, note: null, notePath: null };
-  if (!NAME.test(name)) return { ...base, why: 'the folder name must be lower-case letters, digits and "-"' };
+  const nameWhy = nameProblem(name);
+  if (nameWhy) return { ...base, why: nameWhy };
   let text;
   try { text = fs.readFileSync(path.join(dir, 'plugin.json'), 'utf8'); } catch { return { ...base, why: 'plugin.json was not found' }; }
   let json;
@@ -422,22 +426,35 @@ export function pluginsView() {
 
 const FILE_TYPES = { '.js': 'text/javascript', '.css': 'text/css' };
 
-// A file at `root/rel`: `{ file, type, mtime }`, or null when it is refused. Only `.js` and `.css`, and the real file (after
-// symlinks) must be of the same type as `rel` asks for, so a link cannot dress up another kind of file as this one. No `..`,
-// no dot part, no backslash, no symlink that ends outside `root`, no missing file, no folder: null.
-// Shared by `pluginFile` below (the active plugins folder, by name) and `npm run plugin:check` (`src/plugin-check.mjs`, a
-// folder that may sit elsewhere): one rule for a candidate page and an installed one.
-export function fileIn(root, rel) {
-  if (typeof rel !== 'string') return null;
+// A file at `root/rel`: `{ file, type, mtime }` on success, or `{ reason }` when it is refused. Only `.js` and `.css`, and
+// the real file (after symlinks) must be of the same type as `rel` asks for, so a link cannot dress up another kind of
+// file as this one. The reason is "a file name" (no usable `rel`), "must stay inside the plugin folder" (a `..`, a dot
+// part or a backslash) or "was not found" (missing, a folder, a symlink out of `root`, or the wrong real type).
+function resolveFile(root, rel) {
+  if (typeof rel !== 'string' || !rel) return { reason: 'a file name' };
   const parts = rel.split('/');
-  if (parts.some((s) => !s || s.startsWith('.') || /[\\\0]/.test(s))) return null;
+  if (parts.some((s) => !s || s.startsWith('.') || /[\\\0]/.test(s))) return { reason: `must stay inside the plugin folder: ${rel}` };
   const type = FILE_TYPES[path.extname(rel).toLowerCase()];
-  if (!type) return null;
+  if (!type) return { reason: `was not found: ${rel}` };
   try {
     const top = fs.realpathSync(root), real = fs.realpathSync(path.join(root, ...parts)), st = fs.statSync(real);
-    if (!st.isFile() || !real.startsWith(top + path.sep) || FILE_TYPES[path.extname(real).toLowerCase()] !== type) return null;
+    if (!st.isFile() || !real.startsWith(top + path.sep) || FILE_TYPES[path.extname(real).toLowerCase()] !== type) return { reason: `was not found: ${rel}` };
     return { file: real, type, mtime: st.mtimeMs };
-  } catch { return null; }
+  } catch { return { reason: `was not found: ${rel}` }; }
+}
+
+// `{ file, type, mtime }`, or null when `resolveFile` refuses `rel`. Shared by `pluginFile` below (the active plugins
+// folder, by name) and `npm run plugin:check` (`src/plugin-check.mjs`, a folder that may sit elsewhere): one rule for a
+// candidate page and an installed one.
+export function fileIn(root, rel) {
+  const r = resolveFile(root, rel);
+  return r.reason ? null : r;
+}
+
+// The reason `fileIn(root, rel)` would refuse `rel` (see `resolveFile`), or null when it resolves. Exported so
+// `npm run plugin:check` (`src/plugin-check.mjs`) prints the specific reason instead of a second copy of the same test.
+export function fileProblem(root, rel) {
+  return resolveFile(root, rel).reason || null;
 }
 
 // A file of a plugin's own folder for the page: `fileIn`, rooted at its folder. No unknown plugin, no folder: null, and the
