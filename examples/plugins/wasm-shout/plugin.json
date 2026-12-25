@@ -1,0 +1,11 @@
+{
+  "title": "Shout (wasm sandbox example)",
+  "sandbox": "wasm",
+  "wasm": "plugin.wasm",
+  "grants": { "note": "read" },
+  "schedule": "09:00",
+  "retry": { "everyMin": 5, "forMin": 60 },
+  "timeoutMs": 5000,
+  "note": "Tasks/plugins/wasm-shout.md",
+  "page": "builtin:view"
+}
