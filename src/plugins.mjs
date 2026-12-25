@@ -3,12 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config } from './config.mjs';
-import { notify } from './events.mjs';
 import { NO_WRITE } from './vault.mjs';
 import { TASK, fenced, wordsOf } from './markers.mjs';
 
 // Plugins: a folder `<pluginsDir>/<name>/` with a `plugin.json`. The core finds them, runs one on "Run again" and puts the
 // new note in place after a good run. The contract and the files: docs/plugins.md.
+
+// `./events.mjs` only after the first run or state change, not at import time: its module body starts `fs.watch` on the
+// Claude, Codex and vault folders, which a read-only caller of `check`, `noteOf` or `fileIn` (`npm run plugin:check`,
+// `src/plugin-check.mjs`) must never trigger.
+let notifyMod = null;
+const notify = () => { (notifyMod ??= import('./events.mjs')).then((m) => m.notify()); };
 
 const NAME = /^[a-z0-9-]+$/;
 const FIELDS = ['title', 'command', 'cwd', 'schedule', 'retry', 'timeoutMs', 'note', 'page'];
