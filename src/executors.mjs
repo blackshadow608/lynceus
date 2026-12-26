@@ -8,7 +8,7 @@ import { screenOf as claudeScreen, reply as claudeReply } from './reply.mjs';
 import { stopClaudeSession } from './live.mjs';
 import { externalExecutors, startExternal } from './external.mjs';
 
-// Queue admission is opt-in. The queue currently observes only Claude background sessions.
+// Queue admission is opt-in. The queue must observe completion and recovery for every admitted provider.
 //
 // Session controls (screen, reply, stop) dispatch the same way: `screenFor` / `replyFor` / `stopFor` below read the
 // provider from the session id (`sessionIdentity`) and call that provider's own capability function, or refuse
@@ -79,16 +79,13 @@ export function createDispatcher(registry) {
 
 const executors = new Map([
   ['claude', { start: startClaude, queue: true, screen: claudeScreen, reply: claudeReply, stop: stopClaudeSession, mcpScreen: true, mcpReply: true }],
-  // Codex gets a queue seat because it already has the full lifecycle a queue item needs: a status the queue can
-  // poll (`codexLive`, through `agentByPrefix` of src/live.mjs, read by src/queue.mjs), and a stop (`codexStop`).
-  // An external executor of config.local.json has none of that (no screen, no reply, no stop: src/external.mjs),
-  // so it keeps no `queue` entry and stays manual-start only, whatever its model and effort lists say.
+  // queue-turn.mjs observes Codex completion, pending input and recovery.
   ['codex', { start: startCodexTurn, queue: true, screen: codexRequest, reply: codexRespond, stop: codexStop, mcpScreen: false, mcpReply: false }],
 ]);
 
 // The user's own executors (`config.local.json`, `docs/executors.md`), registered beside Claude and Codex: a launch
 // adapter and nothing else. No screen, no reply, no stop (the dispatcher above refuses each one by name) and no
-// queue, so the queue still runs Claude only. Reading the settings starts no command.
+// queue, so these executors remain manual. Reading the settings starts no command.
 const { list: external, problems: executorProblems } = externalExecutors();
 for (const x of external) {
   executors.set(x.id, { start: startExternal(x), label: x.label, external: x,

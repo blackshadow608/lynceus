@@ -464,3 +464,88 @@ test('stable update and offline rollback preserve notes, configuration and histo
   assert.equal(git(stable, 'rev-parse', 'HEAD'), original);
   for (const [file, contents] of localFiles) assert.equal(fs.readFileSync(file, 'utf8'), contents);
 });
+
+// Separate feature worktrees make an accidental fallback to the main checkout visible.
+test('a mixed queue waits for Codex input between two Claude tickets in the same worktree', async () => {
+  const scope = 'queue-app/mixed', dir = path.join(projects, 'queue-app-mixed');
+  const baseCommit = git(queueDir, 'rev-parse', 'HEAD');
+  git(queueDir, 'worktree', 'add', '-q', '-b', 'mixed', dir);
+  put('Plans/queue-app/mixed.md', featureNote('Mixed') + '\n## Worktrees\n\n- queue-app: ' + dir + ' — branch mixed\n');
+  const issue = n => 'Plans/queue-app/mixed/issues/' + n + '.md';
+  for (const n of ['01', '02', '03']) {
+    const body = ticketNote(n).replace('ready-for-agent', 'ready');
+    put(issue(n), n === '02' ? body.replace('Recovery 02', 'Choose [stub:input]')
+      .replace('**Model:** haiku', '**Provider:** codex\n**Model:** gpt-6.2-sol') : body);
+  }
+  const view = () => get('/api/queue?scope=' + encodeURIComponent(scope));
+  assert.deepEqual((await view()).order, ['01', '02', '03'].map(issue));
+  const started = await call('/api/queue', { op: 'start', scope, count: 3 });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const request = await until(async () => {
+    const run = runs(scope).find(r => r.session_id.startsWith('codex:'));
+    if (!run?.turn_id) return;
+    const screen = await call('/api/screen?id=' + encodeURIComponent(run.session_id));
+    if (screen.status === 200 && screen.body.kind === 'input') return screen.body;
+  }, 'middle ticket waiting for input');
+  // Leave the request pending beyond the two idle polls used to detect completion.
+  await delay(1300);
+  assert.equal((await view()).run.status, 'running');
+  assert.match(read(issue('01')), /\*\*Status:\*\* done/);
+  assert.match(read(issue('03')), /\*\*Status:\*\* ready/);
+  assert.equal(runs(scope).length, 2);
+  assert.equal((await view()).run.current.sessionId, request.id);
+  assert.equal((await view()).run.canReply, true);
+  assert.ok((await view()).safety.busy.includes(request.id));
+  const { id, turnId, requestId, token } = request;
+  const reply = await call('/api/reply', { id, turnId, requestId, token, answers: { choice: 'Blue' } });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  await until(async () => (await view()).run.status === 'idle', 'mixed queue completion', 30000);
+  for (const n of ['01', '02', '03']) assert.match(read(issue(n)), /\*\*Status:\*\* done/);
+  assert.equal(runs(scope).length, 3);
+  assert.equal(runs(scope).filter(r => r.session_id.startsWith('codex:')).length, 1);
+  assert.equal(git(dir, 'rev-list', '--count', baseCommit + '..HEAD'), '3');
+  assert.equal(git(dir, 'status', '--porcelain'), '');
+  assert.equal(git(queueDir, 'rev-parse', 'HEAD'), baseCommit);
+  assert.equal(git(queueDir, 'status', '--porcelain'), '');
+});
+
+// The note and a clean tree alone cannot prove that the queued turn succeeded.
+for (const outcome of ['completed', 'mismatched', 'interrupted', 'failed', 'switched']) {
+  test('a mixed queue verifies the original Codex turn: ' + outcome, async () => {
+    const slug = 'turn-' + outcome, scope = 'queue-app/' + slug;
+    const dir = path.join(projects, 'queue-app-' + slug);
+    git(queueDir, 'worktree', 'add', '-q', '-b', slug, dir);
+    put('Plans/' + scope + '.md', featureNote(slug) + '\n## Worktrees\n\n- queue-app: ' + dir + ' — branch ' + slug + '\n');
+    const first = 'Plans/' + scope + '/issues/01.md', second = 'Plans/' + scope + '/issues/02.md';
+    put(first, ticketNote('01').replace('Recovery 01', 'Wait [stub:slow]')
+      .replace('**Model:** haiku', '**Provider:** codex\n**Model:** gpt-6.2-sol'));
+    put(second, ticketNote('02'));
+    const view = async () => (await get('/api/queue?scope=' + encodeURIComponent(scope))).run;
+    const launch = await call('/api/queue', { op: 'start', scope, count: 2 });
+    assert.equal(launch.status, 200, JSON.stringify(launch.body));
+    const current = await until(async () => (await view()).current, 'queued Codex turn');
+    const { session_id: id, turn_id: turnId } = runs(scope)[0];
+    assert.match(id, /^codex:/);
+    assert.ok(turnId);
+    assert.equal(current.sessionId, id);
+    put(first, read(first).replace('ready-for-agent', 'done'));
+    git(dir, 'commit', '-qm', 'Fixture work', '--allow-empty');
+    if (outcome === 'interrupted') {
+      assert.equal((await call('/api/stop', { id, turnId })).status, 200);
+    } else {
+      await stopServer();
+      const payload = { type: 'task_complete', turn_id: outcome === 'mismatched' ? 'another-turn' : turnId };
+      if (outcome === 'failed') payload.error = 'Fixture failed';
+      if (outcome === 'switched') git(dir, 'switch', '-qc', 'unrelated-work');
+      fs.appendFileSync(rollout(id), JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload }) + '\n');
+      await startServer();
+    }
+    await until(async () => (await view()).status !== 'running', 'queue decision', 30_000);
+    const ok = outcome === 'completed';
+    assert.equal((await view()).status, ok ? 'idle' : 'paused', (await view()).reason);
+    if (outcome === 'switched') assert.equal((await view()).pauseKind, 'branch');
+    assert.equal(runs(scope).length, ok ? 2 : 1);
+    assert.match(read(second), ok ? /Status:\*\* done/ : /Status:\*\* ready-for-agent/);
+    if (!ok) assert.equal((await call('/api/queue', { op: 'stop', scope })).status, 200);
+  });
+}

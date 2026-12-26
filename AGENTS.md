@@ -8,4 +8,6 @@ Update the affected guide and decision log with behavior changes. Check changed 
 
 For extension tests isolate all three roots with `LYNCEUS_PLUGIN_STAGING`, `LYNCEUS_PLUGIN_MANAGED` and `LYNCEUS_PLUGINS`. Point `LYNCEUS_CONFIG_LOCAL` at a scratch file and register fixture executors only. Test a first installation with an empty active folder, stale approvals and the restricted note boundary. For UI changes read [Interface guide](docs/design.md) and follow [Board QA](docs/board-qa.md), including keyboard and narrow-screen checks. Keep owner approval for a merge separate from authorization to publish or install a release.
 
+For queue changes, test mixed providers with the stubs and check restart, pending input and interruption against the original session and turn. Keep queue admission on the server. Test extracted browser modules through their exports and verify their integration in Chrome.
+
 For Lynceus releases, follow [Finish a verified release](docs/releases.md#finish-a-verified-release). Include one `--cleanup project/slug=branch` for each shipped feature in scope. The owner has authorized these guarded closures, worktree removals and merged local branch deletions. Verify each result before reporting completion. Keep all other approvals separate.

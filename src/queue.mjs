@@ -1,3 +1,5 @@
+import { queuedCodexTurn } from './queue-turn.mjs';
+import { codexLive, codexLives } from './codex-runtime.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -8,7 +10,7 @@ import { runNow } from './pick.mjs';
 import { notify } from './events.mjs';
 import { readRuns, writeRuns, begin, blank, isActive, holderOf, runOrder } from './runs.mjs';
 import { addQueueRun, queueRunEvent, backfillQueueRuns, ingest } from './store.mjs';
-import { onlyLynceusCalls, agentByPrefix } from './live.mjs';
+import { onlyLynceusCalls } from './live.mjs';
 import { sessionIdentity } from './session-id.mjs';
 import { checksOf, profileNow, branchName } from './profile.mjs';
 import { limitSpent } from './usage.mjs';
@@ -162,6 +164,9 @@ async function adopt(cur) {
   return null;
 }
 
+// A Codex turn waiting for input still owns its checkout, even after Stop queue.
+const codexWriters = () => codexLives().filter(s => s.cwd && ['working', 'waiting'].includes(s.agent));
+
 // Who works in `dir` now, for "Remove worktree": a run that holds it (running or paused), then busy
 // sessions in it or in an agent's worktree inside it. A text that says who, or null when nobody.
 export async function folderUsers(dir) {
@@ -171,6 +176,9 @@ export async function folderUsers(dir) {
   if (!list) return `The tool cannot read the session list (claude agents --json fails), so it cannot tell if a session works in ${dir}. Try again.`;
   const top = real(dir);
   const names = list.filter((s) => s.status === 'busy' && s.cwd && (real(s.cwd) === top || real(s.cwd).startsWith(top + path.sep))).map((s) => s.name || s.id);
+  for (const owner of codexWriters()) {
+    if (real(owner.cwd) === top || real(owner.cwd).startsWith(top + path.sep)) names.push(owner.id);
+  }
   if (!names.length) return null;
   return `${names.length === 1 ? 'A session is' : `${names.length} sessions are`} working in ${dir}: ${names.join(', ')}. Wait until ${names.length === 1 ? 'it ends' : 'they end'}, or stop ${names.length === 1 ? 'it' : 'them'}.`;
 }
@@ -185,7 +193,11 @@ const lookAt = (id) => sessionIdentity(String(id || '')).provider === 'claude' ?
 async function busyIn(list, dir, exceptId) {
   const rows = (list || []).filter((s) => s.cwd === dir && s.status === 'busy' && !(exceptId && isOurs(s, exceptId)));
   if (rows.length) await ingest();
-  return rows.filter((s) => !onlyLynceusCalls(s.sessionId)).map((s) => s.name || s.id);
+  const names = rows.filter((s) => !onlyLynceusCalls(s.sessionId)).map((s) => s.name || s.id);
+  for (const owner of codexWriters()) {
+    if (owner.id !== exceptId && real(owner.cwd) === real(dir)) names.push(owner.id);
+  }
+  return names;
 }
 
 // `build`: ready items without a model pick get one in the background (the queue page asks for it).
@@ -224,7 +236,8 @@ function stop(s, status, reason, kind) {
 // over: the queue stops and says so. It starts nothing by itself.
 async function clearStalePause(s) {
   const cur = s.current;
-  if (s.status !== 'paused' || !cur || s.pauseKind === 'check_failed' || busy.has(s)) return;
+  // A clean checkout and a done note cannot resolve an uncertain or interrupted turn.
+  if (s.status !== 'paused' || !cur || (cur.turnId && s.pauseKind === 'paused') || s.pauseKind === 'check_failed' || busy.has(s)) return;
   if (!result(s, cur).done) return;
   if (cur.git && cur.dir) {
     if (await workBranchProblem(cur)) return;
@@ -296,11 +309,11 @@ async function startNext(s) {
     const run = await runNow(item.runInput);
     if (s.status !== 'running') return;
     const name = research ? researchItem(item.label) : item.label;
-    const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, model: run.model, effort: run.effort }, { fromQueue: true });
+    const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, provider: run.provider || 'claude', model: run.model, effort: run.effort }, { fromQueue: true });
     s.waiting = null;
     const { runInput, ...rest } = item;
     record(() => addQueueRun({ sessionId: started.sessionId, scope: s.scope, itemId: item.id, label: item.label, phase: research ? 'research' : 'build', model: run.model, effort: run.effort, source: run.source, startedAt: new Date().toISOString() }));
-    s.current = { ...rest, run, sessionId: started.sessionId, startedAt: Date.now(), idlePolls: 0, git: repo.git, workBranch, base: repo.head, branches: repo.git ? await branchesOf(item.dir) : {} };
+    s.current = { ...rest, run, sessionId: started.sessionId, turnId: started.turnId, startedAt: Date.now(), idlePolls: 0, git: repo.git, workBranch, base: repo.head, branches: repo.git ? await branchesOf(item.dir) : {} };
     say(s, `Started${research ? ' research' : ''}: ${item.label} · ${run.model}, effort ${run.effort} (${run.how})${repo.git ? ` · from commit ${repo.head}` : ' · no git in this folder'}`, started.sessionId);
   } catch (e) {
     stop(s, 'paused', `Could not start a session for "${item.label}": ${e.message}`);
@@ -427,15 +440,22 @@ async function tick(s) {
   try {
     const cur = s.current;
     if (!cur) return await startNext(s);
-    // The current item's agent state, by its own provider (`agentByPrefix` of src/live.mjs: Claude's own list,
-    // matched by the short id `claude --bg` printed and this tool saved, for a bare id; `codexLive` for a
-    // `codex:` id). `undefined` = that provider's own list cannot be read at all right now; `null` = read fine,
-    // but this session is not on it (gone).
-    const agent = agentByPrefix(cur.sessionId);
-    const working = agent === 'working' || agent === undefined || (agent === null && Date.now() - cur.startedAt < 90_000);
-    // The session's own status cannot be read: wait a little, then ask the user instead of waiting for ever.
-    cur.unknownPolls = (agent === undefined || agent === 'unknown') ? (cur.unknownPolls || 0) + 1 : 0;
-    if (cur.unknownPolls >= 10) return stop(s, 'paused', `The tool cannot tell if "${cur.label}" still runs. Look at it: ${lookAt(cur.sessionId)}`, 'paused');
+    const provider = sessionIdentity(cur.sessionId).provider;
+    let status;
+    if (provider === 'codex') {
+      status = await queuedCodexTurn(cur);
+      if (s.status !== 'running' || s.current !== cur) return;
+      if (!['working', 'waiting', 'completed', 'unknown'].includes(status))
+        return stop(s, 'paused', `Codex turn ${status} for "${cur.label}". Inspect the session before continuing.`, 'paused');
+    } else if (provider === 'claude') {
+      const list = await sessions();
+      status = list ? (list.find(row => isOurs(row, cur.sessionId))?.status || 'gone') : 'unknown';
+    } else return stop(s, 'paused', `Unsupported queue provider: ${provider}`, 'paused');
+    const working = ['busy', 'working', 'waiting', 'unknown'].includes(status) || (status === 'gone' && Date.now() - cur.startedAt < 90_000);
+    cur.unknownPolls = status === 'unknown' ? (cur.unknownPolls || 0) + 1 : 0;
+    if (cur.unknownPolls >= 10) return stop(s, 'paused', provider === 'codex'
+      ? `Unknown outcome for Codex turn on "${cur.label}". Inspect its session before continuing.`
+      : `The tool cannot read the session list (claude agents --json fails), so it does not know if "${cur.label}" still runs. Look at it: claude attach ${cur.sessionId}`, 'paused');
     if (working) {
       cur.idlePolls = 0;
       const limit = workflow().queue?.maxMinutesPerItem || 120;
@@ -530,7 +550,7 @@ export async function queueView(scope) {
     scope, title, items: open, safety, clash, plan: planOf(scope),
     // What "Run all" takes: the ready items and the tickets that wait only for them, in run order.
     order: runOrder(items, { skip: isActive(s) ? s.skipped : [], placed: s.current ? [s.current.id] : [] }).map((i) => i.id),
-    run: { ...summary(s), mergeNote: s.mergeNote || null, current: s.current, log: s.log.slice(0, 40) },
+    run: { ...summary(s), canReply: !!s.current?.turnId && codexLive(s.current.sessionId).canReply, mergeNote: s.mergeNote || null, current: s.current, log: s.log.slice(0, 40) },
     others: runs.filter((r) => r !== s && isActive(r)).map(summary),
     pollSeconds: config.pollMs / 1000,
   };

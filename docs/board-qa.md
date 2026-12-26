@@ -24,7 +24,7 @@ Build one feature with a ready ticket, one with an active session, one awaiting 
 | Approved and delivered | Deliver, then Monitor | No new build action | Show evidence for each repository |
 | Successful monitor and closure | Done in the closed group | No runnable item | History retained, no active badge |
 
-At every transition compare the home note, ticket, active provider state, board row, feature header, task panel, queue readiness and MCP agents/next. Repeat after a hard reload, back/forward navigation and a server restart. A missing log must not be interpreted as success. Record any intentional differences, such as a Claude-only queue versus a manual Codex launch.
+At every transition compare the home note, ticket, active provider state, board row, feature header, task panel, queue readiness and MCP agents/next. Repeat after a hard reload, back/forward navigation and a server restart. A missing log must not be interpreted as success. For a mixed queue, use three ready tickets in the same disposable worktree (Claude, Codex, Claude). Check each provider badge against the ticket at desktop and 320 px widths. Make the middle stub request input. Keep the third ticket ready until the answer, then verify three launches, three commits and an unchanged main checkout. In separate runs interrupt the middle turn and restart the server mid-turn. Verify missing or mismatched completion evidence never advances the queue or launches a duplicate.
 
 ## Priority 0 — integrity and control
 

@@ -1,6 +1,6 @@
 # Lynceus
 
-A local board for agent work. For each feature it shows the stage, the plan, the tickets, what is done and what is left, the decisions and the Claude Code sessions. It writes small edits to your Markdown notes (tick a task, answer a question) and starts Claude Code sessions, one at a time or as a queue, each in its own git worktree.
+A local board for agent work. For each feature it shows the stage, the plan, the tickets, what is done and what is left, the decisions and the agent sessions. It writes small edits to your Markdown notes (tick a task, answer a question) and starts Claude Code and Codex sessions individually or in a queue in the feature worktree.
 
 It runs on your machine, reads your notes and your session logs, and has no dependencies beyond Node.
 
@@ -96,7 +96,7 @@ A repo can tell the tool its base branch, its worktree setup, its checks, how it
 
 ## Codex (experimental)
 
-Choose Claude Code or Codex on a ticket’s start form. The choice applies to that session only. A ticket with `**Provider:** codex` defaults to Codex through `codex app-server` and requires a manual start. Claude Code is the main path; Codex support is experimental (`docs/codex.md`).
+Choose Claude Code or Codex on a ticket’s start form. The choice applies to that session only. The queue reads each ticket’s `**Provider:**` field. Set it to `codex` for Codex through `codex app-server`, or leave it out for Claude Code. Check the provider, model and effort on the Queue page before starting a batch. Claude Code is the main path; Codex support is experimental (`docs/codex.md`).
 
 ## Platforms
 
