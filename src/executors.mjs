@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { config, providerExecutable } from './config.mjs';
 import { startCodex, codexModels, codexRequest, codexRespond, codexStop } from './codex-runtime.mjs';
 import { addRun, updateRunTurn, removeRun } from './store.mjs';
 import { EFFORTS } from './pick.mjs';
@@ -108,13 +107,12 @@ export const { screenFor, replyFor, stopFor, canScreen, canReply, canMcpScreen, 
 
 const MODEL_RE = /^[a-z][\w.[\]-]{1,60}$/i;
 
-async function startClaude({ key, item, dir, text, name, model, effort, dryRun }) {
+async function startClaude({ key, item, dir, executable, text, name, model, effort, dryRun }) {
   if (model && !MODEL_RE.test(model)) throw new Error(`"${model}" is not a model name.`);
   if (effort && !EFFORTS.includes(effort)) throw new Error(`Effort must be one of: ${EFFORTS.join(', ')}.`);
   const args = ['--bg', '--name', String(name || 'lynceus').slice(0, 80), ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), '--', text];
   if (dryRun) return { dryRun: true, cwd: dir, command: 'claude', args };
-  const file = providerExecutable(config.claudeBin, dir);
-  return new Promise((resolve, reject) => execFile(file, args, { cwd: dir, timeout: 60_000 }, (err, stdout, stderr) => {
+  return new Promise((resolve, reject) => execFile(executable.file, args, { cwd: dir, timeout: 60_000 }, (err, stdout, stderr) => {
     if (err) return reject(new Error((stderr || err.message).trim().slice(0, 500)));
     // Claude picks the session id and prints its first 8 characters: "backgrounded · 9336bb1b · name".
     // That short id is what `claude attach` takes, and the full session id starts with it.
@@ -125,18 +123,18 @@ async function startClaude({ key, item, dir, text, name, model, effort, dryRun }
   }));
 }
 
-async function startCodexTurn({ key, item, dir, text, model, effort, dryRun, validateTask, callbacks }) {
+async function startCodexTurn({ key, item, dir, executable, text, model, effort, dryRun, validateTask, callbacks }) {
+  const args = [...(model ? ['--model', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--', text];
+  if (dryRun) return { dryRun: true, cwd: dir, command: 'codex', args };
   if (model || effort) {
-    const models = await codexModels(dir);
+    const models = await codexModels(executable);
     const selected = model ? models.find((m) => m.model === model) : models.find((m) => m.isDefault);
     if (!selected || (effort && !selected.efforts.includes(effort))) throw new Error('Choose a model and effort supported by your installed Codex.');
     validateTask();
   }
-  const args = [...(model ? ['--model', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--', text];
-  if (dryRun) return { dryRun: true, cwd: dir, command: 'codex', args };
   let savedId;
   try {
-    const result = await startCodex({ cwd: dir, prompt: text, model, effort,
+    const result = await startCodex({ cwd: dir, executable, prompt: text, model, effort,
       onThread: async (thread) => {
         // Thread setup awaits the provider. Recheck just before it dispatches the turn.
         // Check before addRun marks this ticket in progress in the queue's own view.

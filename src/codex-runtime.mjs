@@ -2,13 +2,14 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { config, providerExecutable } from './config.mjs';
+import { config, resolveExecutable } from './config.mjs';
 import { notify } from './events.mjs';
 import { sessionKey, sessionIdentity } from './session-id.mjs';
 
 // Each turn has its own stdio owner. An independent app-server can read the same rollout
 // while reporting an active turn as interrupted. Only events from the original owner count.
-async function connect(cwd, onMessage, onClose, { timeoutMs = 30_000, file = providerExecutable(config.codexBin, cwd) } = {}) {
+async function connect(cwd, onMessage, onClose, { timeoutMs = 30_000, file }) {
+  if (!file) throw new Error('Cannot start Codex. Check the CLI path and project folder.');
   const child = spawn(file, ['app-server', '--listen', 'stdio://'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stderr.resume();
   const pending = new Map();
@@ -74,7 +75,7 @@ async function connect(cwd, onMessage, onClose, { timeoutMs = 30_000, file = pro
 export async function codexRateLimits() {
   let client;
   try {
-    client = await connect(undefined, null, null, { timeoutMs: 5000 });
+    client = await connect(undefined, null, null, { timeoutMs: 5000, file: resolveExecutable(config.codexBin)?.file });
     return await client.rpc('account/rateLimits/read');
   } catch {
     throw new Error('Could not read Codex account limits. Check the CLI and sign-in.');
@@ -82,14 +83,15 @@ export async function codexRateLimits() {
 }
 
 let catalog;
-export function codexModels(dir) {
-  const file = providerExecutable(config.codexBin, dir);
-  if (catalog?.file === file && Date.now() - catalog.at < 60_000) return catalog.models;
+export function codexModels(executable = resolveExecutable(config.codexBin)) {
+  if (!executable?.file) throw new Error('Cannot start Codex. Check the CLI path and project folder.');
+  const { file, identity } = executable;
+  if (catalog?.identity === identity && Date.now() - catalog.at < 60_000) return catalog.models;
   const models = readCatalog(file).catch((e) => {
     if (catalog?.models === models) catalog = null;
     throw e;
   });
-  catalog = { file, at: Date.now(), models };
+  catalog = { identity, at: Date.now(), models };
   return models;
 }
 
@@ -208,7 +210,7 @@ function event(s, msg) {
   }
 }
 
-export async function startCodex({ cwd, prompt, model, effort, onThread, onTurn }) {
+export async function startCodex({ cwd, executable, prompt, model, effort, onThread, onTurn }) {
   if (!path.isAbsolute(cwd) || typeof prompt !== 'string' || !prompt.trim()) throw new Error('Codex needs a project folder and a prompt.');
   const s = { cwd, turnId: null, pending: new Map(), patches: new Map(), waiting: false };
   let early = [];
@@ -216,7 +218,7 @@ export async function startCodex({ cwd, prompt, model, effort, onThread, onTurn 
   const client = await connect(cwd, (msg) => {
     if (early) early.push(msg);
     else event(s, msg);
-  }, () => invalidate(s));
+  }, () => invalidate(s), { file: executable.file });
   try {
     const account = await client.rpc('account/read', { refreshToken: false });
     if (account.requiresOpenaiAuth && !account.account) throw new Error('Sign in with codex login before starting a Codex session.');

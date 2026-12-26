@@ -27,7 +27,7 @@ import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
-import { launchFolder, preflightFor } from './preflight.mjs';
+import { launchExecutable, launchFolder, preflightFor } from './preflight.mjs';
 
 const ACTIVE_MS = 120_000;
 const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
@@ -686,6 +686,7 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
   provider ||= 'claude';
   const start = executorFor(provider, callbacks.fromQueue);
   const { dir, target } = launchFolder(cwd, feature?.worktrees);
+  const executable = dryRun ? null : launchExecutable(provider, target);
   // Recheck after asynchronous preparation, including Codex model and thread setup.
   const validateLaunch = () => {
     const vault = callbacks.fromQueue ? load().vault : key ? scanVault() : null;
@@ -694,11 +695,14 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     if (feature && !current) throw new Error('This feature is no longer in the vault.');
     if (feature?.worktrees.length && !current.worktrees.length) throw new Error('The worktree assignment changed. Reload and try again.');
     if (launchFolder(dir, current?.worktrees).target !== target) throw new Error('The launch folder changed. Reload and try again.');
+    if (executable && launchExecutable(provider, target)?.identity !== executable.identity) {
+      throw new Error('The provider executable changed. Reload and try again.');
+    }
     validateTask();
   };
   // Readiness is checked here, not in a server gate, so the page button, MCP `do` and the queue share one refusal.
   if (!dryRun) {
-    const { blocked, checks } = await preflightFor({ provider, dir, target });
+    const { blocked, checks } = await preflightFor({ provider, dir, target, executable });
     if (blocked) {
       const bad = checks.find((c) => c.status === 'fail');
       const label = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
@@ -740,7 +744,7 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     await callbacks.prepareBranch(validateLaunch);
     validateLaunch();
   }
-  const result = await start({ key, item, dir, text, name, model, effort, dryRun, validateTask: validateLaunch, callbacks });
+  const result = await start({ key, item, dir, executable, text, name, model, effort, dryRun, validateTask: validateLaunch, callbacks });
   if (!dryRun && claim) {
     // The session may already have edited this task. A failed claim must never cause a retry.
     try {

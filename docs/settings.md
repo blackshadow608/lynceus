@@ -28,7 +28,7 @@
 
 `~/` is expanded in every path key and variable.
 
-For session readiness and launch, `LYNCEUS_CLAUDE` and `LYNCEUS_CODEX` (or `codexBin`) accept bare names on PATH, absolute paths and paths relative to the selected folder. A relative path with a slash can run a program from that checkout when the start form opens. Global operations such as account checks have no launch folder and resolve relative paths from the server directory. Use an absolute path for one CLI everywhere.
+For readiness and session launch, `LYNCEUS_CLAUDE` and `LYNCEUS_CODEX` (or `codexBin`) accept absolute paths, relative paths and bare command names. The server searches PATH in order for an executable file. Relative entries start from the real launch folder and an empty entry means that folder itself. This can select code from the checkout when the start form opens. Global operations such as account reads and the form’s general catalog use the server directory. Use an absolute path to a trusted CLI outside the checkout for one CLI everywhere.
 
 ## Setup command (`npm run setup`, `src/setup.mjs`)
 
@@ -85,3 +85,5 @@ With no `editor`, `POST /api/open` with `how: edit` runs no command and answers 
 ## Python for profiles
 
 The loader needs Python 3.11 (`tomllib`). With no `profile.python` the tool takes the first of `python3.14`, `python3.13`, `python3.12`, `python3.11`, `python3` on the PATH that is 3.11 or newer (looked at again after a minute), else `python3`. Before the first loader run the tool asks the Python for its version once (per file and file time). Older: the profile answer has the warning "needs Python 3.11 or newer", no source, no error, so the defaults hold. Never a block. A Python that is missing gives the loader error as before.
+
+Codex folder trust uses the same `profile.python` setting or candidate names for the standard `tomllib` parser. Only absolute paths and absolute PATH entries outside the launch folder are eligible. Use a Python 3.11 or newer installation outside the checkout. If the helper cannot read the file, readiness reports unverified trust and skips checkout-local probes.

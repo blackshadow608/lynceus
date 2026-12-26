@@ -414,15 +414,16 @@ test('missing executable blocks start and skips sign-in', async () => {
   assert.match((await res.json()).error, /Claude CLI/);
 });
 
-for (const provider of ['codex', 'claude']) {
-  test('relative ' + provider + ' executable is checked and launched in its own folder', async () => {
-    const file = 'fixture-' + provider;
+for (const [provider, bare] of [['codex', false], ['claude', false], ['claude', true]]) {
+  test((bare ? 'PATH ' : 'relative ') + provider + ' executable is checked and launched in its own folder', async () => {
+    const file = (bare ? 'bare-' : 'fixture-') + provider;
     const dir = path.join(projects, file), missing = dir + '-missing';
     fs.mkdirSync(dir);
     fs.mkdirSync(missing);
     fs.symlinkSync(path.join(here, 'stub-' + provider + '.mjs'), path.join(dir, file));
     const s = await startServer('ok', {
-      ['LYNCEUS_' + provider.toUpperCase()]: './' + file, STUB_STATE: path.join(root, file + '.json'),
+      ['LYNCEUS_' + provider.toUpperCase()]: bare ? file : './' + file, PATH: '.:' + process.env.PATH,
+      STUB_STATE: path.join(root, file + '.json'),
       LYNCEUS_SESSIONS: path.join(root, file + '-sessions'),
     });
     const preview = async dir => (await s.post('/api/preflight', { provider, dir })).json();
@@ -661,4 +662,172 @@ test('multiline TOML examples cannot set or override Codex trust', async () => {
       assert.equal((await preflightFor({ provider: 'codex', dir })).checks[2].status, expected, text);
     }
   }
+});
+
+// Record every invocation, including catalog requests that never create a turn.
+function localCodex(name, subdir = '') {
+  const dir = path.join(projects, name), log = path.join(root, name + '.log');
+  const folder = path.join(dir, subdir), file = path.join(folder, 'fixture-cli');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(log, '');
+  fs.writeFileSync(file, `#!/bin/sh
+echo "$*" >> "${log}"
+exec "${process.execPath}" "${here}/stub-codex.mjs" "$@"
+`, { mode: 0o755 });
+  return { dir, file, invocations: () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) };
+}
+
+async function refusedCodex(s, dir) {
+  const answer = await (await s.post('/api/preflight', { provider: 'codex', dir })).json();
+  const start = await s.post('/api/start', { provider: 'codex', cwd: dir, prompt: 'declined', model: 'gpt-6.2-sol' });
+  assert.deepEqual(answer.checks.map(c => c.status), ['skip', 'skip', 'fail']);
+  assert.equal(start.status, 400);
+  assert.match((await start.json()).error, /Codex folder trust/);
+}
+
+test('Codex decodes TOML strings, dotted keys and inline tables before any local probe', async () => {
+  const { dir, invocations } = localCodex('decoded');
+  const s = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli' });
+  const entry = 'projects."' + dir + '"';
+  for (const text of [
+    '[' + entry + ']\ntrust_level = """untrusted"""',
+    '[' + entry + ']\ntrust_level = "un\\u0074rusted"',
+    '[' + entry + "]\ntrust_level = '''\nuntrusted'''",
+    '[' + entry + ']\ntrust_level = """un\\\n  trusted"""',
+    '"proje\\u0063ts"."' + dir + '"."trust_\\U0000006cevel" = "untrusted"',
+    'projects = { "' + dir + '" = { trust_level = "untrusted" } }',
+    '[projects]\n"' + dir + '" = { trust_level = "untrusted" }',
+  ]) {
+    fs.writeFileSync(path.join(codexHomeDir, 'config.toml'), text);
+    await refusedCodex(s, dir);
+    assert.deepEqual(invocations(), [], text);
+  }
+  fs.writeFileSync(path.join(codexHomeDir, 'config.toml'), entry + '.trust_level = """tr\\u0075sted"""');
+  const answer = await (await s.post('/api/preflight', { provider: 'codex', dir })).json();
+  assert.deepEqual(answer.checks.map(c => c.status), ['pass', 'pass', 'pass']);
+});
+
+test('Codex trust warns for invalid documents, non-string levels and unavailable Python', async () => {
+  const dir = path.join(projects, 'invalid-toml');
+  fs.mkdirSync(dir);
+  const header = '[projects."' + dir + '"]\ntrust_level = ';
+  const s = await startServer();
+  const check = async server => (await (await server.post('/api/preflight', { provider: 'codex', dir })).json()).checks[2];
+  for (const value of ['true', '"trusted"\n[broken', '"trusted"\ntrust_level = "trusted"']) {
+    fs.writeFileSync(path.join(codexHomeDir, 'config.toml'), header + value);
+    assert.equal((await check(s)).status, 'warn', value);
+  }
+  const settings = path.join(root, 'missing-python.json');
+  fs.writeFileSync(settings, JSON.stringify({ profile: { python: path.join(root, 'absent') } }));
+  trustCodex(codexHomeDir, dir, 'trusted');
+  assert.equal((await check(await startServer('ok', { LYNCEUS_CONFIG_LOCAL: settings }))).status, 'warn');
+});
+
+test('Codex dry runs with model or effort never invoke the local catalog', async () => {
+  const { dir, invocations } = localCodex('dry-model');
+  trustCodex(codexHomeDir, dir, 'untrusted');
+  const s = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli' });
+  for (const [options, args] of [
+    [{ model: 'gpt-6.2-sol' }, ['--model', 'gpt-6.2-sol']],
+    [{ effort: 'low' }, ['-c', 'model_reasoning_effort="low"']],
+    [{ model: 'offline', effort: 'high' }, ['--model', 'offline', '-c', 'model_reasoning_effort="high"']],
+  ]) {
+    const res = await s.post('/api/start', { provider: 'codex', cwd: dir, prompt: 'preview', dryRun: true, ...options });
+    assert.deepEqual(invocations(), []);
+    assert.deepEqual(await res.json(), { dryRun: true, command: 'codex', cwd: dir, args: [...args, '--', 'preview'] });
+  }
+});
+
+test('bare Codex on relative PATH uses the launch folder for probes, catalog, cache and turn', async () => {
+  const { dir, invocations } = localCodex('path-cli', 'bin');
+  const missing = dir + '-missing';
+  fs.mkdirSync(missing);
+  const s = await startServer('ok', { LYNCEUS_CODEX: 'fixture-cli', PATH: './bin:' + process.env.PATH });
+  const preview = async dir => (await s.post('/api/preflight', { provider: 'codex', dir })).json();
+  const start = cwd => s.post('/api/start', { provider: 'codex', cwd, model: 'gpt-6.2-sol', prompt: 'path', key: 'test', item: 'path' });
+  assert.deepEqual((await preview(dir)).checks.slice(0, 2).map(c => c.status), ['pass', 'pass']);
+  assert.deepEqual((await preview(missing)).checks.slice(0, 2).map(c => c.status), ['fail', 'skip']);
+  assert.equal((await start(missing)).status, 400);
+  const launched = await start(dir);
+  assert.ok((await launched.json()).turnId);
+  assert.deepEqual(invocations(), ['--version', 'login status', 'app-server --listen stdio://', 'app-server --listen stdio://']);
+  trustCodex(codexHomeDir, dir, 'untrusted');
+  await refusedCodex(s, dir);
+  assert.equal(invocations().length, 4);
+});
+
+test('declined checkout cannot supply Python or a provider through PATH or an absolute link', async () => {
+  const { dir, file, invocations } = localCodex('path-refused');
+  const link = path.join(bin, 'linked-cli');
+  fs.symlinkSync(file, link);
+  for (const python of ['python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3']) fs.symlinkSync(file, path.join(dir, python));
+  trustCodex(codexHomeDir, dir, 'untrusted');
+  for (const [command, prefix] of [['fixture-cli', ''], ['fixture-cli', dir], [link, '.'], [file, './bin']]) {
+    // Use the settings key so the test server skips its unrelated startup account read.
+    const settings = path.join(root, 'local-codex.json');
+    fs.writeFileSync(settings, JSON.stringify({ codexBin: command }));
+    const s = await startServer('ok', { LYNCEUS_CONFIG_LOCAL: settings, LYNCEUS_CODEX: '', PATH: prefix + ':' + process.env.PATH });
+    await refusedCodex(s, dir);
+    assert.deepEqual(invocations(), []);
+  }
+});
+
+test('two bare commands cannot share a model catalog, including after replacement', async () => {
+  const a = localCodex('catalog-a'), b = localCodex('catalog-b');
+  const disableCatalog = file => fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('exec ', 'export STUB_CODEX_MODEL_FAIL=1\nexec '));
+  disableCatalog(b.file);
+  const s = await startServer('ok', { LYNCEUS_CODEX: 'fixture-cli', PATH: ':' + process.env.PATH });
+  const start = cwd => s.post('/api/start', { provider: 'codex', cwd, model: 'gpt-6.2-sol', prompt: 'catalog', key: 'test', item: cwd });
+  assert.equal((await start(a.dir)).status, 200);
+  const failed = await start(b.dir);
+  assert.equal(failed.status, 400);
+  assert.match((await failed.json()).error, /Model list unavailable/);
+  assert.deepEqual(b.invocations(), ['--version', 'login status', 'app-server --listen stdio://']);
+  // A new CLI at the same path must not inherit either cache.
+  fs.renameSync(b.file, a.file);
+  assert.equal((await start(a.dir + '/.')).status, 400);
+  assert.deepEqual(b.invocations().slice(3), ['--version', 'login status', 'app-server --listen stdio://']);
+});
+
+test('a provider replaced during model lookup cannot dispatch the turn', async () => {
+  const a = localCodex('changing-cli'), b = localCodex('replacement');
+  const script = fs.readFileSync(a.file, 'utf8');
+  fs.writeFileSync(a.file, script.replace('exec ', `if [ "$1" = app-server ]; then /bin/mv "${b.file}" "${a.file}"; fi\nexec `));
+  const s = await startServer('ok', { LYNCEUS_CODEX: 'fixture-cli', PATH: '.:' + process.env.PATH });
+  const start = await s.post('/api/start', { provider: 'codex', cwd: a.dir, prompt: 'replace', effort: 'low', key: 'test', item: 'replace' });
+  assert.equal(start.status, 400);
+  assert.match((await start.json()).error, /executable changed/);
+  assert.deepEqual(b.invocations(), []);
+});
+
+test('a broken or checkout-local parser cannot establish trust or run a local probe', async () => {
+  const { dir, file, invocations } = localCodex('no-parser');
+  const server = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli' });
+  for (const invalid of ['false', '"trusted"\n[broken']) {
+    fs.writeFileSync(path.join(codexHomeDir, 'config.toml'), '[projects."' + dir + '"]\ntrust_level = ' + invalid);
+    const answer = await (await server.post('/api/preflight', { provider: 'codex', dir })).json();
+    assert.deepEqual(answer.checks.map(c => c.status), ['skip', 'skip', 'warn']);
+    assert.deepEqual(invocations(), []);
+  }
+  trustCodex(codexHomeDir, dir, 'trusted');
+  for (const python of [path.join(root, 'absent'), file]) {
+    const settings = path.join(root, 'unsafe-python.json');
+    fs.writeFileSync(settings, JSON.stringify({ profile: { python } }));
+    const s = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli', LYNCEUS_CONFIG_LOCAL: settings });
+    const answer = await (await s.post('/api/preflight', { provider: 'codex', dir })).json();
+    assert.deepEqual(answer.checks.map(c => c.status), ['skip', 'skip', 'warn']);
+    assert.equal(answer.blocked, false);
+    assert.deepEqual(invocations(), []);
+  }
+});
+
+test('a provider replaced by its version probe cannot receive login', async () => {
+  const a = localCodex('version-change'), b = localCodex('after-version');
+  const script = fs.readFileSync(a.file, 'utf8');
+  fs.writeFileSync(a.file, script.replace('exec ', `/bin/mv "${b.file}" "${a.file}"\nexec `));
+  const s = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli' });
+  const result = await (await s.post('/api/preflight', { provider: 'codex', dir: a.dir })).json();
+  assert.deepEqual(result.checks.slice(0, 2).map(c => c.status), ['fail', 'skip']);
+  assert.deepEqual(a.invocations(), ['--version']);
+  assert.deepEqual(b.invocations(), []);
 });

@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { config, providerExecutable } from './config.mjs';
+import { config, resolveExecutable } from './config.mjs';
+import { PYTHON_CANDIDATES } from './profile.mjs';
 
 const row = (name, status, message, fix = '') => ({ name, status, message, fix });
 const pass = (name, message) => row(name, 'pass', message);
@@ -26,6 +27,7 @@ function command(file, args, timeout = 4000) {
 async function cliRow(label, file) {
   const name = label + ' CLI';
   const fix = label === 'Claude' ? 'Install Claude Code and check LYNCEUS_CLAUDE.' : 'Install Codex and check LYNCEUS_CODEX.';
+  if (!file) return fail(name, 'Version unavailable.', fix);
   const r = await command(file, ['--version']);
   if (r.timedOut) return warn(name, 'Version check timed out.', fix);
   if (r.code === 'ENOENT' || r.code === 'EACCES' || (Number.isInteger(r.code) && r.code !== 0)) return fail(name, 'Version unavailable.', fix);
@@ -102,69 +104,52 @@ function claudeTrustRow(dirs) {
   return warn(name, 'No trust record for this folder.', fix);
 }
 
-// Ignore multiline examples without treating a delimiter in a comment or a
-// single-line string as an opening quote. Keep the surrounding table active.
-function* tomlLines(text) {
-  let multiline = '';
-  for (const raw of text.split('\n')) {
-    const inside = !!multiline;
-    let quote = '';
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw[i];
-      if (c === '\\' && (quote || multiline) === '"') { i++; continue; }
-      if (multiline) {
-        if (raw.startsWith(multiline.repeat(3), i)) {
-          // A run of four or five quotes ends with the closing delimiter.
-          while (raw[i + 1] === multiline) i++;
-          multiline = '';
-        }
-      } else if (quote) {
-        if (c === quote) quote = '';
-      } else if (c === '#') break;
-      else if (c === '"' || c === "'") {
-        if (raw.startsWith(c.repeat(3), i)) { multiline = c; i += 2; }
-        else quote = c;
-      }
-    }
-    if (!inside && !multiline) yield raw.trim();
-  }
-}
+const unreadableTrust = () => warn('Codex folder trust', 'Could not read Codex folder trust.', 'Check config.toml and Python 3.11 or newer.');
 
-// No TOML parser (zero dependencies): a narrow line scan for the section header and the `trust_level`
-// line inside it, nothing else. Never written, and no flag that grants trust is ever passed to Codex.
-function codexTrustRow(dirs) {
+// The interpreter itself must be independent of the folder whose trust we are
+// checking. Ignore relative PATH entries and Python's user site and import path.
+async function codexTrustRow(dirs, target) {
   const name = 'Codex folder trust';
   const fix = 'Run `codex` in this folder once and trust it.';
-  let text;
-  try { text = fs.readFileSync(path.join(codexHome(), 'config.toml'), 'utf8'); }
-  catch { return warn(name, 'No trust record for this folder.', fix); }
-  let matches = false, trusted = false;
-  for (const line of tomlLines(text)) {
-    if (line.startsWith('[')) {
-      const header = /^\[\s*(?:projects|"projects"|'projects')\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\]\s*(?:#.*)?$/.exec(line);
-      const key = header?.[1];
-      matches = !!key && dirs.includes(key.startsWith("'") ? key.slice(1, -1) : json(key));
-    } else if (matches) {
-      const m = /^(?:trust_level|"trust_level"|'trust_level')\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
-      if (!m) continue;
-      if ((m[1] ?? m[2]) !== 'trusted') return fail(name, 'Folder trust is not set to trusted.', fix);
-      trusted = true;
+  const file = path.resolve(codexHome(), 'config.toml');
+  if (!fs.existsSync(file)) return warn(name, 'No trust record for this folder.', fix);
+  const candidates = config.profile.python ? [config.profile.python] : PYTHON_CANDIDATES;
+  for (const candidate of candidates) {
+    const python = resolveExecutable(candidate, target, { allowLocal: false });
+    if (!python) continue;
+    const args = ['-I', '-S', path.join(import.meta.dirname, 'codex-trust.py'), file, ...dirs];
+    const r = await command(python.file, args, 1000);
+    if (r.code !== 0) break;
+    switch (r.out.trim()) {
+      case 'declined': return fail(name, 'Folder trust is not set to trusted.', fix);
+      case 'trusted': return pass(name, 'Folder is trusted.');
+      case 'unknown': return warn(name, 'No trust record for this folder.', fix);
     }
+    break;
   }
-  if (trusted) return pass(name, 'Folder is trusted.');
-  return warn(name, 'No trust record for this folder.', fix);
+  return null;
 }
 
 const LABEL = { claude: 'Claude', codex: 'Codex' };
-const BIN = { claude: () => config.claudeBin, codex: () => config.codexBin };
+export function launchExecutable(provider, target) {
+  if (provider === 'codex') return resolveExecutable(config.codexBin, target);
+  if (provider === 'claude') return resolveExecutable(config.claudeBin, target);
+  return null;
+}
 const TRUST = { claude: claudeTrustRow, codex: codexTrustRow };
 
 const CACHE_MS = 60_000;
 const cache = new Map();
 
-async function providerRows(label, file) {
+async function providerRows(provider, executable) {
+  const label = LABEL[provider], file = executable?.file;
   const deadline = performance.now() + 5000;
+  const current = () => !file || resolveExecutable(file)?.identity === executable.identity;
+  const changed = () => [fail(label + ' CLI', 'The executable changed.', 'Check the CLI path and try again.'),
+    skip(label + ' auth', 'CLI unavailable.')];
+  if (!current()) return changed();
   const cli = await cliRow(label, file);
+  if (!current()) return changed();
   const remaining = Math.min(4000, Math.floor(deadline - performance.now()));
   return [cli, await signInRow(label, file, cli.status === 'pass', remaining)];
 }
@@ -172,28 +157,28 @@ async function providerRows(label, file) {
 // Three rows per provider, in order: CLI, sign-in, folder trust. Claude and Codex only; any other provider
 // (an external executor, which this tool cannot observe at all) gets no check. The CLI and sign-in rows are
 // cached per provider and executable for 60 s. Read folder trust fresh every call.
-export async function preflightFor({ provider, dir, target = real(dir) }) {
+export async function preflightFor({ provider, dir, target = real(dir), executable = launchExecutable(provider, target) }) {
   if (!Object.hasOwn(LABEL, provider)) return { ok: true, blocked: false, checks: [] };
   const now = Date.now();
-  const configured = BIN[provider]();
-  const file = providerExecutable(configured, dir);
-  // A relative command can be code from the checkout itself. Respect a known
-  // refusal before running it, and still reread trust after a slow probe.
-  if (file !== configured) {
-    const trust = TRUST[provider](trustPaths(dir, target));
-    if (trust.status === 'fail') {
-      const skipped = kind => skip(LABEL[provider] + ' ' + kind, 'Folder trust was declined.');
-      return { ok: false, blocked: true, checks: [skipped('CLI'), skipped('auth'), trust] };
+  const readTrust = () => TRUST[provider](trustPaths(dir, target), target);
+  // A checkout can supply the command even through PATH or an absolute link.
+  // Read trust before running it and again after a slow probe.
+  if (executable?.local) {
+    const trust = await readTrust();
+    const blocked = trust?.status === 'fail';
+    if (blocked || !trust) {
+      const skipped = kind => skip(LABEL[provider] + ' ' + kind, 'Local command skipped.');
+      return { ok: !blocked, blocked, checks: [skipped('CLI'), skipped('auth'), trust ?? unreadableTrust()] };
     }
   }
-  const key = provider + ':' + file;
+  const key = provider + ':' + executable?.identity;
   for (const [k, value] of cache) if (now - value.at >= CACHE_MS) cache.delete(k);
   let entry = cache.get(key);
   if (!entry) {
-    entry = { at: now, rows: providerRows(LABEL[provider], file) };
+    entry = { at: now, rows: providerRows(provider, executable) };
     cache.set(key, entry);
   }
-  const checks = [...await entry.rows, TRUST[provider](trustPaths(dir, target))];
+  const checks = [...await entry.rows, await readTrust() ?? unreadableTrust()];
   const blocked = checks.some((c) => c.status === 'fail');
   return { ok: !blocked, blocked, checks };
 }

@@ -112,11 +112,25 @@ export function buildConfig({ dir = ROOT, env = process.env } = {}) {
 const env = process.env;
 export const config = buildConfig();
 
-// Keep bare commands on PATH. Resolve a configured relative path from the launch folder
-// even when a probe runs with a neutral working directory.
-export function providerExecutable(file, dir) {
-  if (!file.includes('/') || path.isAbsolute(file)) return file;
-  return path.resolve(dir ? fs.realpathSync.native(dir) : process.cwd(), file);
+// Resolve once, before changing cwd. An empty PATH component means the launch
+// folder. Never give a missed lookup back to spawn for a second PATH search.
+export function resolveExecutable(name, target, { allowLocal = true } = {}) {
+  const paths = name.includes('/') ? [name] : (process.env.PATH ?? '/usr/bin:/bin')
+    .split(path.delimiter).map(dir => dir ? dir + '/' + name : name);
+  for (const candidate of paths) {
+    const relative = !path.isAbsolute(candidate);
+    if (relative && !allowLocal) continue;
+    const absolute = relative ? (target || process.cwd()) + '/' + candidate : candidate;
+    try {
+      const file = fs.realpathSync.native(absolute);
+      const local = relative || !!target && [path.resolve(absolute), file].some(p => p.startsWith(target + path.sep));
+      if (local && !allowLocal) continue;
+      fs.accessSync(file, fs.constants.X_OK);
+      const stat = fs.statSync(file);
+      if (stat.isFile()) return { file, local, identity: JSON.stringify([file, stat.dev, stat.ino, stat.ctimeMs]) };
+    } catch { /* Continue past missing or inaccessible PATH entries. */ }
+  }
+  return null;
 }
 
 // Today as `YYYY-MM-DD`, local time. `LYNCEUS_TODAY` fakes it for a test copy ("Done today", overdue).
