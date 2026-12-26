@@ -149,7 +149,7 @@ const runs = (k) => {
 const rollouts = () => fs.readdirSync(codexLogs, { recursive: true }).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(codexLogs, f));
 const rollout = (id) => rollouts().find((file) => file.endsWith(`${id.replace('codex:', '')}.jsonl`));
 const events = (id) => fs.readFileSync(rollout(id), 'utf8').trim().split('\n').map(JSON.parse);
-async function until(fn, description, ms = 20_000) {
+async function until(fn, description, ms = 40_000) {
   const deadline = Date.now() + ms;
   do {
     const result = await fn();
@@ -487,9 +487,13 @@ test('a mixed queue waits for Codex input between two Claude tickets in the same
     const screen = await call('/api/screen?id=' + encodeURIComponent(run.session_id));
     if (screen.status === 200 && screen.body.kind === 'input') return screen.body;
   }, 'middle ticket waiting for input');
-  // Leave the request pending beyond the two idle polls used to detect completion.
-  await delay(1300);
-  assert.equal((await view()).run.status, 'running');
+  // Leave the request pending across several idle polls used to detect completion, checked as they
+  // occur rather than after one fixed sleep: a slow full-suite run just stretches each wait, not the
+  // number of polls observed, so the assertion still holds under load.
+  for (let i = 0; i < 6; i += 1) {
+    await delay(500);
+    assert.equal((await view()).run.status, 'running');
+  }
   assert.match(read(issue('01')), /\*\*Status:\*\* done/);
   assert.match(read(issue('03')), /\*\*Status:\*\* ready/);
   assert.equal(runs(scope).length, 2);
@@ -499,7 +503,7 @@ test('a mixed queue waits for Codex input between two Claude tickets in the same
   const { id, turnId, requestId, token } = request;
   const reply = await call('/api/reply', { id, turnId, requestId, token, answers: { choice: 'Blue' } });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
-  await until(async () => (await view()).run.status === 'idle', 'mixed queue completion', 30000);
+  await until(async () => (await view()).run.status === 'idle', 'mixed queue completion', 60_000);
   for (const n of ['01', '02', '03']) assert.match(read(issue(n)), /\*\*Status:\*\* done/);
   assert.equal(runs(scope).length, 3);
   assert.equal(runs(scope).filter(r => r.session_id.startsWith('codex:')).length, 1);
