@@ -3,6 +3,8 @@ import { buildArgs, codexChoice, promptFor, startRun } from './provider.js';
 import { queuePlan, runLabel } from './queue-plan.js';
 import { matchNotes } from './notepick.js';
 import { launchPrompt, swapFolder } from './swapbase.js';
+import { boardView, newFeatureWarnings, newFeatureWorktreeLine } from './board.js';
+import { usageHeaderHtml, usageWarnHtml, usageDrawerBodyHtml } from './usage-drawer.js';
 const app = document.getElementById('app');
 const drawer = document.getElementById('drawer');
 // The route is the URL hash: a plain href="#app" would reroute to the Board. Focus main instead.
@@ -213,107 +215,23 @@ const sessionRow = (s, sub = '', attrs = '', time = when(s.endTs)) => `<a class=
   <span class="meta num">${plural(s.prompts, 'prompt')} · ${fmtDur(s.activeMs)} · ${plural(s.toolCalls, 'call')}</span></a>`;
 
 // ---- board -------------------------------------------------------------------
+// Rendering lives in board.js (`boardRow`, `boardView`, the new-feature form text): an explicit
+// `helpers` object is every formatting and badge function it needs, so that file owns no global.
 
-// One feature = two lines. Line 1: name and where it lives. Line 2: the next step.
-// Right side: where it is in the pipeline, how much is done, what waits for you, when it last moved.
-function boardRow(f) {
-  const p = f.progress;
-  const doc = f.kind === 'doc';
-  const at = f.stages.findIndex((s) => s.state === 'current');
-  const pos = at < 0 ? f.stages.length : at + 1;
-  const n = f.nextStep;
-  const nextLine = f.closed ? '' : f.failedChecks ? '<span class="next-word failed">Review failed checks</span>' : n ? `<span class="next-word">${n.state ? STATES[n.state] : 'Next'}</span> ${esc(plain(n.text))}`
-    : p.total && p.done === p.total ? `<span class="next-word done">All ${esc(p.unit)} done</span>` : '';
-  // One glyph for the card's overall state, in the same priority the colour groups below use it.
-  // It never stands alone: every state it names is also a word in a badge or the stage pill beside it.
-  const glyph = f.closed ? 'done' : f.failedChecks ? 'failed' : f.needsMe ? 'needs' : f.agents?.working ? 'live' : f.stalled ? 'stalled' : f.unseen ? 'new' : 'quiet';
-  const GLYPH_WORD = { done: 'Closed', failed: 'Failed checks', needs: 'Needs you', live: 'Agent working', stalled: 'Stalled', new: 'Changed', quiet: 'Quiet' };
-  return `<a class="frow fcard" href="#/f/${enc(f.key)}" data-text="${esc((f.title + ' ' + f.key).toLowerCase())}"
-      data-failed="${!f.closed && f.failedChecks ? 1 : 0}" data-me="${f.needsMe ? 1 : 0}" data-active="${f.active ? 1 : 0}" data-new="${f.unseen ? 1 : 0}" data-stalled="${f.stalled ? 1 : 0}">
-    <span class="fglyph g-${glyph}" title="${esc(GLYPH_WORD[glyph])}" aria-hidden="true"></span>
-    <span class="one fcard-main"><span class="t">${esc(f.title)}</span> <span class="tag">${esc(f.repo)}</span>${f.closed ? '' : agentsPill(f.agents, f.key)}${failedPill(f.failedChecks, f.passedCheck)}${f.unseen ? ' <span class="badge b-new" title="Changed since your last visit">new</span>' : ''}${f.stalled ? ' <span class="badge b-stalled" title="Work has started, is not finished, and nothing moved for 2 weeks or more">✕ stalled</span>' : ''}
-      ${nextLine ? `<div class="meta one">${nextLine}</div>` : ''}${!f.closed && f.agents?.working ? stepLine(f.doing, f.doing?.id) : ''}</span>
-    <span class="fcard-stage">${doc ? '<span class="meta">plan file</span>' : `<span class="stage-word" title="${esc(f.stage)}">${esc(f.closed ? 'Closed' : f.workState || f.stage)}</span> <span class="meta num">${pos}/${f.stages.length}</span>
-      <div class="strip" title="${esc(f.stages.map((s) => `${s.state === 'done' ? '✓' : s.state === 'current' && !f.closed ? '●' : '○'} ${s.label}`).join('  '))}">${f.stages.map((s) => `<i class="${s.state === 'current' && f.closed ? '' : s.state === 'current' && s.final ? 'done' : s.state}"></i>`).join('')}</div>`}</span>
-    <span class="fcard-progress" title="${p.done} of ${p.total} ${p.unit} done">${!doc && p.total ? `<b class="num">${p.done}/${p.total}</b> <span class="meta">${p.unit}</span><div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div>` : !doc ? '<span class="meta">no tickets yet</span>' : ''}</span>
-    <span class="fcard-needs">${f.needsMe ? `<span class="badge b-needs-me" title="${plural(f.needsMe, 'item')} wait for you">${f.needsMe} for you</span>` : ''}</span>
-    <span class="meta num fcard-ago" title="Last activity">${ago(f.lastActivity)}</span>
-  </a>`;
-}
-
-function boardView(b) {
-  const total = b.needs.reduce((a, f) => a + f.items.length, 0);
-  // One row per feature: its name, how many items wait, and the first one.
-  const needs = b.needs.map((f) => `<a class="row" href="#/f/${enc(f.key)}?tab=work"><span class="need-name one"><b>${esc(f.title)}</b></span>${count(f.items.length)}
-    <span class="txt one">${esc(plain(f.items[0].text))}${f.items.length > 1 ? ` <span class="meta">+ ${f.items.length - 1} more</span>` : ''}</span></a>`).join('');
-  const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['failed', 'Failed checks', b.features.filter((f) => !f.closed && f.failedChecks).length], ['active', 'Active features', b.features.filter((f) => f.active).length],
-    ['new', 'Changed', b.features.filter((f) => f.unseen).length], ['stalled', 'Stalled', b.features.filter((f) => f.stalled).length]];
-  const live = b.features.filter((f) => !f.closed && !f.finished), closed = b.features.filter((f) => f.closed || f.finished);
-  // Only a closed feature leaves the lists. One with all tasks done still has stages to go
-  // (review, deliver), so it stays where its last activity puts it.
-  const blocked = live.filter(f => f.failedChecks);
-  const recent = live.filter(f => !f.failedChecks && !f.quiet), quiet = live.filter(f => !f.failedChecks && f.quiet);
-  const block = (title, list) => (list.length ? `<div data-wrap><div class="group">${title}</div><div class="card">${list.map(boardRow).join('')}</div></div>` : '');
-  const setup = b.setup && b.setup.state !== 'ok' ? `<div class="card pad amber" id="setup-box"><p><b>Set up first.</b> ${esc(b.setup.text)}</p><p>Run <code>${esc(b.setup.command)}</code> in the Lynceus folder, then restart the tool.</p></div>` : '';
-  const noFeatures = b.totals.features || b.planFiles.length ? '' : '<p class="empty" id="no-features">No features yet. Press "New feature" to start one.</p>';
-  return `<div class="board-head">
-    <div><h1>Board</h1><div class="meta">${plural(b.totals.features, 'feature')} · ${plural(b.totals.sessions, 'session')} · ${plural(b.totals.active, 'active session')}</div></div>
-    ${current.addingFeature ? '' : '<button type="button" class="btn primary" data-form="feature"><span aria-hidden="true">＋</span> New feature</button>'}
-  </div>
-  ${setup}
-  ${total ? `<section>${head('<span class="badge b-needs-me">!</span> Needs you', total)}<div class="card amber">${needs}</div></section>` : ''}
-  <section>
-  <div class="board-toolbar">
-    <label class="board-search"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.8"/><path d="m13 13 4.5 4.5"/></svg>
-      <input type="search" id="filter" aria-label="Filter features" placeholder="Search features" aria-keyshortcuts="/" autocomplete="off"><kbd>/</kbd>
-    </label>
-    <div class="board-chips">${chips.map(([id, label, n]) => `<button type="button" class="btn small${current.chip === id ? ' on' : ''}" data-chip="${id}" aria-pressed="${current.chip === id}">${label} ${count(n)}</button>`).join('')}</div>
-  </div>
-  ${current.addingFeature ? `<div class="card pad form" style="margin-bottom:16px"><div class="label">New feature</div>
-    <div class="two"><div><div class="label">Repo it belongs to</div><select id="nf-repo">${b.repoNames.map((r) => `<option>${esc(r)}</option>`).join('')}<option value="">Another repo…</option></select>
-        <input type="text" id="nf-repo-other" placeholder="Folder name under ~/projects" autocomplete="off" hidden style="margin-top:8px"></div>
-      <div><div class="label">Name</div><input type="text" id="nf-title" placeholder="Short name of the feature" autocomplete="off"></div></div>
-    <div><div class="label">Problem (one line, can be filled later)</div><input type="text" id="nf-problem" autocomplete="off"></div>
-    <div><div class="label">Goal (one line, can be filled later)</div><input type="text" id="nf-goal" autocomplete="off"></div>
-    <div id="nf-warn">${newFeatureWarnings(b)}</div>
-    <div class="bar"><button type="button" class="btn primary" data-newfeature="1">Create the feature</button><button type="button" class="btn" data-form="">Cancel</button></div>
-    <p class="meta">This writes one plan note, <code>Plans/&lt;repo&gt;/&lt;name&gt;.md</code>, with a "Kind: feature" line; its stage is worked out from the notes and files. The feature then opens; start a planning session there. <code>/to-spec</code> and <code>/to-tickets</code> later add its spec and tickets.</p>
-    <p class="meta" id="nf-wt">${newFeatureWorktreeLine(b)}</p></div>` : ''}
-  ${noFeatures}${block('Failed checks', blocked)}${block('Moved in the last 2 weeks', recent)}${block('Quiet for 2 weeks or more', quiet)}
-  ${closed.length ? `<div data-wrap style="margin-top:16px">${more('closed', `Done and closed ${count(closed.length)}`, `<div class="card">${closed.map(boardRow).join('')}</div>`)}</div>` : ''}
-  <div id="no-matches" class="empty" role="status" hidden>No matching features. <button type="button" class="btn small" data-reset-board>Clear filters</button></div>
-  ${b.planFiles.length ? `<div data-wrap style="margin-top:16px">${more('plan-files', `${plural(b.planFiles.length, 'single plan file')}`, `<div class="card">${b.planFiles.map(boardRow).join('')}</div>`)}</div>` : ''}
-  </section>`;
-}
-
-// The slug rule of `slugOf` in src/write.mjs.
-const slugOf = (title) => title.replace(/\s+/g, ' ').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+const boardHelpers = { esc, enc, plain, plural, count, head, more, agentsPill, failedPill, stepLine, ago, STATES, profileWarnings: (profile) => profileWarnings(profile), branchOf, formRepo: (b) => (document.getElementById('nf-repo') ? nfRepo() : b.repoNames[0] || ''), formTitle: () => nfValue('nf-title') };
+const boardViewPage = (b) => boardView(b, { addingFeature: current.addingFeature, chip: current.chip }, boardHelpers);
 
 // What the click also does, said before the click: a repo with a git folder gets a worktree.
 const nfValue = (id) => document.getElementById(id)?.value.trim() || '';
 const nfRepo = () => nfValue('nf-repo') || nfValue('nf-repo-other');
 const nfRefresh = () => {
   const p = document.getElementById('nf-wt'), w = document.getElementById('nf-warn');
-  if (p) p.innerHTML = newFeatureWorktreeLine(current.data);
-  if (w) w.innerHTML = newFeatureWarnings(current.data);
+  if (p) p.innerHTML = newFeatureWorktreeLine(current.data, boardHelpers);
+  if (w) w.innerHTML = newFeatureWarnings(current.data, boardHelpers);
 };
 // Each warning of a profile check (the loader's `warnings`), above the button that uses the profile. Never blocks.
 const profileWarnings = (profile) => (profile?.warningList?.length
   ? `<div class="card pad amber" style="margin:8px 0"><p><b>The profile may be out of date</b> (${plural(profile.warningList.length, 'warning')}). Nothing is blocked.</p><ul>${profile.warningList.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '');
-function newFeatureWarnings(b) {
-  const repo = document.getElementById('nf-repo') ? nfRepo() : b.repoNames[0] || '';
-  return repo && b.gitRepos.includes(repo) ? profileWarnings(b.wtPlans?.[repo]?.profile) : '';
-}
-function newFeatureWorktreeLine(b) {
-  const repo = document.getElementById('nf-repo') ? nfRepo() : b.repoNames[0] || '', slug = slugOf(nfValue('nf-title'));
-  if (!repo) return 'Choose a repo to see if it also gets a worktree.';
-  if (!b.gitRepos.includes(repo)) return `<code>${esc(b.projectsDir)}/${esc(repo)}</code> has no git folder: only the note is made.`;
-  const p = b.wtPlans?.[repo], at = (x) => esc(String(x || '').replaceAll('{slug}', slug || '<name>'));
-  if (!p) return `Also makes the git worktree <code>${esc(b.projectsDir)}/${esc(repo)}-${esc(slug || '<name>')}</code> on branch <code>${esc(branchOf(slug || '<name>'))}</code>, from the branch its main checkout is on, and runs its setup command (if one is set). The tool never merges.`;
-  const src = p.profile.reading ? 'profile: reading…' : p.profile.error ? `the profile failed (${esc(p.profile.error)}): defaults` : p.profile.source ? `profile <code>${esc(p.profile.source)}</code>` : 'no profile: defaults';
-  const setup = p.setup ? `runs <code>${esc(p.setup)}</code>` : p.setupDefault ? 'runs the default setup (direnv, uv, when needed)' : 'runs no setup command';
-  return `Also makes the git worktree <code>${at(p.folder)}</code> on branch <code>${at(p.branch)}</code>, from <code>${esc(p.base || '?')}</code>, and ${setup} (${src}). The tool never merges.`;
-}
 
 // ---- feature -----------------------------------------------------------------
 
@@ -1772,7 +1690,7 @@ function parseRoute() {
   if (pathPart === '/rules') return { nav: 'rules', url: '/api/rules', render: rulesView, live: false };
   if (pathPart === '/board-tasks') return { nav: 'tasks', url: '/api/board-tasks', render: boardTasksView, live: true };
   if (pathPart === '/tasks' || pathPart === '/queue') return { nav: 'queue', url: '/api/tasks', render: tasksView, live: true };
-  return { nav: 'board', url: '/api/board', render: boardView, live: true };
+  return { nav: 'board', url: '/api/board', render: boardViewPage, live: true };
 }
 
 function applyFilter() {
@@ -1789,7 +1707,7 @@ function applyFilter() {
     const group = [...app.querySelectorAll('details[data-k]')].find((d) => d.dataset.k === k);
     if (group) group.open = wasOpen;
   }
-  if (!q || current.render !== boardView) searchOpened.clear();
+  if (!q || current.render !== boardViewPage) searchOpened.clear();
   else for (const group of app.querySelectorAll('details[data-k]')) {
     if (!group.querySelector('[data-text]:not([hidden])')) continue;
     const k = group.dataset.k;
@@ -2825,46 +2743,20 @@ async function navigate() {
 window.addEventListener('hashchange', navigate);
 navigate();
 // ---- Claude usage limits -----------------------------------------------------
+// Rendering lives in usage-drawer.js: pure HTML from `usage`/`healthReport`/`healthRunning`,
+// which stay here as the page's own live state, next to the DOM writes and the fetches.
 
 let usage = null;
 let usageError = '', usageRefreshing = false;
-const resetText = (m) => !m.resetsAt ? '' : m.key === 'session' ? clock(m.resetsAt) : `${new Date(m.resetsAt).toLocaleDateString('en-GB', { weekday: 'short' })} ${clock(m.resetsAt)}`;
-const meterExpired = (m) => m.stale || (m.resetsAt != null && m.resetsAt <= Date.now());
-const meterOld = (m) => m.aged || Date.now() - m.at > 30 * 60_000;
-const meterLevel = (m) => (m.none || meterExpired(m) || meterOld(m) ? 'dim' : m.pct >= 95 ? 'red' : m.pct >= 80 ? 'amber' : '');
-const usageProviders = ['claude', 'codex'];
-const usageProviderName = (key) => key === 'claude' ? 'Claude' : 'Codex';
-const providerUsage = (key) => usage?.providers?.[key] || (key === 'claude' ? usage : null);
-const usageAge = (at) => {
-  if (!at) return 'no data';
-  const minutes = Math.max(0, Math.floor((Date.now() - at) / 60000));
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
-  return `${Math.floor(minutes / 1440)}d ago`;
-};
-const shortSource = (source) => ({ 'status line file': 'status file', 'claude -p "/usage"': '/usage', 'Codex rollout log': 'rollout log', 'Codex account': 'account API' })[source] || source || 'no source';
-const remainingText = (m) => m.none ? 'No data' : meterExpired(m) ? 'Expired' : `${meterOld(m) ? 'Last ' : ''}${m.remainingPct ?? Math.max(0, 100 - m.pct)}%`;
-
-function meterHtml(m, label) {
-  const available = Number(m.remainingPct ?? 100 - m.pct);
-  const width = m.none || meterExpired(m) || !Number.isFinite(available) ? 0 : Math.min(100, Math.max(0, available));
-  return `<span class="usage-window ${meterLevel(m)}" style="--left:${width}%"><span class="usage-window-main"><span>${esc(label)}</span> <b>${esc(remainingText(m))}</b></span>
-    <small>${m.resetsAt ? `Reset ${esc(resetText(m))}` : 'Reset unknown'}</small>
-    <small>${m.none ? 'No source' : `${esc(shortSource(m.source))} · ${esc(usageAge(m.at))}`}</small></span>`;
-}
+let healthReport = null;
+let healthRunning = false;
 
 function showUsage() {
   const box = document.getElementById('usage');
   const buttons = [...box.querySelectorAll('[data-usage]')];
   const opener = buttons.indexOf(drawerOpener);
   const focused = buttons.indexOf(document.activeElement);
-  box.innerHTML = usageProviders.map((key) => {
-    const u = providerUsage(key);
-    const find = (name) => u?.meters?.find((m) => m.key === name) || { none: true };
-    return `<button type="button" class="ulim" data-usage="open" aria-label="${usageProviderName(key)} remaining, 5h ${esc(remainingText(find('session')))}, 7d ${esc(remainingText(find('week')))}. Open details" title="${usageProviderName(key)} account limits. Click for details."><span class="usage-provider-name">${usageProviderName(key)} <small>remaining</small></span>
-      <span class="usage-windows">${meterHtml(find('session'), '5h')}${meterHtml(find('week'), '7d')}</span></button>`;
-  }).join('');
+  box.innerHTML = usageHeaderHtml(usage, { esc, clock });
   const updated = box.querySelectorAll('[data-usage]');
   if (opener >= 0) drawerOpener = updated[opener];
   if (focused >= 0) updated[focused]?.focus({ preventScroll: true });
@@ -2873,12 +2765,7 @@ function showUsage() {
 }
 
 // A box on the start form and the queue page: a spent Claude limit does not stop anything, it only costs money.
-function usageWarn() {
-  const full = usage?.full || [];
-  if (!full.length) return '';
-  const when = usage.meters.filter((m) => full.includes(m.label)).map((m) => `${m.label.toLowerCase()} resets ${resetText(m)}`).join(', ');
-  return `<div class="card pad amber usage-warn"><span class="badge b-needs-me">! limit used up</span> <b>${esc(full.join(' and '))} at 100%.</b> New sessions now use paid usage credits (${esc(when)}). Nothing is blocked; check <button type="button" class="btn small" data-usage="open">the usage panel</button> first.</div>`;
-}
+function usageWarn() { return usageWarnHtml(usage, { esc, clock }); }
 
 function acceptUsage(next) {
   const changed = JSON.stringify(next?.meters.map(({ ageMs, aged, ...m }) => m)) !== JSON.stringify(usage?.meters.map(({ ageMs, aged, ...m }) => m));
@@ -2901,49 +2788,6 @@ async function loadUsage() {
   }
 }
 
-const usageNumber = (n) => n == null ? 'Unavailable' : n.toLocaleString('en-US');
-function usageStats(stats, key) {
-  if (!stats) return '<p class="meta">Local indexed session statistics are unavailable.</p>';
-  const labels = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheCreate', 'Cache write']];
-  const tokenCell = (token, count) => `<td><span class="num">${usageNumber(token?.total)}</span><small class="meta">${usageNumber(token?.sessions ?? 0)} / ${usageNumber(count)}</small></td>`;
-  return `<h3>Observed local sessions</h3>
-    <p class="meta">Session index · ${esc(usageAge(stats.at))}. Counts in the last 5 hours and 7 days are based on session activity.</p>
-    <div class="usage-counts"><span><b>${usageNumber(stats.sessions)}</b> indexed</span><span><b>${usageNumber(stats.recentSession)}</b> last 5h</span><span><b>${usageNumber(stats.recentWeek)}</b> last 7d</span></div>
-    <table class="ptable usage-tokens"><thead><tr><th>Indexed tokens</th><th>Last 5h</th><th>Last 7d</th><th>All</th></tr></thead><tbody>${labels.map(([field, label]) => `<tr><td>${label}</td>${tokenCell(stats.recentTokens?.session[field], stats.recentSession)}${tokenCell(stats.recentTokens?.week[field], stats.recentWeek)}${tokenCell(stats.tokens[field], stats.sessions)}</tr>`).join('')}</tbody></table>
-    <p class="meta">Whole-session totals for sessions active in each period, including usage outside it. Each cell shows the number of sessions reporting that metric. ${key === 'codex' ? 'Cache reads may be included in input tokens.' : 'Cache tokens are reported separately from input.'}</p>`;
-}
-
-function usageProviderDetails(key) {
-  const u = providerUsage(key);
-  const meters = u?.meters || [{ key: 'session', label: 'Session', none: true }, { key: 'week', label: 'Week', none: true }];
-  return `<section class="usage-details"><h2>${usageProviderName(key)}</h2>
-    <div class="usage-detail-limits">${meters.map((m) => `<div class="usage-detail-limit ${meterLevel(m)}"><div><b>${esc(m.label)}</b> <strong>${esc(remainingText(m))}${m.none || meterExpired(m) ? '' : ' remaining'}</strong></div>
-      <span class="meta">${m.resetsAt ? `Resets ${esc(new Date(m.resetsAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : 'Reset time unavailable'}</span>
-      <span class="meta">${m.none ? 'No data yet' : `${esc(m.source)} · ${esc(usageAge(m.at))}${meterExpired(m) ? ' · awaiting new snapshot' : meterOld(m) ? ' · older snapshot' : ''}`}</span>
-      <span class="meta">Estimated remaining tokens: ${usageNumber(m.estimatedTokensRemaining)}</span></div>`).join('')}</div>
-    ${u?.sources?.map((x) => `<p class="meta"><b>${esc(x.name)}.</b> ${esc(x.note)} ${x.at ? `Last data ${esc(usageAge(x.at))}.` : 'No data yet.'}${x.error ? ` <span class="usage-error">${esc(x.error)}</span>` : ''}</p>`).join('') || ''}
-    ${usageStats(u?.stats, key)}
-    <p class="meta">${esc(u?.estimateNote || 'Token quota estimates are unavailable.')}</p>
-    ${key === 'claude' ? '<p class="meta">Usage credits (money spent) are not shown here. Run <code>/usage</code> in Claude Code to see them. At 100% used, new Claude sessions use paid usage credits.</p>' : ''}
-  </section>`;
-}
-
-let healthReport = null;
-let healthRunning = false;
-function healthHtml() {
-  if (healthRunning) return '<p role="status">Checking dependencies…</p>';
-  if (!healthReport) return '';
-  if (healthReport.error) return '<p role="alert" class="usage-error">Diagnostics failed. Try again or run npm run health.</p>';
-  const labels = {pass:'Passed', warn:'Warning', fail:'Failed', skip:'Skipped'};
-  const rank = {fail:0, warn:1, skip:2, pass:3};
-  const rows = [...healthReport.checks].sort((a,b) => rank[a.status] - rank[b.status]).map(c =>
-    `<li><b class="${c.status === 'fail' ? 'usage-error' : ''}">${esc(labels[c.status] || c.status)}</b>
-      <div><strong>${esc(c.name)}</strong><div class="meta">${esc(c.message || '')}</div>
-      ${c.fix ? `<div>${esc(c.fix)}</div>` : ''}</div></li>`).join('');
-  return `<section class="health-report" aria-label="Dependency checks"><h2>Dependency checks</h2>
-    <p class="meta" role="status">${healthReport.checks.filter(c => c.status === 'pass').length} of ${healthReport.checks.length} passed · ${esc(new Date(healthReport.at).toLocaleTimeString())}</p>
-    <ul>${rows}</ul></section>`;
-}
 async function checkDependencies() {
   if (healthRunning) return;
   healthRunning = true;
@@ -2962,7 +2806,7 @@ function renderUsageDrawer() {
   const button = document.getElementById('usage-refresh');
   button.disabled = !!refreshing;
   button.textContent = refreshing ? 'Refreshing…' : 'Refresh';
-  document.getElementById('drawer-body').innerHTML = `${usageError ? `<p class="usage-error" role="status">${esc(usageError)}</p>` : ''}${healthHtml()}${usageWarn()}${usageProviders.map(usageProviderDetails).join('')}`;
+  document.getElementById('drawer-body').innerHTML = usageDrawerBodyHtml(usage, usageError, healthReport, healthRunning, { esc, clock });
 }
 
 async function refreshUsagePanel() {

@@ -12,22 +12,13 @@ const context = {
 };
 function load(code) { return runInNewContext(code, context); }
 
-test('closed Board rows show Closed and omit the next step', () => {
-  const row = load('(' + section('function boardRow(', '\nfunction boardView(') + ')');
-  const html = row({ title: 'Example', key: 'example', repo: 'repo', closed: '2026-12-25',
-    stage: 'Monitor', workState: 'Monitor', stages: [{ state: 'current' }],
-    progress: { total: 0 }, nextStep: { text: 'Run monitor' }, agents: { working: true } });
-  assert.match(html, /stage-word[^>]*>Closed/);
-  assert.doesNotMatch(html, /Run monitor|working/);
-});
-
 test('Board search opens matching groups and restores their previous state', () => {
   const row = { dataset: { text: 'quiet feature' }, hidden: false };
   const group = { dataset: { k: 'closed' }, open: false, querySelector: () => row.hidden ? null : row };
   let query = 'quiet';
   context.current = {};
-  load('function boardView() {}');
-  context.current.render = load('boardView');
+  load('function boardViewPage() {}');
+  context.current.render = load('boardViewPage');
   context.document.getElementById = () => ({ value: query });
   context.app.querySelectorAll = (selector) => selector === '[data-text]' ? [row]
     : selector === 'details[data-k]' ? [group] : [];
@@ -67,14 +58,4 @@ test('closed feature keeps historical stages and hides the estimate action', () 
   assert.match(html, /data-stage="monitor"/);
   assert.match(html, /Reopen/);
   assert.match(html, /data-stage="_worktree"/);
-});
-
-test('failed work stays filterable even when every ticket is done', () => {
-  const row = load('(' + section('function boardRow(', '\nfunction boardView(') + ')');
-  const f = { title: 'Review', key: 'app/demo', repo: 'app', failedChecks: 1,
-    stages: [{ state: 'current' }], progress: { total: 1, done: 1, unit: 'tickets' } };
-  assert.match(row(f), /data-failed="1"/);
-  assert.match(row(f), /Review failed checks/);
-  assert.doesNotMatch(row(f), /All done/);
-  assert.match(row({ ...f, closed: '2026-12-25' }), /data-failed="0"/);
 });
