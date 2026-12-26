@@ -23,6 +23,10 @@ The separate `source` field tells how the current stage was chosen. A `**Stage:*
 
 A pinned stage marked `auto` advances when its fact holds. An invalid override leaves the fallback readable but prevents automatic advancement of a pin. A pending profile or a repository named `default` alone does not prevent advancement. `test/stages.test.mjs` exercises both cases and scans a five-stage repository alongside one using the built-in seven.
 
+The Board and feature APIs return the same `workflowSource`, `workflowErrors` and `stalePin` alongside `stageSource` (how the current stage was chosen). Each destination has `allowed` from `canMove` and a refusal includes `why`. The current stage itself has `allowed: true` because staying there makes no move. An invalid override or stale pin blocks every other destination. A profile still loading and the reserved repository name `default` are notices and leave valid moves available.
+
+The step list follows the current stage’s `done` fact. For example, Ship bound to `delivered` offers the Deliver action and Soak bound to `monitored` offers Monitor. A workflow without a monitoring stage has no Monitor action. The existing session kinds, prompts and merge rules still apply. The session APIs include each linked feature’s stage ids, labels and aliases. The Agent signals list matches those names ignoring case and shows the repository’s label. A launch or worktree link takes precedence over a note reference. An unknown word or ambiguous repository keeps the original signal text.
+
 The following rules describe the built-in sequence. Git and PR facts come from `src/stagegit.mjs`. No stage reads `deploy.md` or `monitor.md`. Only a `feature` has the Plant, PR and git rules. For a project or plan file they hold.
 
 - **Plant** (`planted`): a `## Worktrees` line, or the repo has no git folder under the projects folder, or a `**Monitored:** … ok` or `**Closed:**` line (a feature that reached the end was planted: "Remove worktree" takes its line out and it stays Done), or the feature already has tickets, tasks, or a file besides its home note (a spec, a plan): an old feature planted in the main checkout, before "Make worktree" existed, keeps its stage and starts sessions as before. A feature with only its home note in a git repo stays in Plant.
@@ -43,7 +47,7 @@ The following rules describe the built-in sequence. Git and PR facts come from `
 
 ## Board status
 
-The board and current stage button show `workState` inside Build and review. A ready ticket without activity shows Ready to start. Linked working or waiting agents take precedence. Completed work shows Ready for review until a code review is recorded. Open comments show Changes requested. By default a clean round shows Review complete or PR review when a PR is recorded. The stage ID, seven-step progression, manual overrides and default delivery checks remain unchanged. A ready ticket alone never claims an agent is running.
+The board and current stage button show `workState` inside the stage bound to `reviewed` (Build and review by default). At that stage, “Move to …” stays secondary while work is incomplete. A ready ticket without activity shows Ready to start. Linked working or waiting agents take precedence. Completed work shows Ready for review until a code review is recorded. Open comments show Changes requested. By default a clean round shows Review complete or PR review when a PR is recorded. A ready ticket alone never claims an agent is running.
 
 ## Verified direct delivery
 

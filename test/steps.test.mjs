@@ -14,6 +14,7 @@ const projects = path.join(root, 'projects');
 const profiles = path.join(root, 'profiles');
 for (const d of [vault, projects, profiles, path.join(root, 'sessions')]) fs.mkdirSync(d, { recursive: true });
 Object.assign(process.env, {
+  LYNCEUS_CONFIG_LOCAL: path.join(root, 'config.local.json'),
   LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects, LYNCEUS_SESSIONS: path.join(root, 'sessions'),
   LYNCEUS_TODAY: '2026-12-09', LYNCEUS_GH: path.resolve('test/stub-gh.mjs'), STUB_GH_STATE: path.join(root, 'gh.json'),
   LYNCEUS_PROFILE_CMD: path.resolve('test/stub-profile.mjs'), LYNCEUS_PROFILES: profiles, LYNCEUS_CLAUDE: path.resolve('test/stub-claude.mjs'),
@@ -300,4 +301,51 @@ test('a feature with two repos: make and remove worktree, one entry per repo', a
   list = featureSteps(feature('app/two', { visit: false }));
   assert.deepEqual(list.filter((s) => s.step === 'worktree_make').map((s) => [s.repo, s.offered]).sort(), [['app', false], ['lib', false]]);
   assert.deepEqual(list.filter((s) => s.step === 'worktree_remove').map((s) => [s.repo, s.offered]).sort(), [['app', true], ['lib', true]]);
+});
+
+test('Board keeps the built-in moves during profile loading and for a repo named default', async () => {
+  const { board } = await import('../src/model.mjs');
+  for (const repo of ['cold', 'default']) put(`Plans/${repo}/fresh.md`, '# Fresh\n\n**Stage:** Plan\n');
+  const rows = board().features.filter((f) => f.key.endsWith('/fresh'));
+  assert.equal(rows.length, 2);
+  for (const f of rows) {
+    assert.ok(f.workflowErrors.includes('the repo profile is still being read'));
+    assert.deepEqual(f.stages.map((s) => s.id), STAGES);
+    assert.deepEqual(f.stages.filter((s) => s.allowed).map((s) => s.id), ['plant', 'plan', 'tickets']);
+    assert.equal(f.stages[3].why, '"plan" may not move to "build"');
+  }
+  await settleProfiles();
+  const f = feature('default/fresh', { visit: false });
+  assert.match(f.workflowErrors.join(' '), /always means the fallback/);
+  assert.equal(f.stages[2].allowed, true);
+});
+
+test('Board word and step refusals follow facts even when a built-in id is reused', () => {
+  const stages = [
+    { id: 'make', label: 'Make', done: 'reviewed', next: ['wait'] },
+    { id: 'build', label: 'Ship', done: 'delivered' },
+    { id: 'wait', label: 'Soak', done: 'monitored' },
+    { id: 'end', label: 'Closed', done: 'closed', final: true },
+  ];
+  const configure = () => fs.writeFileSync(process.env.LYNCEUS_CONFIG_LOCAL, JSON.stringify({ workflows: { app: stages } }));
+  configure();
+  put('Plans/app/custom.md', '# Custom\n\n**Stage:** Make\n');
+  put('Plans/app/custom/issues/01-ready.md', '# 01 — Ready\n\n**Status:** ready-for-agent\n');
+  const readFeature = () => feature('app/custom', { visit: false });
+  const f = readFeature();
+  assert.equal(f.workState, 'Ready to start');
+  assert.deepEqual(f.stages.map((s) => s.allowed), [true, true, true, false]);
+  assert.equal(f.stages.at(-1).why, '"make" may not move to "end"');
+  const list = stepsOf(f);
+  assert.equal(one(list, 'deliver').why, 'the stage is Make, not Ship');
+  assert.equal(one(list, 'monitor').why, 'the stage is Make, not Soak');
+  assert.equal(one(list, 'cleanup').why, 'the stage is Make, not Closed');
+  put('Plans/app/custom.md', '# Custom\n\n**Stage:** Ship\n');
+  assert.equal(readFeature().workState, 'Ship');
+  stages.splice(2, 1);
+  delete stages[0].next;
+  configure();
+  const monitor = one(stepsOf(readFeature()), 'monitor');
+  assert.equal(monitor.offered, false);
+  assert.match(monitor.why, /no stage for "monitored"/);
 });

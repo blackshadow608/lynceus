@@ -803,3 +803,91 @@ test('none of the write tools starts a `claude -p` call', async () => {
   await okText('decision_add', { file: BOARD, text: 'Another decision' });
   assert.equal(pLog(), before);
 });
+
+const customStages = [
+  { id: 'draft', label: 'Draft', done: 'hasPlan' },
+  { id: 'make', label: 'Make', done: 'reviewed' },
+  { id: 'ship', label: 'Ship', done: 'delivered', aliases: ['Deliver'] },
+  { id: 'watch', label: 'Soak', done: 'monitored' },
+  { id: 'end', label: 'Closed', done: 'closed', final: true },
+];
+function withStages(t, stages) {
+  const file = path.join(root, 'none.json');
+  fs.writeFileSync(file, JSON.stringify({ workflows: { app: stages } }));
+  t.after(() => fs.unlinkSync(file));
+}
+
+for (const [label, step] of [['Ship', 'deliver'], ['Soak', 'monitor']]) {
+  test(`next and the page offer ${step} at ${label} with the original step id`, async (t) => {
+    withStages(t, customStages);
+    put('Plans/app/custom.md', `# Custom\n\n**Stage:** ${label}\n`);
+    const f = await page('/api/feature?key=app/custom');
+    assert.equal(f.stage, label);
+    assert.equal(f[step].open, true);
+    assert.ok(f[step].prompt);
+    assert.deepEqual(f.steps.filter((s) => ['deliver', 'monitor'].includes(s.step) && s.offered).map((s) => s.step), [step]);
+    const next = await okText('next', { key: f.key });
+    assert.ok(next.startsWith(`app/custom · stage ${label}`));
+    const line = next.split('\n').find((l) => l.startsWith('Do now:'));
+    assert.ok(line.includes(`"step":"${step}"`) && line.includes(label), line);
+  });
+}
+
+test('next has no suggested call for a file fact, even under the id deliver', async (t) => {
+  withStages(t, [{ id: 'deliver', label: 'Audit', done: 'file:audit.md' }, ...customStages]);
+  put('Plans/app/audit.md', '# Audit\n\n**Stage:** Audit\n');
+  const text = await okText('next', { key: 'app/audit' });
+  assert.match(text, /^Do now: No "do" step fits stage Audit\./m);
+  assert.doesNotMatch(text, /^Do now: .*do \{/m);
+});
+
+test('feature and next report stale pins and every workflow error while fallback moves stay blocked', async (t) => {
+  withStages(t, [{ id: 'invalid', done: 'unknown' }]);
+  put('Plans/app/broken.md', '# Broken\n\n**Stage:** Lost\n');
+  const f = await page('/api/feature?key=app/broken');
+  assert.equal(f.workflowSource, 'builtin');
+  assert.equal(f.stageSource, 'files');
+  assert.equal(f.stalePin.word, 'Lost');
+  assert.ok(f.workflowErrors.length >= 4);
+  for (const tool of ['feature', 'next']) {
+    const lines = (await okText(tool, { key: f.key })).split('\n');
+    for (const error of f.workflowErrors) assert.ok(lines.includes(`Workflow: ${error}`), error);
+    assert.ok(lines.some((l) => l.includes('Lost') && l.includes(f.stalePin.labels.join(', '))));
+  }
+  for (const key of ['app/broken', 'app/ship']) {
+    const pageData = await page('/api/feature?key=' + key);
+    assert.ok(pageData.stages.every((s) => s.state === 'current' ? s.allowed : !s.allowed && s.why));
+  }
+});
+
+test('a stale pin alone blocks other destinations, and a reserved repo name still permits planning', async (t) => {
+  withStages(t, customStages);
+  put('Plans/app/stale.md', '# Stale\n\n**Stage:** Lost\n');
+  const stale = await page('/api/feature?key=app/stale');
+  assert.deepEqual(stale.stalePin, { word: 'Lost', labels: customStages.map((s) => s.label) });
+  assert.ok(stale.stages.filter((s) => s.state !== 'current').every((s) => !s.allowed && s.why.includes('Lost')));
+  put('Plans/default/first.md', '# First\n\n**Stage:** Plan\n');
+  const next = await okText('next', { key: 'default/first' });
+  assert.match(next, /always means the fallback/);
+  assert.match(next, /^Do now: do .*"step":"plan"/m);
+});
+
+test('both session routes carry only the linked workflow names needed for signals', async (t) => {
+  withStages(t, customStages);
+  const id = '01550000-1234-4321-8123-000000000004';
+  const timestamp = new Date().toISOString();
+  const log = [
+    { type: 'session_meta', payload: { id, cwd: tree, timestamp } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Check the board' } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: '::signal {"type":"stage","to":"Deliver"}' } },
+  ];
+  fs.writeFileSync(path.join(root, 'codex', `rollout-test-${id}.jsonl`), log.map((row) => JSON.stringify({ timestamp, ...row })).join('\n') + '\n');
+  const summary = await until(async () => (await page('/api/sessions')).find((s) => s.id === 'codex:' + id));
+  assert.ok(summary);
+  const detail = await page('/api/session?id=' + summary.id);
+  for (const s of [summary, detail]) {
+    const link = s.features.find((f) => f.key === 'app/board');
+    assert.deepEqual(link.stages.find((stage) => stage.id === 'ship'), { id: 'ship', label: 'Ship', aliases: ['Deliver'] });
+  }
+  assert.equal(detail.signals[0].to, 'Deliver', 'the original signal stays in the log');
+});

@@ -541,7 +541,7 @@ function nextStageButton(f) {
   const i = stageNow(f), next = f.stages[i + 1];
   if (!f.home || i < 0 || !next) return '';
   const p = f.progress;
-  const finished = f.stages[i].id !== 'build' || (p.total > 0 && p.done === p.total);
+  const finished = f.stages[i].done !== 'reviewed' || (p.total > 0 && p.done === p.total);
   const blocked = f.failed.length > 0;
   const hint = `${finished ? '' : `${p.total - p.done} of ${p.total} ${p.unit} are still open. `}${blocked ? 'A check failed above: resolve it first. ' : ''}`;
   return `<button type="button" class="btn small${finished && !blocked ? ' primary' : ''}" data-act="key" data-key="Stage" data-value="${esc(next.label)}" title="${esc(hint)}Writes **Stage:** ${esc(next.label)} into the home note.">Move to ${esc(next.label)} ›</button>`;
@@ -765,14 +765,28 @@ function stepRow(st, s, n) {
     </div></details>`;
 }
 
+// Reading another repo's note does not change the workflow of a launched session.
+function signalStages(s) {
+  const owner = s.features.find((f) => f.reasons.includes('started') || f.reasons.includes('worktree'))
+    || s.features.find((f) => f.key.startsWith(s.repo + '/'));
+  if (owner) return owner.stages;
+  const repos = new Set(s.features.map((f) => f.key.split('/')[0]));
+  return repos.size === 1 ? s.features[0].stages : [];
+}
+
 // One agent signal = one line: a word in a box, then its text.
 const SIGNAL = {
   validation: (e) => (e.result === 'fail' ? ['b-failed', '✕ check failed'] : ['b-done', '✓ check passed']),
   input: () => ['b-needs-me', 'asks you'],
-  stage: (e) => ['b-ready', 'stage → ' + e.to],
+  stage: (e, stages = []) => {
+    const word = e.to.toLowerCase();
+    const match = stages.find((s) => [s.id, s.label, ...(s.aliases || [])]
+      .some((name) => typeof name === 'string' && name.toLowerCase() === word));
+    return ['b-ready', 'stage → ' + (match?.label || e.to)];
+  },
 };
-function signalRow(e) {
-  const [cls, word] = SIGNAL[e.type](e);
+function signalRow(e, stages) {
+  const [cls, word] = SIGNAL[e.type](e, stages);
   return `<div class="row"><span class="meta num">${clock(e.ts)}</span><span class="badge ${cls}">${esc(word)}</span><span class="txt one" title="${esc(e.text)}">${esc(e.text)}</span></div>`;
 }
 
@@ -785,6 +799,7 @@ function sessionView(s) {
     <section class="card pad"><div class="label">Folder</div><p class="mono">${esc(s.cwd)}</p>
     <div class="label">Prompt</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(s.run.prompt)}</div></section>`;
 
+  const stages = signalStages(s);
   const groups = {};
   for (const [t, c] of Object.entries(s.tools)) groups[toolGroup(t)] = (groups[toolGroup(t)] || 0) + c;
   const tools = Object.entries(groups).sort((a, b) => b[1] - a[1]);
@@ -816,7 +831,7 @@ function sessionView(s) {
       ${s.subagentList.length ? `<div class="label" style="margin-top:14px">Subagents</div>${s.subagentList.map((a) => `<div class="one">${a.finished ? '✓' : '◐'} ${esc(a.description || a.type)}</div>`).join('')}` : ''}</div></div>`)}</section>
   ${s.run ? `<section><div class="card pad blue"><div class="label">Started from this tool${s.run.item ? ' · ' + esc(s.run.item) : ''} · ${esc(s.run.model || 'your model setting')}, effort ${esc(s.run.effort || 'from your setting')}</div><div class="prompt" style="background:none;padding:0">${esc(s.run.prompt)}</div>
     ${isCodex(s.id) ? '' : `<p class="meta">To talk to it: <code>claude attach ${esc(s.id.slice(0, 8))}</code> or <code>claude agents</code> in a terminal.</p>`}</div></section>` : ''}
-  ${s.signals.length ? `<section>${head('Agent signals', s.signals.length)}<div class="card">${s.signals.slice().reverse().map(signalRow).join('')}</div></section>` : ''}
+  ${s.signals.length ? `<section>${head('Agent signals', s.signals.length)}<div class="card">${s.signals.slice().reverse().map((e) => signalRow(e, stages)).join('')}</div></section>` : ''}
   ${s.filesWritten.length || s.prs.length ? `<section>${head('Outputs', s.filesWritten.length + s.prs.length)}
     ${s.prs.length ? `<div class="bar" style="margin-bottom:10px"><span class="meta">Pull requests seen:</span>${s.prs.map(prButton).join('')}</div>` : ''}
     ${s.filesWritten.length ? `<div class="card">${outRows.slice(0, 6).join('')}</div>${outRows.length > 6 ? `<div style="margin-top:10px">${more('of-' + s.id, `${outRows.length - 6} more files`, `<div class="card">${outRows.slice(6).join('')}</div>`)}</div>` : ''}` : ''}</section>` : ''}

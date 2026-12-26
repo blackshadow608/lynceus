@@ -1,7 +1,12 @@
-// Keep the pipeline id and its transition rules stable. The visible label explains
-// what is happening within Build and review, including when no agent is running.
+import builtin from '../workflow.json' with { type: 'json' };
+
+// Older feature snapshots carry only built-in ids. A resolved fact always wins.
+const legacyFacts = new Map(builtin.stages.map((s) => [s.id, s.done]));
+export const stageFact = (s) => s.done ?? legacyFacts.get(s.id);
+
+// Explain progress inside the stage that needs a clean review.
 export function workState(f, agents) {
-  if (!f.stages.some((s) => s.id === 'build' && s.state === 'current')) return f.current;
+  if (!f.stages.some((s) => s.state === 'current' && stageFact(s) === 'reviewed')) return f.current;
   if (agents.working) return 'Agent working';
   if (agents.waiting) return 'Needs input';
   const items = (f.tickets.length ? f.tickets : f.tasks).filter((t) => t.state !== 'cancelled');

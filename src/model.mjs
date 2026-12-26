@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { workState } from './work-state.mjs';
+import { canMove } from './workflow-config.mjs';
 import { attachEstimates } from './estimate-steps.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -416,6 +417,21 @@ const checksOf = (f) => checkStatus(
   kvOf(f, /^rechecked$/i),
 );
 
+function stagesWithMoves(f) {
+  const from = f.stages.find((s) => s.state === 'current');
+  // Like automatic advancement in stagesOf, keep informational notices non-blocking.
+  const blocked = f.workflowErrors.find((error) => error !== 'the repo profile is still being read'
+    && !error.startsWith('the repository "default" cannot have its own workflow:'))
+    || (f.stalePin && `Remove the unknown stage "${f.stalePin.word}" first.`);
+  return f.stages.map((s) => {
+    if (s === from) return { ...s, allowed: true };
+    if (!from) return { ...s, allowed: false, why: 'There is no current stage.' };
+    const move = canMove(f.stages, from.id, s.id);
+    if (blocked || !move.ok) return { ...s, allowed: false, why: blocked || move.why };
+    return { ...s, allowed: true };
+  });
+}
+
 const brief = (f) => {
   const checks = checksOf(f);
   const [tree] = f.worktrees;
@@ -424,7 +440,8 @@ const brief = (f) => {
     cleanupEligible: cleanupEligible(f),
     cleanupTree: tree ? { branch: tree.branch, dir: tree.dir } : null,
     workState: workState(f, agents),
-    key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: f.stages, stageSource: f.source, stageAhead: f.ahead,
+    key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: stagesWithMoves(f), stageSource: f.source, stageAhead: f.ahead,
+    workflowSource: f.workflowSource, workflowErrors: f.workflowErrors, stalePin: f.stalePin,
     progress: f.progress, needsMe: f.needsMe, lastActivity: f.lastActivity, unseen: f.unseen,
     // Finished = the pipeline reached its last stage. `stageMoved` = a stage moved on by itself.
     finished: f.finished, stageMoved: f.moved,
@@ -565,12 +582,18 @@ export function feature(key, { visit = true } = {}) {
   };
 }
 
+// A signal needs the linked feature's stage names, without the rules, files or controls.
+const sessionStages = (f) => f.stages.map(({ id, label, aliases }) => ({ id, label, aliases }));
+
 export function sessions() {
   const { vault, sessions, ctx } = load();
   return sessions.map((s) => {
     const feats = vault.features.filter((f) => f.kind !== 'doc')
-      .map((f) => ({ key: f.key, title: f.title, reasons: reasonsFor(s, f, ctx) }))
-      .filter((f) => f.reasons.some((x) => STRONG.includes(x) || (s.provider === 'codex' && x === 'read')));
+      .flatMap((f) => {
+        const reasons = reasonsFor(s, f, ctx);
+        if (!reasons.some((x) => STRONG.includes(x) || (s.provider === 'codex' && x === 'read'))) return [];
+        return [{ key: f.key, title: f.title, reasons, stages: sessionStages(f) }];
+      });
     return { ...sessionBrief(s, []), features: feats };
   }).sort((a, b) => (b.endTs || '').localeCompare(a.endTs || ''));
 }
@@ -582,7 +605,10 @@ export async function session(id) {
   const src = s && sessionSource(s.id);
   if (!s || (!src && !s.pendingLog && !s.external)) return null;
   const { summary, steps } = src ? await parseSession(src, { provider: s.provider, withSteps: true }) : { summary: s, steps: [] };
-  const features = vault.features.map((f) => ({ key: f.key, title: f.title, kind: f.kind, reasons: reasonsFor(s, f, ctx) })).filter((f) => f.reasons.length);
+  const features = vault.features.flatMap((f) => {
+    const reasons = reasonsFor(s, f, ctx);
+    return reasons.length ? [{ key: f.key, title: f.title, kind: f.kind, reasons, stages: sessionStages(f) }] : [];
+  });
   return {
     ...sessionBrief(s, []), tokens: summary.tokens, tools: summary.tools, skills: summary.skills, commands: summary.commands,
     subagentList: summary.subagents, filesWritten: summary.filesWritten, filesRead: summary.filesRead, version: summary.version,
@@ -900,7 +926,7 @@ export const DELIVER_ITEM = 'deliver';
 const READY_REMOTE = 'the branch is pushed, and the PR (or the branch, when there is no PR) is ready to merge';
 const READY_LOCAL = 'and every change is committed on the branch, ready for me to merge locally. This repo has no remote: do not push and do not open a PR';
 function deliverOf(f) {
-  const stage = f.stages?.find((s) => s.state === 'current')?.id;
+  const here = f.stages.some((s) => s.state === 'current' && s.done === 'delivered');
   const place = placeOf(f);
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const cfg = prof.config?.deliver || {};
@@ -908,8 +934,8 @@ function deliverOf(f) {
   const doc = String(cfg.doc || '').trim() || null;
   const byProfile = cfg.merge === 'agent';
   const closed = !!kvOf(f, /^closed/i);
-  const open = stage === 'deliver' && !closed && !!place.dir;
-  const why = stage !== 'deliver' || closed ? null : place.why;
+  const open = here && !closed && !!place.dir;
+  const why = !here || closed ? null : place.why;
   const tpl = workflow().prompts || {};
   const rules = {
     // The session runs in the feature's own repo (`placeOf(f)`): only that repo's remote says whether it can push. A PR or a
@@ -942,7 +968,7 @@ function deliverOf(f) {
 export const MONITOR_ITEM = 'monitor';
 const DEFAULT_SUCCESS = 'the first production run after the merge succeeded';
 function monitorOf(f) {
-  const stage = f.stages?.find((s) => s.state === 'current')?.id;
+  const here = f.stages.some((s) => s.state === 'current' && s.done === 'monitored');
   const place = placeOf(f);
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const cfg = prof.config?.monitor || {};
@@ -952,8 +978,8 @@ function monitorOf(f) {
   const tools = (Array.isArray(cfg.tools) ? cfg.tools : []).map((t) => String(t).trim()).filter(Boolean);
   const doc = String(cfg.doc || '').trim() || null;
   const closed = !!kvOf(f, /^closed/i);
-  const open = stage === 'monitor' && !closed && !!place.dir;
-  const why = stage !== 'monitor' || closed ? null : place.why;
+  const open = here && !closed && !!place.dir;
+  const why = !here || closed ? null : place.why;
   const urls = prStepOf(f).urls;
   const prompt = open ? fillTpl(workflow().prompts?.monitor, {
     title: f.title, path: `${config.vault}/${f.home}`,

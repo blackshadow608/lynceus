@@ -221,19 +221,20 @@ function doNow(f, steps, { running, paused }, waiting, started = 0) {
   if (started) return [`${started} session${started === 1 ? '' : 's'} that Lynceus started for this feature ${started === 1 ? 'works' : 'work'}: wait ${JSON.stringify({ key: f.key })}, then call "next ${f.key}" again.`];
   const offered = (name, match = () => true) => steps.find((s) => s.step === name && s.offered && match(s));
   const reason = (name) => steps.find((s) => s.step === name && !s.offered)?.why;
-  const call = (st, extra) => doCall(f.key, st, extra);
-  const stage = f.stages.find((s) => s.state === 'current')?.id;
+  const stage = f.stages.find((s) => s.state === 'current');
+  if (!stage) return ['No current stage. No "do" step fits.'];
+  const call = (st, extra) => doCall(f.key, st, extra) + (f.workflowSource === 'builtin' ? '' : ` for stage ${stage.label}`);
   const plan = offered('plan');
-  if (stage === 'plant') {
+  if (stage.done === 'planted') {
     const make = offered('worktree_make', (s) => s.repo === f.repo);
     return [make ? call(make, { repo: make.repo }) : `No worktree can be made in ${f.repo}: ${reason('worktree_make') || 'not offered'}.`];
   }
-  if (stage === 'plan') return [plan ? `${call(plan)}, or write the plan, an Approach line or a decision in the home note.` : 'Write the plan in the home note.'];
-  if (stage === 'tickets') {
+  if (stage.done === 'hasPlan') return [plan ? `${call(plan)}, or write the plan, an Approach line or a decision in the home note.` : 'Write the plan in the home note.'];
+  if (stage.done === 'hasTickets') {
     const tr = offered('ticket_review');
     return [tr ? call(tr) : `Write the tickets (/to-tickets)${plan ? ` in a planning session: ${call(plan)}` : ''}; then review them with "ticket_review".`];
   }
-  if (stage === 'build') {
+  if (stage.done === 'reviewed') {
     if (f.needsMe && f.needsMeItems.length) return [`No "do" step fits now: ${f.needsMeItems.length} item${f.needsMeItems.length === 1 ? ' waits' : 's wait'} for the user (listed above). Tell the user and stop: they answer on the feature page of ${f.key}.`];
     const build = offered('build'), pr = offered('open_pr'), fix = offered('fix_all'), read = offered('read_pr_comments'), review = offered('review');
     // W8 step 3: the tickets get their review before the build. `primary`: no ticket started, no tickets round, no such session.
@@ -249,14 +250,14 @@ function doNow(f, steps, { running, paused }, waiting, started = 0) {
     if (review && f.progress.total && f.progress.done === f.progress.total) return [call(review)];
     return [`No "do" step fits now: ${reason('build') || 'no ticket is ready'}. Read "tickets ${f.key}": it says why each open ticket cannot start. If the cause is not yours to fix (an answer of the user, a blocker, a ticket that starts only on the page), tell the user and stop.`];
   }
-  if (stage === 'deliver') { const d = offered('deliver'); return [d ? `${call(d)}. It merges only when the profile says so; ask the user before any merge.` : `Deliver is not offered: ${reason('deliver')}.`]; }
-  if (stage === 'monitor') { const m = offered('monitor'); return [m ? call(m) : `Monitor is not offered: ${reason('monitor')}.`]; }
+  if (stage.done === 'delivered') { const d = offered('deliver'); return [d ? `${call(d)}. It merges only when the profile says so; ask the user before any merge.` : `${stage.label} is not offered: ${reason('deliver')}.`]; }
+  if (stage.done === 'monitored') { const m = offered('monitor'); return [m ? call(m) : `${stage.label} is not offered: ${reason('monitor')}.`]; }
   const close = offered('close');
-  if (f.finished && close) {
+  if (stage.done === 'closed' && f.finished && close) {
     const cleanup = offered('cleanup');
     return [...(cleanup ? [call(cleanup)] : []), `${cleanup ? 'Then ' : ''}${askFirst(f.key, close)}`];
   }
-  return ['No "do" step fits this stage: tell the user and stop.'];
+  return [`No "do" step fits stage ${stage.label}. Tell the user and stop.`];
 }
 
 // The step list as lines: the steps offered now, then one line per step that is not, with its reason. A per-repo or
@@ -298,6 +299,12 @@ function stepLines(f, steps) {
   return lines;
 }
 
+function workflowLines(f) {
+  const lines = f.workflowErrors.map((error) => `Workflow: ${oneLine(error)}`);
+  if (f.stalePin) lines.push(`Stale pin: "${oneLine(f.stalePin.word)}". This workflow accepts ${f.stalePin.labels.map(oneLine).join(', ')}.`);
+  return lines;
+}
+
 async function nextText(key) {
   // The session logs and Claude's list now, not as of up to 5 s ago: a session that `do` just started was in neither, so its
   // step looked done and `next` named the following step (the build during the ticket review).
@@ -306,6 +313,7 @@ async function nextText(key) {
   const f = featureWithSteps(key, { visit: false });
   const stage = f.stages.find((s) => s.state === 'current');
   const lines = [`${f.key} · stage ${f.stage}${f.stageSource === 'note' ? ' (set by hand in the note)' : ''}`];
+  lines.push(...workflowLines(f));
   if (f.now) lines.push(`Now: ${oneLine(f.now)}`);
   // The `**Next:**` line is words of the home note: it may match no step. The step to run is in the "Do now:" lines.
   if (f.next) lines.push(`Next (a line of the home note, not a step): ${oneLine(f.next)}`);
@@ -380,7 +388,8 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { key: { type: 'string', description: 'Feature key from "features", e.g. webshop/checkout. The end of a key is enough when only one feature has it.' } }, required: ['key'] },
     handler: ({ key }) => {
       const f = feature(keyOf(key), { visit: false });
-      return fit(briefText(f).split('\n'), 'read the home note and the other files of the feature directly');
+      const [title, ...body] = briefText(f).split('\n');
+      return fit([title, ...workflowLines(f), ...body], 'read the home note and the other files of the feature directly');
     },
   },
   {

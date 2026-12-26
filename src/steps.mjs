@@ -4,6 +4,7 @@ import { fillPrompt } from '../public/swapbase.js';
 import { startRun } from '../public/provider.js';
 import { runOrder } from './runs.mjs';
 import { feature, fixRounds } from './model.mjs';
+import { stageFact } from './work-state.mjs';
 import { runInfo } from './queue.mjs';
 import { attachEstimates } from './estimate-steps.mjs';
 import { taskLaunchContext } from './write.mjs';
@@ -33,7 +34,10 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
   const closed = !!f.closed;
   const dirs = f.startDirs || [];
   const abs = (rel) => `${f.vaultPath}/${rel}`;
-  const stageWord = (want) => `the stage is ${f.stage}, not ${want}`;
+  const stageWord = (fact) => {
+    const want = f.stages?.find((s) => stageFact(s) === fact);
+    return want ? `the stage is ${f.stage}, not ${want.label}` : `this workflow has no stage for "${fact}"`;
+  };
   const queue = f.queue || [];
   // Why a queue of `scope` cannot start in `dir`: one of the scope runs, or another queue holds the folder (`begin` of
   // src/runs.mjs refuses both). Null when it can.
@@ -147,14 +151,14 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
   out.push(step('read_pr_comments', !p.open && p.urls.length > 0, 'the home note has no **PR:** link', { label: 'Read PR comments ›', expect: r.nextRound, urls: p.urls }));
 
   const d = f.deliver;
-  out.push(step('deliver', d.open, d.why || (closed ? 'the feature is closed' : stageWord('Deliver')), {
+  out.push(step('deliver', d.open, d.why || (closed ? 'the feature is closed' : stageWord('delivered')), {
     label: 'Deliver ›', merge: d.merge, ...form('deliver', { item: d.item, prompt: d.prompt }),
   }));
   const m = f.monitor;
-  out.push(step('monitor', m.open, m.why || (closed ? 'the feature is closed' : stageWord('Monitor')), { label: 'Monitor ›', ...form('monitor', { item: m.item, prompt: m.prompt }) }));
+  out.push(step('monitor', m.open, m.why || (closed ? 'the feature is closed' : stageWord('monitored')), { label: 'Monitor ›', ...form('monitor', { item: m.item, prompt: m.prompt }) }));
 
   const c = f.cleanup;
-  out.push(!c ? step('cleanup', false, closed ? 'the feature is closed' : f.kind !== 'feature' ? 'only a feature has a cleanup list' : stageWord('Done'), { label: 'Clean up ›' })
+  out.push(!c ? step('cleanup', false, closed ? 'the feature is closed' : f.kind !== 'feature' ? 'only a feature has a cleanup list' : stageWord('closed'), { label: 'Clean up ›' })
     : step('cleanup', c.open, c.why || (closed ? 'the feature is closed' : 'nothing is left to clean up'), {
       label: 'Clean up ›', ...form('cleanup', { item: c.item, prompt: c.prompt, folders: c.dir ? [c.dir] : [] }),
     }));
