@@ -19,7 +19,7 @@ function command(file, args, timeout = 4000) {
   return new Promise((resolve) => {
     const bin = file.includes('/') ? path.resolve(file) : file;
     const child = execFile(bin, args, { cwd: os.tmpdir(), timeout, killSignal: 'SIGKILL', maxBuffer: 256 * 1024 },
-      (error, out, err) => resolve({ ok: !error, out, err, timedOut: !!error?.killed }));
+      (error, out, err) => resolve({ code: error ? error.code : 0, out, err, timedOut: !!error?.killed }));
     child.stdin.end();
   });
 }
@@ -29,22 +29,28 @@ async function cliRow(label, file) {
   const fix = label === 'Claude' ? 'Install Claude Code and check LYNCEUS_CLAUDE.' : 'Install Codex and check LYNCEUS_CODEX.';
   const r = await command(file, ['--version']);
   if (r.timedOut) return warn(name, 'Version check timed out.', fix);
-  return r.ok && /\d+\.\d+/.test(r.out) ? pass(name, 'Version available.') : fail(name, 'Version unavailable.', fix);
+  if (r.code === 'ENOENT' || r.code === 'EACCES' || (Number.isInteger(r.code) && r.code !== 0)) return fail(name, 'Version unavailable.', fix);
+  return r.code === 0 && /\d+\.\d+/.test(r.out) ? pass(name, 'Version available.') : warn(name, 'Could not verify the version.', fix);
 }
 
-async function signInRow(label, file, cliOk) {
+async function signInRow(label, file, cliOk, timeout) {
   const name = label + ' auth';
   const claude = label === 'Claude';
   const fix = claude ? 'Run `claude auth login`.' : 'Run `codex login`.';
   if (!cliOk) return skip(name, 'CLI unavailable.', label === 'Claude' ? 'Install Claude Code and check LYNCEUS_CLAUDE.' : 'Install Codex and check LYNCEUS_CODEX.');
-  const r = await command(file, claude ? ['auth', 'status', '--json'] : ['login', 'status']);
+  if (timeout <= 0) return warn(name, 'Sign-in check timed out.', fix);
+  const r = await command(file, claude ? ['auth', 'status', '--json'] : ['login', 'status'], timeout);
   if (r.timedOut) return warn(name, 'Sign-in check timed out.', fix);
   if (claude) {
-    const reply = json(r.out);
-    if (reply == null) return warn(name, 'Could not read the sign-in answer.', fix);
-    return reply.loggedIn === true ? pass(name, 'Signed in.') : fail(name, 'Could not verify sign-in.', fix);
+    const loggedIn = json(r.out)?.loggedIn;
+    if (loggedIn === true) return pass(name, 'Signed in.');
+    if (loggedIn === false) return fail(name, 'Not signed in.', fix);
+  } else {
+    const text = r.out + '\n' + r.err;
+    if (/^logged in\b/im.test(text)) return pass(name, 'Signed in.');
+    if (/^not logged in\b/im.test(text)) return fail(name, 'Not signed in.', fix);
   }
-  return /^logged in\b/im.test(r.out + '\n' + r.err) ? pass(name, 'Signed in.') : fail(name, 'Could not verify sign-in.', fix);
+  return warn(name, 'Could not read the sign-in answer.', fix);
 }
 
 // The home Codex itself reads for its config, resolved the same way `src/config.mjs:54` resolves it for
@@ -93,21 +99,25 @@ const TRUST = { claude: claudeTrustRow, codex: codexTrustRow };
 const CACHE_MS = 60_000;
 const cache = new Map();
 
+async function providerRows(label, file) {
+  const deadline = performance.now() + 5000;
+  const cli = await cliRow(label, file);
+  const remaining = Math.min(4000, Math.floor(deadline - performance.now()));
+  return [cli, await signInRow(label, file, cli.status === 'pass', remaining)];
+}
+
 // Three rows per provider, in order: CLI, sign-in, folder trust. Claude and Codex only; any other provider
 // (an external executor, which this tool cannot observe at all) gets no check. The CLI and sign-in rows are
 // cached per provider for 60 s; the trust row is a cheap file read, so it is read fresh every call.
 export async function preflightFor({ provider, dir }) {
-  const label = LABEL[provider];
-  if (!label) return { ok: true, blocked: false, checks: [] };
+  if (!Object.hasOwn(LABEL, provider)) return { ok: true, blocked: false, checks: [] };
   const now = Date.now();
   let entry = cache.get(provider);
   if (!entry || now - entry.at >= CACHE_MS) {
-    const cli = await cliRow(label, BIN[provider]());
-    const signin = await signInRow(label, BIN[provider](), cli.status === 'pass');
-    entry = { at: now, cli, signin };
+    entry = { at: now, rows: providerRows(LABEL[provider], BIN[provider]()) };
     cache.set(provider, entry);
   }
-  const checks = [entry.cli, entry.signin, TRUST[provider](dir)];
+  const checks = [...await entry.rows, TRUST[provider](dir)];
   const blocked = checks.some((c) => c.status === 'fail');
   return { ok: !blocked, blocked, checks };
 }

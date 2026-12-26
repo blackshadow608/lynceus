@@ -28,13 +28,16 @@ function hang() { setTimeout(() => {}, 20000); }
 if (args[0] === '--version') {
   if (MODE === 'cli-hang') return hang();
   if (MODE === 'cli-fail') process.exit(1);
+  if (MODE === 'unknown-version') { console.log('development build'); return; }
   console.log('9.9.9');
 } else if (name === 'claude' && args[0] === 'auth') {
   if (MODE === 'auth-hang') return hang();
   if (MODE === 'bad-json') { console.log('not json'); return; }
+  if (MODE === 'unknown-auth') { console.log('{}'); return; }
   console.log(JSON.stringify({ loggedIn: MODE !== 'logout' }));
 } else if (name === 'codex' && args[0] === 'login') {
   if (MODE === 'auth-hang') return hang();
+  if (MODE === 'unknown-auth') { console.error('Status unavailable'); process.exit(1); }
   console.error(MODE === 'logout' ? 'Not logged in' : 'Logged in using ChatGPT');
 } else {
   process.exit(1);
@@ -77,6 +80,7 @@ test('a provider that is not claude or codex gets no check at all', async () => 
   const before = callCount();
   const r = await preflightFor({ provider: 'some-executor', dir: freshDir() });
   assert.deepEqual(r, { ok: true, blocked: false, checks: [] });
+  assert.deepEqual(await preflightFor({ provider: 'constructor', dir: freshDir() }), r);
   assert.equal(callCount(), before, 'no command ran');
 });
 
@@ -102,6 +106,19 @@ test('claude: CLI version check times out, warns (never blocks), and skips the a
 });
 
 // ---- sign-in row --------------------------------------------------------------------------------------
+
+for (const [provider, mode, statuses] of [
+  ['claude', 'unknown-version', ['warn', 'skip']],
+  ['claude', 'unknown-auth', ['pass', 'warn']],
+  ['codex', 'unknown-auth', ['pass', 'warn']],
+]) {
+  test(`${provider}: ${mode} warns and allows launch`, async () => {
+    fresh(); process.env.MODE = mode;
+    const r = await preflightFor({ provider, dir: freshDir() });
+    assert.deepEqual(r.checks.slice(0, 2).map((c) => c.status), statuses);
+    assert.equal(r.blocked, false);
+  });
+}
 
 test('claude: signed out fails', async () => {
   fresh(); process.env.MODE = 'logout';
@@ -221,6 +238,16 @@ test('codex trust: config.toml with no section for this folder warns', async () 
 
 // ---- caching: the CLI and sign-in rows for 60 s; the trust row is read fresh every call --------------------
 
+test('overlapping checks share CLI and sign-in but read each folder independently', async () => {
+  fresh(); process.env.MODE = 'ok';
+  const dirs = [freshDir(), freshDir()];
+  trustClaude(dirs[0], false);
+  const before = callCount();
+  const results = await Promise.all(dirs.map((dir) => preflightFor({ provider: 'claude', dir })));
+  assert.deepEqual(results.map((r) => r.blocked), [true, false]);
+  assert.equal(callCount() - before, 2);
+});
+
 test('the CLI and sign-in rows are cached for 60 s; the trust row is always fresh', async () => {
   fresh(); process.env.MODE = 'ok';
   const dir = freshDir();
@@ -248,12 +275,14 @@ const projects = path.join(root, 'projects');
 fs.mkdirSync(projects, { recursive: true });
 
 const servers = [];
-async function startServer() {
+async function startServer(mode = 'ok') {
   const port = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
   const child = spawn(process.execPath, [path.resolve(here, '../src/server.mjs')], {
     cwd: path.resolve(here, '..'),
     env: {
-      ...process.env, HOME: home, CODEX_HOME: codexHomeDir, LYNCEUS_PORT: String(port),
+      ...process.env, MODE: mode, HOME: home, CODEX_HOME: codexHomeDir, LYNCEUS_PORT: String(port),
+      LYNCEUS_PLUGIN_STAGING: path.join(root, 'staging'), LYNCEUS_PLUGIN_MANAGED: path.join(root, 'managed'),
+      LYNCEUS_USAGE_DIR: path.join(root, 'usage'),
       LYNCEUS_VAULT: path.dirname(vault), LYNCEUS_DATA: path.join(root, `data-${port}`),
       LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_PROJECTS: projects,
       LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(codexHomeDir, 'sessions'),
@@ -317,7 +346,7 @@ test('POST /api/preflight answers the same shape as preflightFor, for a real fol
 // ---- launch() refuses a confirmed error, and lets a warning through (POST /api/start) -----------------------
 
 test('POST /api/start is blocked with the readiness message when a row fails, and no session starts', async () => {
-  const s = await startServer();
+  const s = await startServer('cli-fail');
   const dir = path.join(projects, 'blocked'); fs.mkdirSync(dir, { recursive: true });
   const res = await s.post('/api/start', { provider: 'claude', cwd: dir, prompt: 'hello' });
   assert.equal(res.status, 400);
@@ -327,7 +356,7 @@ test('POST /api/start is blocked with the readiness message when a row fails, an
 });
 
 test('dryRun runs no readiness check at all, even with a broken CLI', async () => {
-  const s = await startServer();
+  const s = await startServer('cli-fail');
   const dir = path.join(projects, 'dry'); fs.mkdirSync(dir, { recursive: true });
   const res = await s.post('/api/start', { provider: 'claude', cwd: dir, prompt: 'hello', dryRun: true });
   assert.equal(res.status, 200);
@@ -357,6 +386,7 @@ test('a fail row pauses a queue run instead of starting a session', async (t) =>
   const env = {
     ...process.env, HOME: home, CODEX_HOME: codexHomeDir,
     LYNCEUS_CONFIG_LOCAL: path.join(qroot, 'none.json'),
+    LYNCEUS_PLUGIN_STAGING: path.join(qroot, 'staging'), LYNCEUS_PLUGIN_MANAGED: path.join(qroot, 'managed'),
     LYNCEUS_VAULT: vault2, LYNCEUS_PROJECTS: path.join(qroot, 'projects'), LYNCEUS_DATA: path.join(qroot, 'data'),
     LYNCEUS_PLUGINS: path.join(qroot, 'no-plugins'), LYNCEUS_SESSIONS: path.join(qroot, 'sessions'),
     LYNCEUS_CODEX_SESSIONS: path.join(qroot, 'codex/sessions'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(qroot, 'codex/archived_sessions'),
