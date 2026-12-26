@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
+import { guideLaunch } from './rules.mjs';
 import { tasksOf, scanVault, scanQueue, scanTaskLines, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
 import { profileOf, profileNow, profileLabel, branchName } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
@@ -674,6 +675,7 @@ export function openPath({ path: p, how }) {
 const launching = new Set();
 
 export async function startSession(opts, callbacks = {}) {
+  if (opts.kind === 'guide' || Object.hasOwn(opts, 'guide')) opts = await guideLaunch(opts);
   const identity = JSON.stringify([opts.key, opts.item]);
   if (opts.dryRun || !opts.item) return launch(opts, callbacks);
   if (launching.has(identity)) throw new Error('This item is already starting.');

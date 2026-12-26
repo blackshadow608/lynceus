@@ -18,7 +18,7 @@ import { launchPrompt, swapFolder } from '../public/swapbase.js';
 import { startRun } from '../public/provider.js';
 import { Refusal, fit, asButton, keyOf, oneLine, meterText } from './mcp-tools.mjs';
 
-// The MCP tools that act: `do`, `feature_new`, `job`. Each runs what the page button of the same step runs, with the
+// The MCP tools that act on features, jobs and repository guides. Each runs what the page button of the same step runs, with the
 // folder, prompt, item, claim, model and effort of the step list (`src/steps.mjs`) and the refusals of that button.
 // No new way to start a session: `startSession`, `queueOp`, `worktreeOp`, `readPrComments`, `actOnNote`. Docs: docs/mcp.md.
 
@@ -110,6 +110,19 @@ async function startForm(f, st, args) {
   ].join('\n');
 }
 
+function checkUsage(step, provider) {
+  if (provider === 'claude') {
+    const spent = limitSpent();
+    if (spent) throw new Refusal(`${step} starts a session, and a usage limit is spent: ${spent}. A new session would use paid usage credits. Wait until it resets, or ask the user (the page starts it with a warning).`);
+  }
+}
+
+export async function startGuide(guide, { repo, provider }) {
+  checkUsage(`guide_${guide}`, provider);
+  const started = await asButton(() => startSession({ kind: 'guide', guide, repo, provider }));
+  return `Started the ${guide} guide for ${repo}.\n- session: ${started.sessionId} (${provider})\n- folder: ${started.cwd}\nOpen it in Sessions.`;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // "Run all" / "Run the next item" of the Queue page: the queue starts its first session itself, after its checks and the
@@ -158,10 +171,7 @@ export async function doStep(args) {
   // The MCP-only usage rule: a driver cannot see the page's warning, so it never starts a session on paid credits.
   // The meters are Claude meters, so only a Claude session is refused (a step with no form of its own is the queue's,
   // which is Claude too). Codex and an external executor have their own accounts and are not counted here.
-  if (SESSION_STEPS.includes(step) && (st.provider || 'claude') === 'claude') {
-    const spent = limitSpent();
-    if (spent) throw new Refusal(`${step} starts a session, and a usage limit is spent: ${spent}. A new session would use paid usage credits. Wait until it resets, or ask the user (the page starts it with a warning).`);
-  }
+  if (SESSION_STEPS.includes(step)) checkUsage(step, st.provider || 'claude');
   switch (step) {
     case 'build': {
       const count = intOf(args.count, 'count') ?? st.count;

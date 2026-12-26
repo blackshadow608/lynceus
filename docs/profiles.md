@@ -41,7 +41,7 @@ Example: the profile of this repo.
 base = "main"                     # no remote: the branch the main checkout is on
 
 [checks]
-# source: CLAUDE.md:96 "`node --check` passes on every changed file, `npm test` passes"
+# source: CLAUDE.md:101 "`node --check` passes on every changed file, `npm test` passes"
 run = [
   "{ git diff --name-only --diff-filter=d \"$(git merge-base main HEAD)\" -- '*.mjs' '*.js'; git ls-files --others --exclude-standard -- '*.mjs' '*.js'; } | xargs -n1 node --check",
   "npm test",

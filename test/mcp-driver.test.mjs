@@ -130,11 +130,11 @@ after(async () => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-test('initialize and tools/list over POST /mcp: 23 tools', async () => {
+test('initialize and tools/list over POST /mcp: 25 tools', async () => {
   const init = (await call({ jsonrpc: '2.0', id: nextId++, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } })).result;
   assert.equal(init.serverInfo.name, 'lynceus');
   const { tools } = (await call({ jsonrpc: '2.0', id: nextId++, method: 'tools/list' })).result;
-  assert.equal(tools.length, 23, tools.map((t) => t.name).join(', '));
+  assert.equal(tools.length, 25, tools.map((t) => t.name).join(', '));
 });
 
 test('build handoff requires ordered launches and successful gates with either wait timing', () => {

@@ -67,7 +67,13 @@ test('every prompt of workflow.json points to the rules, except the two merge ru
     if (PROMPT_PARTS.includes(k)) assert.doesNotMatch(v, /Workflow/, k);
     else assert.equal(pointsTo(v), true, `prompt ${k} does not point to Workflow/README.md`);
   }
-  for (const k of ['ticket', 'task', 'fix', 'fixAll', 'research', 'researched', 'review', 'plan', 'ticketReview']) assert.match(workflow().prompts[k], README, k);
+  for (const k of ['guide', 'ticket', 'task', 'fix', 'fixAll', 'research', 'researched', 'review', 'plan', 'ticketReview']) assert.match(workflow().prompts[k], README, k);
+});
+
+test('the shared guide prompt takes only the guide, repository, folder and workflow pointer', () => {
+  const { guide } = workflow().prompts;
+  assert.match(guide, /\{vault\}\/Workflow\/README\.md/);
+  assert.deepEqual([...guide.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), ['folder', 'guide', 'repo', 'vault']);
 });
 
 test('every prompt but plan and the parts says the Lynceus MCP tools that act are not for this session; plan names next, tickets and rule', () => {
@@ -77,7 +83,7 @@ test('every prompt but plan and the parts says the Lynceus MCP tools that act ar
       continue;
     }
     assert.equal(sayNoActTools(v), true, `prompt ${k} does not say the MCP tools that act are not for this session`);
-    for (const t of ['do', 'feature_new', 'job', 'wait', 'queue_op', 'agent_reply', 'agent_stop']) assert.ok(v.includes(`\`${t}\``), `${k} does not name ${t}`);
+    for (const t of ['do', 'feature_new', 'job', 'guide_setup', 'guide_retrospective', 'wait', 'queue_op', 'agent_reply', 'agent_stop']) assert.ok(v.includes(`\`${t}\``), `${k} does not name ${t}`);
   }
   const plan = workflow().prompts.plan;
   for (const t of ['next', 'tickets', 'rule']) assert.ok(plan.includes(`\`${t}\``), `plan does not name ${t}`);

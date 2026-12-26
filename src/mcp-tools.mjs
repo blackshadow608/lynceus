@@ -14,10 +14,10 @@ import { briefText } from './brief.mjs';
 import { ticketsText, resolveKey } from './tickets.mjs';
 import { scanVault } from './vault.mjs';
 import { featureWithSteps, STEPS } from './steps.mjs';
-import { ruleFiles, ruleLookup, ruleIndex } from './rules.mjs';
+import { GUIDES, ruleFiles, ruleLookup, ruleIndex } from './rules.mjs';
 import { actOnNote } from './actnote.mjs';
 import { Conflict, actNames } from './write.mjs';
-import { doStep, featureNew, job, JOBS } from './mcp-act.mjs';
+import { doStep, featureNew, job, JOBS, startGuide } from './mcp-act.mjs';
 import { queueOpTool, agentReply, agentStop, waitFor, pauseAdvice, QUEUE_OPS, WAIT_MAX_S } from './mcp-supervise.mjs';
 
 // The tools of the MCP endpoint (`src/mcp.mjs` is the protocol). One list holds each tool: name, description, input
@@ -666,6 +666,16 @@ export const TOOLS = [
     }, required: ['name'] },
     handler: (args) => job(args),
   },
+  ...GUIDES.map((guide) => ({
+    name: `guide_${guide}`,
+    description: `Use when the user asks to start the ${guide} guide for one repository from Rules. Choose the provider explicitly. Answers with the session ID, provider and folder. Follow it in Sessions.`,
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    inputSchema: { type: 'object', properties: {
+      repo: { type: 'string', description: 'Exact repository name from Repo profiles on Rules, e.g. webshop.' },
+      provider: { type: 'string', enum: ['claude', 'codex'], description: 'The provider chosen for this session, claude or codex.' },
+    }, required: ['repo', 'provider'] },
+    handler: (args) => startGuide(guide, args),
+  })),
   {
     name: 'wait',
     description: `Hold the call until something changes for a feature: a queue item ended, the queue paused or ended, an agent waits for an answer, an item is done or blocked, the stage moved. Answers what changed and the call to make next, or "Nothing changed" after ${WAIT_MAX_S} seconds (or "seconds", lower only). Use it after "do" or "queue_op" instead of asking again and again. Call it again after a "Nothing changed". After a change, call "next".`,
@@ -728,6 +738,7 @@ export const INSTRUCTIONS = [
   'Write a note (one exact-line edit each; copy `file` and `line` from "tasks"; each answers the new raw line):',
   '"task_add", "task_set" (state, block, week, priority, due, owner, a sub-line), "task_move", "ticket_status" (needs `expect`, the status you read), "decision_add", "comment_drop", "research_answer", "note_act" (any other page edit; not close, nor a Closed or Stage line). A changed or doubled line, a refused note (Workflow/ …) and a task an agent works on are refused and nothing is written: read the line again with "tasks", then call again.',
   '',
+  'To start a repository guide from Rules, use "guide_setup" or "guide_retrospective" with `repo` and the user’s explicit `provider` (claude or codex).',
   'Driver loop (you take one feature through its stages):',
   '1. "next <key>". 2. "do <key> <step>" for a step it offers (start a session, run the queue, make or remove a worktree, close). 3. "wait <key>": waits for item end, queue pause, agent input or stage change, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh, codex_estimate or health.',
   'Do by yourself:',
@@ -740,7 +751,7 @@ export const INSTRUCTIONS = [
   '- When a usage limit is spent: "do" and resume are refused, with the reset time. Wait for the user.',
   '- When the plan has no answer for a waiting agent.',
   '',
-  'A session that Lynceus started for an item (build, review, fix, deliver and so on) does not call "do", "feature_new", "job", "wait", "queue_op", "agent_reply" or "agent_stop". It may read, and write its own notes.',
+  'A session that Lynceus started for an item or guide does not call "do", "feature_new", "job", "guide_setup", "guide_retrospective", "wait", "queue_op", "agent_reply" or "agent_stop". It may read, and write its own notes.',
   '',
   'A tool that fails answers with the reason in plain words and does nothing. An answer is cut under 40,000 characters; a cut list says how to narrow it.',
 ].join('\n');

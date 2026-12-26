@@ -110,7 +110,7 @@ test('instructions: under 4,096 characters, every tool named in double quotes ex
   assert.match(text, /Before step close, and before any merge/);
   assert.match(text, /usage limit is spent/);
   assert.match(text, /plan has no answer/);
-  assert.match(text, /does not call "do", "feature_new", "job", "wait", "queue_op", "agent_reply" or "agent_stop"/);
+  assert.match(text, /does not call "do", "feature_new", "job", "guide_setup", "guide_retrospective", "wait", "queue_op", "agent_reply" or "agent_stop"/);
   // The jobs the instructions name are the jobs "job" runs.
   const jobs = /"job" runs ([a-z_, ]+?) or ([a-z_]+)\./.exec(text);
   assert.ok(jobs, 'the instructions name the jobs of "job"');
@@ -129,10 +129,10 @@ test('notifications get 202 with no body; ping answers {}', async () => {
 
 const READ = ['features', 'feature', 'tickets', 'next', 'tasks', 'agents', 'rule', 'evidence'];
 const WRITES = ['task_add', 'task_set', 'task_move', 'ticket_status', 'decision_add', 'comment_drop', 'research_answer', 'note_act'];
-const ACTS = ['do', 'feature_new', 'job'];
+const ACTS = ['do', 'feature_new', 'job', 'guide_setup', 'guide_retrospective'];
 const SUPERVISE = ['wait', 'queue_op', 'agent_reply', 'agent_stop'];
 
-test('tools/list: eight read tools, eight note-write tools, three that act and four that supervise (wait reads only), each with a description and an input schema that names every field', async () => {
+test('tools/list: eight read tools, eight note-write tools, five that act and four that supervise (wait reads only), each with a description and an input schema that names every field', async () => {
   const { tools } = (await rpc('tools/list')).json.result;
   assert.deepEqual(tools.map((t) => t.name), [...READ, ...WRITES, ...ACTS, ...SUPERVISE]);
   for (const t of tools) {

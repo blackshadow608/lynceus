@@ -14,6 +14,8 @@ Header percentages show remaining capacity. Click a provider to inspect window r
 
 ## What it does
 
+- **Repository guides.** On [Rules](rules-page.md#workflow-guides), explicitly select Codex to start a guide with the normal app-server adapter. The MCP guide tools require `provider: "codex"` for the same choice. A guide has no ticket or automatic provider.
+
 - **Start:** a ticket with a `**Provider:** codex` line (read in `src/vault.mjs`, `note.provider`) is started with Codex. `launch()` in `src/model.mjs` accepts the provider `claude` (default) or `codex`; any other value is refused.
 - **Mixed queues.** Set `**Provider:** codex` on a ticket, then check its model and effort on Queue. Choose **Answer the agent** on the running item for a pending request. Only the original connection can accept an answer. After a restart, the queue checks the original turn’s result before moving on. See [queue recovery](data-and-queue-runs.md). External executors remain manual and unknown providers are blocked.
 - **Start form:** `startForm` in `public/app.js` shows "Start a Codex session". The ticket form lets you choose Claude Code or Codex for one manual launch. Switching keeps separate prompt, extra instructions, model and effort drafts until the form closes. It leaves the ticket and queue unchanged. Empty model and effort use Codex settings; no skills list, no usage warning. The command preview is `codex --model <m> -c model_reasoning_effort="<e>" -- <prompt>`.

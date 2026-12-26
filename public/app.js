@@ -1374,10 +1374,38 @@ const ruleLinks = (text) => text.replace(/\[\[(\d\d [^\]|/]+|README)(\|[^\]]+)?\
 // Each repo's profile (Workflow P21), read by the workflow loader: the worktree and the queue's checks follow it.
 function profilesSection(p) {
   if (!p) return '';
-  const row = (r) => `<div class="row"><b>${esc(r.repo)}</b><span class="txt one mono">${esc(r.reading ? 'profile: reading…' : r.error || r.source || 'no profile: defaults')}</span>${r.warnings ? `<span class="meta">${r.warnings} warning${r.warnings > 1 ? 's' : ''}</span>` : ''}<span class="badge ${r.error ? 'b-failed' : r.source ? 'b-done' : 'b-todo'} fixed">${r.reading ? 'reading' : r.error ? 'failed' : r.source ? 'profile' : 'defaults'}</span></div>`;
+  const row = (r) => `<div class="row bar">
+    <div class="txt wrap" style="flex-basis:220px"><b>${esc(r.repo)}</b>
+      <div class="meta mono">${esc(r.reading ? 'profile: reading…' : r.error || r.source || 'no profile: defaults')}</div></div>
+    ${r.warnings ? `<span class="meta">${r.warnings} warning${r.warnings > 1 ? 's' : ''}</span>` : ''}
+    <span class="badge ${r.error ? 'b-failed' : r.source ? 'b-done' : 'b-todo'} fixed">${r.reading ? 'reading' : r.error ? 'failed' : r.source ? 'profile' : 'defaults'}</span>
+    <div class="bar">${r.guides.map((g) => `<button type="button" class="btn small" data-guide="${esc(g.guide)}" data-repo="${esc(r.repo)}" aria-label="${esc(g.item)} for ${esc(r.repo)}">${esc(g.item)} ›</button>`).join('')}</div>
+  </div>`;
   return `<section>${head('Repo profiles', p.repos.length, '<span class="meta">Read-only. A repo\'s own <code>docs/agents/delivery.toml</code>, else <code>&lt;repo&gt;.toml</code> in the profiles folder.</span>')}
     <p class="meta">"Make worktree", "New feature" and the queue's check after each item follow the profile. No profile: <code>worktreeSetup</code> in <code>config.local.json</code> and <code>checks</code> in <code>workflow.json</code>.${p.dir ? ` Profiles folder: <code>${esc(p.dir)}</code>.` : ''}</p>
     ${p.repos.length ? `<div class="card">${p.repos.map(row).join('')}</div>` : '<p class="meta">No git repo under the projects folder.</p>'}</section>`;
+}
+
+function openGuide({ repo, guide }) {
+  const form = current.data.profiles.repos.find((r) => r.repo === repo).guides.find((g) => g.guide === guide);
+  current.start = { ...form, provider: '' };
+  showDrawer(form.item, '', `<div class="form" style="grid-template-columns:minmax(0,1fr)">
+    <div style="overflow-wrap:anywhere"><div class="label">Folder for ${esc(repo)}</div><code>${esc(form.cwd)}</code></div>
+    <div><label class="label" for="start-prompt">Prompt</label><textarea id="start-prompt" rows="10" readonly>${esc(form.prompt)}</textarea></div>
+    <div><label class="label" for="start-provider">Provider for this session</label>
+      <select id="start-provider" required autocomplete="off"><option value="">Choose a provider</option><option value="claude">Claude</option><option value="codex">Codex</option></select></div>
+    <div id="guide-warning" hidden>${usageWarn()}</div>
+    <div class="bar"><button type="button" class="btn primary" data-go="start" disabled>▶ Start in the background</button>
+      <button type="button" class="btn" data-copy="1" disabled>Copy as a terminal command</button>
+      <button type="button" class="btn" data-copy="prompt">Copy prompt</button>
+      <button type="button" class="btn" id="drawer-close2">Cancel</button></div>
+  </div>`);
+  const select = document.getElementById('start-provider');
+  select.onchange = () => {
+    current.start.provider = select.value;
+    document.getElementById('guide-warning').hidden = select.value !== 'claude';
+    for (const button of drawer.querySelectorAll('[data-go], [data-copy="1"]')) button.disabled = !select.value;
+  };
 }
 
 function rulesView(d) {
@@ -2430,13 +2458,22 @@ async function goStart() {
   // `claude --bg` needs a few seconds: without this a second click started a second session.
   btn.disabled = true;
   btn.textContent = 'Starting… (a few seconds)';
-  keepExtra(current.start.key, current.start.kind, current.start.provider, (document.getElementById('start-extra')?.value || '').trim());
+  const guide = current.start.kind === 'guide';
+  if (guide) document.getElementById('start-provider').disabled = true;
+  else keepExtra(current.start.key, current.start.kind, current.start.provider, (document.getElementById('start-extra')?.value || '').trim());
   // `agent` is the chosen agent's own entry, for the form and the command preview only: the server reads the
   // provider's id, which travels in `provider`.
   const { deliver: _deliver, agent: _agent, ...started } = current.start;
-  const body = { ...started, cwd: val('start-dir'), name: val('start-name'), prompt: fullPrompt(), model: val('start-model'), effort: val('start-effort') };
+  const body = guide ? started : { ...started, cwd: val('start-dir'), name: val('start-name'), prompt: fullPrompt(), model: val('start-model'), effort: val('start-effort') };
   let out;
-  try { out = await post('/api/start', body); } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '▶ Start in the background'; return; }
+  try { out = await post('/api/start', body); } catch (e) {
+    toast(e.message, true);
+    if (guide && btn.isConnected) document.getElementById('start-provider').disabled = false;
+    btn.disabled = false;
+    btn.textContent = '▶ Start in the background';
+    return;
+  }
+  if (guide && (!btn.isConnected || drawer.hidden)) { toast('Session started'); return; }
   document.getElementById('drawer-body').innerHTML = `<div class="card pad blue"><div class="label">Started</div>
     <p>The session runs in the background in <code>${esc(out.cwd)}</code>, on ${out.model ? `<b>${esc(out.model)}</b>` : 'your model setting'}, effort ${out.effort ? `<b>${esc(out.effort)}</b>` : 'from your setting'}.</p>
     ${isClaude(out.sessionId) ? `<p>To talk to it, in a terminal: <code>claude attach ${esc(out.sessionId)}</code> or <code>claude agents</code>.</p>`
@@ -2445,6 +2482,10 @@ async function goStart() {
     ${isClaude(out.sessionId) || isCodex(out.sessionId) ? `<div class="bar"><a class="btn primary" href="#/s/${out.sessionId}">Open its page ›</a>${herdrButton(out.sessionId)}</div>
     <p class="meta">Its page works once the session has written its first lines (a few seconds). This page refreshes by itself.</p>` : ''}</div>`;
   toast('Session started');
+  if (guide) {
+    drawer.querySelector('a[href^="#/s/"]').focus();
+    return;
+  }
   setTimeout(() => { current.text = null; load(false).catch(() => {}); }, 4000);
 }
 
@@ -2569,8 +2610,8 @@ document.addEventListener('click', (e) => {
       }, () => toast('Could not copy.', true));
       return;
     }
-    const dir = document.getElementById('start-dir').value, prompt = fullPrompt();
-    const model = document.getElementById('start-model').value, effort = document.getElementById('start-effort').value;
+    const dir = current.start.cwd ?? document.getElementById('start-dir').value, prompt = fullPrompt();
+    const model = document.getElementById('start-model')?.value, effort = document.getElementById('start-effort')?.value;
     const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
     const codex = current.start.provider === 'codex';
     const x = current.start.agent;
@@ -2585,6 +2626,7 @@ document.addEventListener('click', (e) => {
     if (el.dataset.estimate === 'preview') estimatePreview(current.data);
     else if (el.dataset.estimate === 'batch') batchEstimate(el);
   }
+  else if ((el = hit('[data-guide]'))) openGuide(el.dataset);
   else if ((el = hit('[data-go]'))) goStart();
   else if ((el = hit('[data-start]'))) openStart(el.dataset.start, el.dataset);
   else if ((el = hit('[data-open]'))) post('/api/open', { path: el.dataset.open, how: el.dataset.how }).then(() => toast(el.dataset.how === 'reveal' ? 'Shown in the file manager' : `Opened in ${editorName()}`), (err) => toast(err.message, true));

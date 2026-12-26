@@ -161,14 +161,15 @@ test('a code round: both fix prompts are consistent with main plus the MCP rule 
   const oldName = ['agent', 'ui'].join('-');
   const main = JSON.parse(execFileSync('git', ['show', `${ref}:workflow.json`], { cwd: repoDir, encoding: 'utf8' }).replaceAll(`The ${oldName} MCP`, 'The Lynceus MCP')).prompts;
   const vars = { profile: path.join(profiles, 'app.json'), worktree: TREE_RULE, vault, push: 'Do not push.', ticketsRule: '' };
-  // The one change since main (ticket 07 of mcp-server): a bullet right under the Workflow bullet. Once main has it, nothing is added.
+  // Account for the two guide actions in the existing worker restriction until main includes them.
   const noAct = (tpl) => {
     const line = workflow().prompts.fix.match(/^- The Lynceus MCP tools that act .* are not for this session.*$/m)?.[0];
     assert.ok(line, 'the fix prompt has the MCP line');
     const evidence = workflow().prompts.fix.match(/\n\nValidation evidence: [^\n]+$/)?.[0];
     assert.match(evidence, /"check".*"revision".*full-suite/);
     if (!tpl.includes(evidence)) tpl += evidence;
-    if (tpl.includes(line)) return tpl; // main has it after the merge
+    tpl = tpl.replace('`job`, `wait`', '`job`, `guide_setup`, `guide_retrospective`, `wait`');
+    if (tpl.includes(line)) return tpl;
     return tpl.replace(/^(- Workflow rules: .*)$/m, `$1\n${line}`);
   };
   const commit = (name) => fillTpl(workflow().prompts[name], { push: vars.push });

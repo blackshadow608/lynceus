@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fillPrompt } from '../public/swapbase.js';
 import { config, ROOT, workflow } from './config.mjs';
 import { profileOf, profileLabel, profilesDir } from './profile.mjs';
 import { gitRepos, homeShort } from './worktree.mjs';
@@ -97,12 +100,47 @@ function entryPoints() {
   return out;
 }
 
+// Guides belong to a checkout, outside the feature step list. Only these two files can be selected.
+export const GUIDES = ['setup', 'retrospective'];
+const execFileAsync = promisify(execFile);
+
+function guideForm(guide, repo, cwd, template) {
+  const item = guide === 'setup' ? 'Setup guide' : 'Retrospective guide';
+  const file = path.join(ROOT, 'docs', 'guides', `workflow-${guide}.md`);
+  const prompt = fillPrompt(template, { guide: file, repo, folder: cwd, vault: config.vault });
+  return { kind: 'guide', guide, repo, cwd, item, prompt };
+}
+
+// Rebuild the form at start, before the generic launcher can infer a provider or accept a custom prompt.
+export async function guideLaunch(request) {
+  const { guide, repo, provider } = request;
+  if (!GUIDES.includes(guide)) throw new Error('Choose a workflow guide.');
+  if (!['claude', 'codex'].includes(provider)) throw new Error('Choose a provider for the guide (claude or codex).');
+  const invalid = 'Choose a Git repository from Repo profiles on the Rules page.';
+  if (!gitRepos().includes(repo)) throw new Error(invalid);
+  const cwd = path.join(config.projectsDir, repo);
+  // The list checks for a .git directory. Check the actual root too, even for an empty or stale .git.
+  const root = await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd, timeout: 5000 }).catch(() => null);
+  if (!root || root.stdout.trimEnd() !== path.join(fs.realpathSync(config.projectsDir), repo)) throw new Error(invalid);
+  const form = guideForm(guide, repo, cwd, workflow().prompts.guide);
+  if (!config.vault || !form.prompt) throw new Error('Set up the vault and guide prompt before starting a guide.');
+  const key = `repo:${repo}`;
+  for (const [field, value] of Object.entries({ ...form, key })) {
+    if (Object.hasOwn(request, field) && request[field] !== value) throw new Error('The guide form changed. Reload Rules and try again.');
+  }
+  return { ...form, key, provider, name: `${repo}: ${form.item}`, dryRun: request.dryRun };
+}
+
 // The repo profile of every main checkout under the projects folder (Workflow P21), read through the loader.
 export function profilesList(projects = config.projectsDir) {
   const dir = profilesDir();
+  const template = workflow().prompts.guide;
   return {
     dir: dir ? homeShort(dir) : null,
-    repos: gitRepos(projects).map((repo) => ({ repo, ...profileLabel(profileOf(path.join(projects, repo)), homeShort) })),
+    repos: gitRepos(projects).map((repo) => {
+      const cwd = path.join(projects, repo);
+      return { repo, ...profileLabel(profileOf(cwd), homeShort), guides: GUIDES.map((g) => guideForm(g, repo, cwd, template)) };
+    }),
   };
 }
 
