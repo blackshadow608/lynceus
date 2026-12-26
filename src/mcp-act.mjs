@@ -169,7 +169,7 @@ export async function doStep(args) {
     }
     case 'fix_all': return startQueue(f, st, 1);
     case 'worktree_make': {
-      const out = await asButton(() => worktreeOp({ op: 'make', key, repo: st.repo }, { users: folderUsers }));
+      const out = await asButton(() => worktreeOp({ op: 'make', key, repo: st.repo, base: args.base }, { users: folderUsers }));
       return [
         `Made the worktree of ${key} in ${out.repo}: ${out.folder}, branch ${out.branch} (from ${out.base}). The home note has its line under "## Worktrees".`,
         ...(out.fetchError ? [`- ${out.fetchError}`] : []),
@@ -205,8 +205,8 @@ export async function doStep(args) {
 }
 
 // `feature_new`: "Create the feature" of "New feature": the note, then the worktree when the repo has a git folder.
-export async function featureNew({ repo, title, problem, goal }) {
-  const out = await asButton(() => newFeatureOp({ repo, title, problem, goal }));
+export async function featureNew({ repo, title, problem, goal, base }) {
+  const out = await asButton(() => newFeatureOp({ repo, title, problem, goal, base }));
   return [
     `Made the feature ${out.key}: ${out.file}.`,
     out.worktree ? `- worktree: ${out.worktree.folder}, branch ${out.worktree.branch}${out.worktree.setup && !out.worktree.setup.ok ? ` (setup FAILED: ${out.worktree.setup.cmd})` : ''}`

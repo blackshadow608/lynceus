@@ -17,7 +17,7 @@ Object.assign(process.env, {
   LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_PLUGINS: path.join(root, 'plugins'),
   LYNCEUS_PLUGIN_STAGING: path.join(root, 'staging'), LYNCEUS_PLUGIN_MANAGED: path.join(root, 'managed'),
 });
-const { basePreview, worktreeOp } = await import('../src/worktree.mjs');
+const { basePreview, worktreeOp, newFeatureOp } = await import('../src/worktree.mjs');
 
 function checkout(repo, branch = 'main') {
   const cwd = path.join(projects, repo);
@@ -134,4 +134,87 @@ test('preview refuses unlisted repos and paths outside projects before looking u
     await assert.rejects(worktreeOp({ op: 'preview', repo }), /Choose a git repo/);
   }
   await assert.rejects(worktreeOp({ op: 'unknown' }), /Unknown worktree action/);
+});
+
+const choose = /Choose the branch to start from\. Reload the panel\./;
+const note = (repo, slug) => path.join(process.env.LYNCEUS_VAULT, 'Plans', repo, slug + '.md');
+
+test('both clicks validate a fresh offer before writing anything and use the exact chosen branch', async () => {
+  const repo = 'choose', git = checkout(repo);
+  const file = note(repo, 'existing');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const original = '# Existing\n\n**Kind:** feature\n';
+  fs.writeFileSync(file, original);
+  const key = 'choose/existing';
+  assert.deepEqual(await worktreeOp({ op: 'preview', key, slug: 'existing' }), equal);
+  git('checkout', '-qb', 'side');
+  git('commit', '-q', '--allow-empty', '-m', 'Side change');
+  git('tag', 'main'); // A short ref would resolve to the tag instead of the default branch.
+  const refs = git('show-ref');
+  const make = (base) => worktreeOp({ op: 'make', key, base });
+  const create = (base) => newFeatureOp({ repo: ' choose ', title: 'New One', base });
+  for (const run of [make, create]) {
+    await assert.rejects(run(), choose);
+    for (const bad of [null, '', 'HEAD', 'refs/heads/main', ['main']]) await assert.rejects(run(bad), /not offered/);
+  }
+  assert.equal(git('show-ref'), refs);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.equal(fs.existsSync(note(repo, 'new-one')), false);
+  for (const slug of ['existing', 'new-one']) assert.equal(fs.existsSync(path.join(projects, repo + '-' + slug)), false);
+  const existing = await make('main');
+  assert.equal(git('rev-parse', existing.branch), git('rev-parse', 'refs/heads/main'));
+  const made = await create('side');
+  assert.equal(git('rev-parse', made.worktree.branch), git('rev-parse', 'side'));
+  assert.equal(git('branch', '--show-current'), 'side');
+});
+
+test('zero ahead with different tips still needs a base on the wire, and a remote choice never fetches', async () => {
+  const repo = 'behind', git = checkout(repo);
+  git('remote', 'add', 'origin', path.join(root, 'offline'));
+  git('branch', 'older');
+  git('commit', '-q', '--allow-empty', '-m', 'New default');
+  git('update-ref', 'refs/remotes/origin/trunk', 'HEAD');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+  git('checkout', '-q', 'older');
+  await assert.rejects(newFeatureOp({ repo, title: 'Next' }), choose);
+  const out = await newFeatureOp({ repo, title: 'Next', base: 'origin/trunk' });
+  assert.equal(out.worktree.fetchError, null);
+  assert.equal(git('rev-parse', out.worktree.branch), git('rev-parse', 'origin/trunk'));
+  assert.equal(git('branch', '--show-current'), 'older');
+});
+
+test('unknown comparison accepts only known names, and a profile must actually name a base', async () => {
+  const repo = 'unusual', git = checkout(repo, 'trunk');
+  fs.writeFileSync(path.join(profiles, repo + '.json'), JSON.stringify({ config: { git: { branch_prefix: 'dev' } } }));
+  const args = { repo, title: 'Next' };
+  await assert.rejects(newFeatureOp(args), choose);
+  await assert.rejects(newFeatureOp({ ...args, base: null }), /not offered/);
+  assert.equal(fs.existsSync(note(repo, 'next')), false);
+  assert.equal((await newFeatureOp({ ...args, base: 'trunk' })).worktree.base, 'trunk');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/lost');
+  await assert.rejects(newFeatureOp({ repo, title: 'Bad', base: 'origin/lost' }), /could not find/);
+  assert.equal(fs.existsSync(note(repo, 'bad')), false);
+  await assert.rejects(newFeatureOp({ repo: 'noteonly', title: 'Bad', base: 'main' }), /Choose a git repo/);
+  assert.equal(fs.existsSync(note('noteonly', 'bad')), false);
+});
+
+test('configured base needs no click, but a supplied name is still checked', async () => {
+  const repo = 'configured', git = checkout(repo);
+  git('branch', 'release');
+  git('commit', '-q', '--allow-empty', '-m', 'New default');
+  fs.writeFileSync(path.join(profiles, repo + '.json'), JSON.stringify({ config: { git: { base: 'release' } } }));
+  const args = { repo, title: 'Next' };
+  await assert.rejects(newFeatureOp({ ...args, base: 'HEAD' }), /not offered/);
+  const out = await newFeatureOp(args);
+  assert.equal(git('rev-parse', out.worktree.branch), git('rev-parse', 'release'));
+});
+
+test('a detached checkout can choose the default without attaching HEAD', async () => {
+  const repo = 'detached', git = checkout(repo);
+  git('checkout', '-q', '--detach');
+  const args = { repo, title: 'Detached choice' };
+  await assert.rejects(newFeatureOp(args), choose);
+  const out = await newFeatureOp({ ...args, base: 'main' });
+  assert.equal(out.worktree.base, 'main');
+  assert.equal(git('branch', '--show-current'), '');
 });

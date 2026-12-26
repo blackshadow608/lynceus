@@ -361,6 +361,9 @@ const NOTE_LINE_FIELDS = { file: { type: 'string', description: 'The note, as "t
 const NOTE_ACTIONS = () => actNames().filter((n) => n !== 'close');
 const WRITE = { readOnlyHint: false, destructiveHint: false };
 
+const BASE = { type: 'string', description: 'Worktree starting branch. Use the exact checkout or default branch name the user chose.' };
+const BASE_RULE = 'Without git.base in the profile, ask the user for base when the checkout and default tips differ or cannot be compared.';
+
 export const TOOLS = [
   {
     name: 'features',
@@ -588,7 +591,7 @@ export const TOOLS = [
   },
   {
     name: 'do',
-    description: 'Use it to move a feature on. Runs one step of it: what its page button runs, with the folder, prompt, model and checks of that button. Only a step that "next" offers now runs; any other is refused with the reason. A step that starts a session is refused while a usage limit is spent. Ask the user before step close and before any merge. Answers what was started (session, folder, model, effort) and the next call, usually "wait". Not for a session that Lynceus started for an item.',
+    description: 'Use it to move a feature on. Runs one step of it: what its page button runs, with the folder, prompt, model and checks of that button. Only a step that "next" offers now runs; any other is refused with the reason. A step that starts a session is refused while a usage limit is spent. Ask the user before step close and before any merge. Answers what was started (session, folder, model, effort) and the next call, usually "wait". Not for a session that Lynceus started for an item. For worktree_make: ' + BASE_RULE,
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: { type: 'object', properties: {
       key: { type: 'string', description: 'Feature key from "features".' },
@@ -598,6 +601,7 @@ export const TOOLS = [
       round: { type: 'integer', description: 'fix_all: the review round (default: the first one the fix queue takes).' },
       cleanupBranch: { type: 'string', description: 'Verified release cleanup only: require this branch and the exact folder on close or worktree_remove.' },
       tasks: { type: 'string', description: 'close: what happens to the open tasks and tickets: cancel, delete or keep. Ask the user.' },
+      base: BASE,
       repo: { type: 'string', description: 'worktree_make, worktree_remove: the repo (default: the feature\'s own repo).' },
       folder: { type: 'string', description: 'A step that starts a session: another folder of its start form (default: the first one).' },
       extra: { type: 'string', description: 'A step that starts a session: text added at the end of the prompt, as "Add to the prompt" on the page.' },
@@ -606,9 +610,10 @@ export const TOOLS = [
   },
   {
     name: 'feature_new',
-    description: 'Make a new feature, as "New feature" on the page: the home note Plans/<repo>/<slug>.md, and its git worktree when the repo has a git folder. Use it when a new piece of work needs its own plan. Answers the key, the note, the worktree and the next call.',
+    description: 'Make a new feature, as "New feature" on the page: the home note Plans/<repo>/<slug>.md, and its git worktree when the repo has a git folder. Use it when a new piece of work needs its own plan. Answers the key, the note, the worktree and the next call. ' + BASE_RULE,
     annotations: { readOnlyHint: false, destructiveHint: false },
     inputSchema: { type: 'object', properties: {
+      base: BASE,
       repo: { type: 'string', description: 'The repo the feature belongs to: a folder name under the projects folder, e.g. webshop.' },
       title: { type: 'string', description: 'The name of the feature; the slug of the note and the branch comes from it.' },
       problem: { type: 'string', description: 'One line: the problem.' },

@@ -146,7 +146,8 @@ before(async () => {
       LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(root, 'codex-archived'),
       LYNCEUS_TODAY: '2026-12-09', LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: state, LYNCEUS_USAGE_DIR: usageDir,
       LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'), LYNCEUS_GH: path.join(here, 'stub-gh.mjs'), STUB_GH_STATE: ghState,
-      LYNCEUS_PLUGINS: plugins,
+      LYNCEUS_PLUGINS: plugins, LYNCEUS_PLUGIN_STAGING: path.join(root, 'staging'), LYNCEUS_PLUGIN_MANAGED: path.join(root, 'managed'),
+      LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), CODEX_HOME: path.join(root, 'codex'), LYNCEUS_CODEX: path.join(here, 'stub-codex.mjs'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -184,6 +185,10 @@ test('tools/list has do, feature_new and job; do takes the step arguments', asyn
   const d = tools.find((t) => t.name === 'do');
   assert.deepEqual(d.inputSchema.required, ['key', 'step']);
   for (const a of ['item', 'count', 'round', 'tasks', 'repo']) assert.ok(d.inputSchema.properties[a], a);
+  for (const t of [d, tools.find((t) => t.name === 'feature_new')]) {
+    assert.equal(t.inputSchema.properties.base.type, 'string');
+    assert.match(t.description, /ask the user for base/);
+  }
   assert.equal(d.annotations.readOnlyHint, false);
   assert.ok(tools.find((t) => t.name === 'feature_new') && tools.find((t) => t.name === 'job'));
 });
@@ -513,4 +518,26 @@ test('verified release cleanup follows one named worktree through real MCP and G
   assert.equal(git(app, 'branch', '--list', branch), '');
   assert.equal(fs.existsSync(dir), false);
   assert.ok(fs.existsSync(path.join(projects, 'app-one')));
+});
+
+test('worktree_make and feature_new require the same base choice as the page', async () => {
+  const repo = 'branches', dir = path.join(projects, repo);
+  fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'Default');
+  git(dir, 'checkout', '-qb', 'other');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'Other work');
+  put('Plans/branches/existing.md', home('Existing', 'Build'));
+  const make = { key: 'branches/existing', step: 'worktree_make' };
+  const create = { repo, title: 'New feature' };
+  for (const [tool, args] of [['do', make], ['feature_new', create]]) {
+    assert.match(await refused(tool, args), /Choose the branch to start from\. Reload the panel\./);
+    assert.match(await refused(tool, { ...args, base: 'HEAD' }), /not offered/);
+  }
+  assert.equal(fs.existsSync(path.join(vault, 'Plans/branches/new-feature.md')), false);
+  assert.match(await ok('do', { ...make, base: 'main' }), /from main/);
+  assert.match(await ok('feature_new', { ...create, base: 'other' }), /Made the feature branches\/new-feature/);
+  assert.equal(git(path.join(projects, 'branches-existing'), 'rev-parse', 'HEAD'), git(dir, 'rev-parse', 'main'));
+  assert.equal(git(path.join(projects, 'branches-new-feature'), 'rev-parse', 'HEAD'), git(dir, 'rev-parse', 'other'));
+  assert.equal(git(dir, 'branch', '--show-current'), 'other');
 });

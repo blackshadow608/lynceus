@@ -8,7 +8,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { config } from './config.mjs';
 import { scanVault } from './vault.mjs';
 import { PR_URL, prFactsNow, prMerged } from './stagegit.mjs';
-import { actInternal } from './write.mjs';
+import { actInternal, slugOf } from './write.mjs';
 import { profileOf, profileNow, treeSettings, profileLabel } from './profile.mjs';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -112,8 +112,8 @@ export function planOf({ projects = config.projectsDir, repo, slug }) {
   const t = treeSettings({ projects, repo, slug, profile: git ? profileOf(main) : NO_PROFILE });
   const { folder, branch } = t;
   const base = git ? plannedBase(t) : null;
+  // A detached checkout can still start from the recorded default after a choice.
   const why = !git ? `${homeShort(main)} has no git folder`
-    : !base ? `${homeShort(main)} is not on a branch`
     : fs.existsSync(folder) ? `the folder ${homeShort(folder)} already exists`
     : hasBranch(main, branch) ? `the branch ${branch} already exists in ${repo}` : null;
   return {
@@ -164,6 +164,28 @@ export async function basePreview({ projects = config.projectsDir, repo, slug = 
   return { ...preview, ahead: Number(count.out), subjects: log.out ? log.out.split('\n') : [], same: start.out === end.out };
 }
 
+// Re-read at the click, before either write. Keep the exact branch namespace from the
+// comparison: a tag with the same short name must not become the starting commit.
+async function checkedBase(repo, slug, base) {
+  const p = await basePreview({ repo, slug });
+  if (base === undefined) {
+    if (!p.same && p.from !== 'profile') throw new Error('Choose the branch to start from. Reload the panel.');
+    base = p.base;
+  }
+  if (!base || (base !== p.base && base !== p.defaultBranch)) {
+    throw new Error('That branch was not offered. Reload the panel.');
+  }
+  if (p.from === 'profile' && base === p.base) return { base, ref: base, fetch: true };
+  // The only local defaults are main and master. Git keeps the remotes/
+  // prefix on an ambiguous short remote name.
+  const remote = base !== p.base && base.includes('/');
+  const ref = remote ? `refs/remotes/${base.replace(/^remotes\//, '')}` : `refs/heads/${base}`;
+  if (p.why && !(await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], path.join(config.projectsDir, repo))).ok) {
+    throw new Error(`Git could not find ${base}. Reload the panel.`);
+  }
+  return { base, ref, fetch: false };
+}
+
 // The workflow helper's defaults (the author's workflow helper) for a profile
 // with no `[worktree] link` / `setup`: link `.claude`, `.envrc`, `.python-version` when the checkout has them
 // and git ignores them; run `direnv allow` for an `.envrc` and `uv sync --all-extras` for a `uv.lock`, when installed.
@@ -208,7 +230,7 @@ async function fetchBase(main, base) {
 // link, run the setup. Folder, branch, base, links and setup come from the repo's profile, else the old
 // defaults (`treeSettings`). `setup` (a command line) replaces the setup, for tests.
 // A failed link or setup keeps the worktree: the result says what failed.
-export async function makeTree({ projects = config.projectsDir, repo, slug, setup, setupMs = SETUP_MS }) {
+export async function makeTree({ projects = config.projectsDir, repo, slug, choice, setup, setupMs = SETUP_MS }) {
   if (!NAME.test(String(repo || ''))) throw new Error('Choose a repo: a folder name, letters, digits, dots and dashes only.');
   if (!NAME.test(String(slug || ''))) throw new Error('This feature has no slug a branch can be named after.');
   const main = path.join(projects, repo);
@@ -218,16 +240,11 @@ export async function makeTree({ projects = config.projectsDir, repo, slug, setu
   if (fs.existsSync(folder)) throw new Error(`The folder ${homeShort(folder)} already exists. Nothing was made.`);
   if (!(await git(['check-ref-format', '--branch', branch], main)).ok) throw new Error(`${branch} is no valid branch name (from the profile of ${repo}). Nothing was made.`);
   if ((await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], main)).ok) throw new Error(`The branch ${branch} already exists in ${repo}. Nothing was made.`);
-  let base = t.base, fetchError = null;
-  if (base) {
-    fetchError = await fetchBase(main, base);
-    if (!(await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], main)).ok) throw new Error(`The base ${base} (git.base in the profile of ${repo}) is not in ${homeShort(main)}. Nothing was made.`);
-  } else {
-    const head = await git(['symbolic-ref', '--short', '-q', 'HEAD'], main);
-    if (!head.ok || !head.out) throw new Error(`${homeShort(main)} is not on a branch. Check out a branch there first.`);
-    base = head.out;
-  }
-  const made = await git(['worktree', 'add', '-b', branch, folder, base], main);
+  const { base, ref = base, fetch = !!t.base } = choice ?? { base: plannedBase(t) };
+  if (!base) throw new Error(`${homeShort(main)} is not on a branch. Check out a branch there first.`);
+  const fetchError = fetch ? await fetchBase(main, base) : null;
+  if (!(await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], main)).ok) throw new Error(`The base ${base} is not in ${homeShort(main)}. Nothing was made.`);
+  const made = await git(['worktree', 'add', '-b', branch, folder, ref], main);
   if (!made.ok) throw new Error(`git worktree add failed: ${made.err.slice(0, 300)}`);
   // The profile's links: each entry the checkout has becomes a symlink to it; one git does not ignore
   // goes into `info/exclude`, so the new folder stays clean for the queue's start check.
@@ -375,12 +392,13 @@ async function prsMerged(f, repo, projects = config.projectsDir) {
 // `remove`: the worktree of a done or closed feature, then its line; the branch stays. Refused while
 // `users(dir)` (`folderUsers` of `src/queue.mjs`, passed in by the server, so this module does not load
 // the queue) names a queue run or a busy session in the folder.
-export async function worktreeOp({ op, key, repo, slug }, { users } = {}) {
-  if (op === 'preview') return basePreview({ repo, slug });
-  if (op !== 'make' && op !== 'remove') throw new Error('Unknown worktree action.');
+export async function worktreeOp({ op, key, repo, slug, base }, { users } = {}) {
+  if (op === 'preview' && key === undefined) return basePreview({ repo, slug });
+  if (!['preview', 'make', 'remove'].includes(op)) throw new Error('Unknown worktree action.');
   const f = scanVault().features.find((x) => x.key === key);
   if (!f) throw new Error('This feature is not in the vault any more.');
   if (f.kind !== 'feature' || !f.slug || !f.home) throw new Error('Only a feature gets its own worktree; a project works in the main checkout.');
+  if (op === 'preview') return basePreview({ repo: repo === undefined ? f.repo : repo, slug: f.slug });
   repo = String(repo || f.repo);
   if (op === 'remove') {
     if (!isOver(f)) throw new Error('Only a done or closed feature can have its worktree removed.');
@@ -398,12 +416,12 @@ export async function worktreeOp({ op, key, repo, slug }, { users } = {}) {
     return out;
   }
   if (f.worktrees.some((w) => w.repo === repo)) throw new Error(`This feature already has a worktree of ${repo}.`);
-  return addTree({ file: f.home, repo, slug: f.slug });
+  return addTree({ file: f.home, repo, slug: f.slug, choice: await checkedBase(repo, f.slug, base) });
 }
 
 // The worktree, then its line under `## Worktrees` in the home note `file`.
-async function addTree({ file, repo, slug }) {
-  const out = await makeTree({ repo, slug });
+async function addTree({ file, repo, slug, choice }) {
+  const out = await makeTree({ repo, slug, choice });
   try {
     actInternal({ action: 'worktree', file, repo, folder: homeShort(out.folder), branch: out.branch });
   } catch (e) {
@@ -436,11 +454,14 @@ export const newFeaturePlans = (projects = config.projectsDir) => Object.fromEnt
 // has a git folder, its worktree. A failed worktree keeps the note and is returned as `worktreeError`
 // (the feature page then offers "Make worktree"). A repo without git gets only the note.
 export async function newFeatureOp(body) {
-  const made = actInternal({ ...body, action: 'newFeature' });
+  const repo = String(body.repo || '').trim();
+  const choice = gitRepos().includes(repo) || body.base !== undefined
+    ? await checkedBase(repo, slugOf(body.title), body.base) : null;
+  const made = actInternal({ ...body, repo, action: 'newFeature' });
   const out = { key: made.key, file: made.file, worktree: null, worktreeError: null };
-  if (!gitRepos().includes(made.repo)) return out;
+  if (!choice) return out;
   try {
-    out.worktree = await addTree({ file: made.file, repo: made.repo, slug: made.slug });
+    out.worktree = await addTree({ file: made.file, repo, slug: made.slug, choice });
   } catch (e) {
     out.worktreeError = e.message;
   }

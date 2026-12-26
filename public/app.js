@@ -227,11 +227,34 @@ const boardViewPage = (b) => boardView(b, { addingFeature: current.addingFeature
 // What the click also does, said before the click: a repo with a git folder gets a worktree.
 const nfValue = (id) => document.getElementById(id)?.value.trim() || '';
 const nfRepo = () => nfValue('nf-repo') || nfValue('nf-repo-other');
-const nfRefresh = () => {
-  const p = document.getElementById('nf-wt'), w = document.getElementById('nf-warn');
-  if (p) p.innerHTML = newFeatureWorktreeLine(current.data, boardHelpers);
-  if (w) w.innerHTML = newFeatureWarnings(current.data, boardHelpers);
-};
+function nfLine(base) {
+  const b = current.data, repo = nfRepo(), plan = b.wtPlans?.[repo];
+  const data = base && plan ? { ...b, wtPlans: { [repo]: { ...plan, base } } } : b;
+  document.getElementById('nf-wt').innerHTML = newFeatureWorktreeLine(data, boardHelpers);
+}
+
+function nfRefresh() {
+  const repo = nfRepo(), button = app.querySelector('[data-newfeature]');
+  const line = document.getElementById('nf-wt'), warnings = document.getElementById('nf-warn');
+  warnings.innerHTML = newFeatureWarnings(current.data, boardHelpers);
+  // Keep the plan and radio group before the submit button in keyboard order.
+  warnings.before(line);
+  const fields = document.getElementById('nf-repo').closest('.two');
+  fields.style.gridTemplateColumns = 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))';
+  for (const field of fields.children) field.style.minWidth = '0';
+  button.style.whiteSpace = 'normal';
+  button.style.overflowWrap = 'anywhere';
+  line.style.overflowWrap = 'anywhere';
+  nfLine();
+  delete button.dataset.base;
+  button.textContent = 'Create the feature';
+  button.disabled = false;
+  if (current.data.gitRepos.includes(repo)) {
+    const box = document.createElement('div');
+    warnings.prepend(box);
+    previewBase(button, box, { repo }, nfLine);
+  }
+}
 // Each warning of a profile check (the loader's `warnings`), above the button that uses the profile. Never blocks.
 const profileWarnings = (profile) => (profile?.warningList?.length
   ? `<div class="card pad amber" style="margin:8px 0"><p><b>The profile may be out of date</b> (${plural(profile.warningList.length, 'warning')}). Nothing is blocked.</p><ul>${profile.warningList.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '');
@@ -638,17 +661,89 @@ function profileLine(p) {
   return `<p class="meta">Repo profile of ${esc(p.repo)}: <code>${esc(p.source)}</code>${p.warnings ? ` <span class="badge b-needs-me">${plural(p.warnings, 'warning')}</span>` : ''}. The worktree and the queue's checks follow it.</p>`;
 }
 
-function worktreePanel(f) {
-  const w = f.worktree, res = current.wtResult?.key === f.key ? current.wtResult : null;
-  const own = w.choices.find((c) => c.repo === f.repo), others = w.choices.filter((c) => c !== own);
-  const make = (c, cls = ' small') => { const st = stepOf(f, 'worktree_make', (s) => s.repo === c.repo); return !st?.offered ? `<span class="meta">Cannot: ${esc(st?.why || c.why)}.</span>` : `<button type="button" class="btn${cls}" data-worktree="${esc(c.repo)}">Make worktree in ${esc(c.repo)}</button>`; };
-  const what = (c) => `It makes the folder <code>${esc(c.folder)}</code> on a new branch <code>${esc(c.branch)}</code>${c.base ? `, from <code>${esc(c.base)}</code> (${c.from === 'profile' ? 'the profile\'s base' : `the branch <code>${esc(c.main)}</code> is on now`})` : ''}.
+const worktreeLine = (c, base = c.base) => `It makes the folder <code>${esc(c.folder)}</code> on a new branch <code>${esc(c.branch)}</code>${base ? `, from <code>${esc(base)}</code>` : ''}.
     ${c.link?.length ? `It links <code>${esc(c.link.join(', '))}</code> from the main checkout.` : c.from === 'profile' && !c.link ? 'It links <code>.claude</code>, <code>.envrc</code> and <code>.python-version</code> from the main checkout when git ignores them (the profile names no links).' : ''}
     ${c.setup ? `Then it runs <code>${esc(c.setup)}</code> in the new folder.` : c.setupDefault ? 'Then it runs <code>direnv allow</code> for an <code>.envrc</code> and <code>uv sync --all-extras</code> for a <code>uv.lock</code>, when installed (the profile names no setup).' : c.from === 'reading' ? 'The profile is still being read: this text may change in a moment.' : c.from === 'profile' ? 'The profile names no setup command.' : `No setup command is set for ${esc(c.repo)} (<code>worktreeSetup</code> in <code>config.local.json</code>).`}
     Then it writes the folder under <code>## Worktrees</code> in the home note. The tool never merges: you merge the branch yourself.`;
+
+// Both creation buttons wait for their own preview. Replacing the box on a repo
+// change also invalidates a late reply, even after switching back to the same repo.
+async function previewBase(button, box, args, showBase) {
+  button.disabled = true;
+  box.setAttribute('aria-live', 'polite');
+  box.style.overflowWrap = 'anywhere';
+  box.textContent = 'Checking the starting branch…';
+  let p;
+  try {
+    p = await post('/api/worktree', { op: 'preview', ...args });
+    if (!p.why && typeof p.same !== 'boolean') throw new Error('The branch comparison is unavailable.');
+  } catch (err) {
+    box.innerHTML = `<div class="card pad amber">${esc(err.message)} Reopen the form to try again.</div>`;
+    return;
+  }
+  if (!box.isConnected) return;
+  const { base, defaultBranch, from, same, ahead, subjects, why } = p;
+  const profile = from === 'profile';
+  const branch = (name) => `<code>${esc(name)}</code>`;
+  const source = base ? `${profile ? 'The profile uses' : 'The checkout is on'} ${branch(base)}.` : '';
+  const target = defaultBranch ? `The default branch is ${branch(defaultBranch)}.` : '';
+  showBase(base);
+  if (!why && (same || ahead === 0)) {
+    const message = base === defaultBranch && !profile ? target : `${source} ${target}`;
+    box.innerHTML = `<div style="color:var(--good)">${message} Nothing extra comes in.</div>`;
+    // A behind-only checkout brings no extra commits but has a distinct tip.
+    if (!same && !profile) {
+      button.dataset.base = base;
+      button.textContent += ` from ${base}`;
+    }
+    button.disabled = false;
+    return;
+  }
+  const detail = why ? esc(why) : `Starting from ${branch(base)} brings in <b>${plural(ahead, 'commit')}</b>.
+    ${subjects.slice(0, 3).map((s) => `“${esc(s)}”`).join(', ')}`;
+  const option = (name, label) => name ? `<label style="display:block;cursor:pointer">
+    <input type="radio" name="base-${esc(button.dataset.worktree || 'new')}" value="${esc(name)}"> ${branch(name)} — ${label}</label>` : '';
+  box.innerHTML = `<div class="card pad amber"><p>${source} ${target} ${detail}</p>
+    ${profile ? '' : `<fieldset style="border:0;margin:0;padding:0;min-width:0"><legend><b>Start from:</b></legend>
+      ${option(defaultBranch, 'default branch')}${base !== defaultBranch ? option(base, 'current branch') : ''}
+      ${!base && !defaultBranch ? 'No branch is available. Check the repository and reopen the form.' : ''}</fieldset>`}</div>`;
+  button.disabled = !profile;
+  box.onchange = (e) => {
+    button.dataset.base = e.target.value;
+    showBase(e.target.value);
+    button.disabled = false;
+  };
+}
+
+function previewWorktrees(f) {
+  for (const button of app.querySelectorAll('[data-worktree]')) {
+    const repo = button.dataset.worktree, c = f.worktree.choices.find((x) => x.repo === repo);
+    const row = button.closest('[data-tree-plan]');
+    const args = { key: f.key, slug: f.slug };
+    if (repo !== f.repo) args.repo = repo;
+    const check = () => previewBase(button, row.querySelector('[data-preview]'), args, (base) => {
+      row.querySelector('p').innerHTML = worktreeLine(c, base);
+    });
+    const details = row.closest('details');
+    if (details) details.addEventListener('toggle', check, { once: true });
+    else check();
+  }
+}
+
+function worktreePanel(f) {
+  const w = f.worktree, res = current.wtResult?.key === f.key ? current.wtResult : null;
+  const own = w.choices.find((c) => c.repo === f.repo), others = w.choices.filter((c) => c !== own);
+  const plan = (c) => {
+    const st = stepOf(f, 'worktree_make', (s) => s.repo === c.repo);
+    return `<div data-tree-plan style="overflow-wrap:anywhere">
+      <div class="label" style="margin-top:12px">${c === own ? 'Make a worktree' : esc(c.repo)}</div>
+      <p>${worktreeLine(c)}</p><div data-preview></div>${profileWarnings(c.profile)}
+      <div class="bar" style="margin-top:8px">${!st?.offered ? `<span class="meta">Cannot: ${esc(st?.why || c.why)}.</span>`
+        : `<button type="button" class="btn ${c === own ? 'primary' : 'small'}" disabled style="white-space:normal" data-worktree="${esc(c.repo)}">Make worktree in ${esc(c.repo)}</button>`}</div></div>`;
+  };
   const setup = (x) => (!x ? '<p class="meta">No setup command ran.</p>' : `<p>${x.ok ? `${badge('done')} Setup <code>${esc(x.cmd)}</code> ran.`
     : `<b>Setup failed${x.timedOut ? ' (time limit, 5 minutes)' : ''}:</b> <code>${esc(x.cmd)}</code>. The worktree stays. Run the command by hand in the new folder.`}</p>${x.output ? `<pre class="screen">${esc(x.output)}</pre>` : ''}`);
-  return `<div class="card pad" style="margin-top:10px"><div class="bar"><b>Worktree</b><span class="spacer"></span><button type="button" class="btn small" data-stage="_worktree">Close</button></div>
+  return `<div class="card pad" style="margin-top:10px;overflow-wrap:anywhere"><div class="bar"><b>Worktree</b><span class="spacer"></span><button type="button" class="btn small" data-stage="_worktree">Close</button></div>
     ${profileLine(w.profile)}
     ${w.list.length ? `<p>This feature works in its own folder. Every session of it starts there.</p><div class="card">${w.list.map((x) => `<div class="row"><b>${esc(x.repo)}</b><span class="txt one mono">${esc(x.folder)}</span><span class="meta">branch ${esc(x.branch || 'not named')}</span>${x.exists ? '' : '<span class="badge b-needs-me">folder not there</span><span class="meta">fix or delete its line under ## Worktrees in the home note</span>'}${offered(f, 'worktree_remove', (s) => s.repo === x.repo) ? `<button type="button" class="btn small" data-wt-remove="${esc(x.repo)}">Remove worktree</button>` : ''}</div>`).join('')}</div>
       ${offered(f, 'worktree_remove') ? `<p class="meta">This feature is done or closed. "Remove worktree" runs <code>git worktree remove</code> and takes the line out of <code>## Worktrees</code> in the home note. The branch stays. Files that git ignores (for example <code>node_modules</code> or <code>.env</code>) are deleted with the folder. It is refused while a queue or a session works in the folder, the folder has uncommitted changes, or the branch has commits that are not in the branch the main checkout is on. The tool never merges: merge the branch yourself first.</p>` : ''}`
@@ -657,8 +752,8 @@ function worktreePanel(f) {
     ${current.wtRemoved?.key === f.key ? `<div class="card pad" style="margin-top:10px"><p>${badge('done')} ${current.wtRemoved.removed ? `Removed <code>${esc(current.wtRemoved.folder)}</code>.${current.wtRemoved.branch ? ` The branch <code>${esc(current.wtRemoved.branch)}</code> stays.` : ''}` : `The folder <code>${esc(current.wtRemoved.folder)}</code> was already gone. Its line is taken out of the note.`}</p></div>` : ''}
     ${current.wtFailed?.key === f.key ? `<div class="card pad amber" style="margin-top:10px"><p><b>The feature is made, but its worktree was not.</b> ${esc(current.wtFailed.message)}</p><p class="meta">The note stays. Fix this and click "Make worktree" below, or keep working in the main checkout.</p></div>` : ''}
     ${res ? `<div class="card pad${(res.setup && !res.setup.ok) || res.linkError ? ' amber' : ''}" style="margin-top:10px"><p>${badge('done')} Made <code>${esc(res.folder)}</code> on branch <code>${esc(res.branch)}</code> from <code>${esc(res.base)}</code>. New sessions of this feature start there.</p>${res.links?.length ? `<p class="meta">Linked from the main checkout: <code>${esc(res.links.join(', '))}</code>.</p>` : ''}${res.linkNotes?.length ? `<p class="meta">Not linked: ${esc(res.linkNotes.join('; '))}.</p>` : ''}${res.fetchError ? `<p><b>Fetch failed:</b> ${esc(res.fetchError)}</p>` : ''}${res.linkError ? `<p><b>The <code>.claude/work</code> link was not made:</b> ${esc(res.linkError)}. The worktree stays.</p>` : ''}${setup(res.setup)}</div>` : ''}
-    ${own ? `<div class="label" style="margin-top:12px">Make a worktree</div><p>${what(own)}</p>${profileWarnings(own.profile)}<div class="bar">${make(own, ' primary')}</div>` : ''}
-    ${others.length ? `<details class="more"><summary class="btn small">Another repo (${others.length}) ›</summary><p class="meta">For a feature that also changes another repo. Same steps, in that repo.</p><div class="card">${others.map((c) => `${profileWarnings(c.profile)}<div class="row"><b>${esc(c.repo)}</b><span class="txt one mono" title="${esc(c.branch)} from ${esc(c.base || '?')}">${esc(c.folder)}</span>${make(c)}</div>`).join('')}</div></details>` : ''}</div>`;
+    ${own ? plan(own) : ''}
+    ${others.length ? `<details class="more"><summary class="btn small">Another repo (${others.length}) ›</summary><p class="meta">For a feature that also changes another repo. Same steps, in that repo.</p>${others.map(plan).join('')}</details>` : ''}</div>`;
 }
 
 function stagePanel(f) {
@@ -1708,6 +1803,8 @@ function paint(keepScroll) {
   const keep = { q: document.getElementById('filter')?.value, only: document.getElementById('only-unlinked')?.checked, empties: document.getElementById('show-empty')?.checked, focus: document.activeElement?.id === 'filter' };
   const y = window.scrollY;
   app.innerHTML = current.data ? current.render(current.data) : '<p class="empty">Not found. It may have been moved or deleted.</p>';
+  if (current.addingFeature && app.querySelector('[data-newfeature]')) nfRefresh();
+  if (current.stageOpen === '_worktree' && current.data?.worktree) previewWorktrees(current.data);
   if (keepScroll) {
     const f = document.getElementById('filter');
     if (f && keep.q) { f.value = keep.q; if (keep.focus) f.focus(); }
@@ -2533,10 +2630,13 @@ document.addEventListener('click', (e) => {
     const f = current.data, repo = el.dataset.worktree;
     if (el.disabled) return;
     el.disabled = true;
+    const label = el.textContent;
     el.textContent = 'Making… (git, then setup)';
-    post('/api/worktree', { op: 'make', key: f.key, repo })
+    const options = el.closest('[data-tree-plan]').querySelector('fieldset');
+    if (options) options.disabled = true;
+    post('/api/worktree', { op: 'make', key: f.key, repo, base: el.dataset.base })
       .then((out) => { current.wtResult = { key: f.key, ...out }; if (current.wtFailed?.key === f.key) current.wtFailed = null; current.text = null; return load(false); })
-      .then(() => toast('Worktree made'), (err) => { el.disabled = false; el.textContent = `Make worktree in ${repo}`; toast(err.message, true); });
+      .then(() => toast('Worktree made'), (err) => { if (options) options.disabled = false; el.disabled = false; el.textContent = label; toast(err.message, true); });
   } else if ((el = hit('[data-wt-remove]'))) {
     const f = current.data, repo = el.dataset.wtRemove;
     if (el.disabled) return;
@@ -2553,8 +2653,11 @@ document.addEventListener('click', (e) => {
     const v = (id) => document.getElementById(id)?.value || '';
     if (el.disabled) return;
     el.disabled = true;
+    const label = el.textContent;
     if (current.data.gitRepos?.includes(nfRepo())) el.textContent = 'Making the note and the worktree… (git, then setup)';
-    post('/api/newfeature', { repo: nfRepo(), title: v('nf-title'), problem: v('nf-problem'), goal: v('nf-goal') })
+    const inputs = el.closest('.form').querySelectorAll('input, select');
+    for (const input of inputs) input.disabled = true;
+    post('/api/newfeature', { repo: nfRepo(), base: el.dataset.base, title: v('nf-title'), problem: v('nf-problem'), goal: v('nf-goal') })
       .then((out) => {
         current.addingFeature = false;
         current.wtFailed = out.worktreeError ? { key: out.key, message: out.worktreeError } : null;
@@ -2562,7 +2665,7 @@ document.addEventListener('click', (e) => {
         current.openWorktree = !!(out.worktree || out.worktreeError);
         toast(out.worktreeError ? 'Feature created, worktree failed' : out.worktree ? 'Feature and worktree created' : 'Feature created', !!out.worktreeError);
         location.hash = `#/f/${enc(out.key)}`;
-      }, (err) => { el.disabled = false; el.textContent = 'Create the feature'; toast(err.message, true); });
+      }, (err) => { for (const input of inputs) input.disabled = false; el.disabled = false; el.textContent = label; toast(err.message, true); });
   } else if ((el = hit('[data-first]'))) {
     const it = current.data.items[+el.dataset.i];
     post('/api/act', { action: 'priority', file: it.doc, line: it.line, to: el.dataset.first })
@@ -2716,7 +2819,8 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('focusin', (e) => { if (e.target.id === 'nt-find') ntList(); if (e.target.id === 'tp-find') tpList(); });
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'nf-title' || e.target.id === 'nf-repo-other') nfRefresh();
+  if (e.target.id === 'nf-title') nfLine(app.querySelector('[data-newfeature]').dataset.base);
+  if (e.target.id === 'nf-repo-other') nfRefresh();
   if (e.target.id === 'nt-find') ntList();
   if (e.target.id === 'tp-find') tpList();
   if (['filter', 'only-unlinked', 'show-empty'].includes(e.target.id)) applyFilter();
