@@ -227,10 +227,8 @@ const boardViewPage = (b) => boardView(b, { addingFeature: current.addingFeature
 // What the click also does, said before the click: a repo with a git folder gets a worktree.
 const nfValue = (id) => document.getElementById(id)?.value.trim() || '';
 const nfRepo = () => nfValue('nf-repo') || nfValue('nf-repo-other');
-function nfLine(base) {
-  const b = current.data, repo = nfRepo(), plan = b.wtPlans?.[repo];
-  const data = base && plan ? { ...b, wtPlans: { [repo]: { ...plan, base } } } : b;
-  document.getElementById('nf-wt').innerHTML = newFeatureWorktreeLine(data, boardHelpers);
+function nfLine() {
+  document.getElementById('nf-wt').innerHTML = newFeatureWorktreeLine(current.data, boardHelpers, current.nfPreview);
 }
 
 function nfRefresh() {
@@ -245,6 +243,7 @@ function nfRefresh() {
   button.style.whiteSpace = 'normal';
   button.style.overflowWrap = 'anywhere';
   line.style.overflowWrap = 'anywhere';
+  current.nfPreview = null;
   nfLine();
   delete button.dataset.base;
   button.textContent = 'Create the feature';
@@ -252,7 +251,10 @@ function nfRefresh() {
   if (current.data.gitRepos.includes(repo)) {
     const box = document.createElement('div');
     warnings.prepend(box);
-    previewBase(button, box, { repo }, nfLine);
+    previewBase(button, box, { repo }, (base) => {
+      current.nfPreview = { repo, base };
+      nfLine();
+    });
   }
 }
 // Each warning of a profile check (the loader's `warnings`), above the button that uses the profile. Never blocks.
@@ -2819,7 +2821,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('focusin', (e) => { if (e.target.id === 'nt-find') ntList(); if (e.target.id === 'tp-find') tpList(); });
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'nf-title') nfLine(app.querySelector('[data-newfeature]').dataset.base);
+  if (e.target.id === 'nf-title') nfLine();
   if (e.target.id === 'nf-repo-other') nfRefresh();
   if (e.target.id === 'nt-find') ntList();
   if (e.target.id === 'tp-find') tpList();

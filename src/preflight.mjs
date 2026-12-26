@@ -57,38 +57,74 @@ async function signInRow(label, file, cliOk, timeout) {
 // everything else (`config` exposes no `codexHome` of its own): `CODEX_HOME`, else `~/.codex`.
 const codexHome = () => expand(process.env.CODEX_HOME || '~/.codex');
 
-function claudeTrustRow(dir) {
+const real = (dir) => {
+  try { return fs.realpathSync.native(dir); } catch { return null; }
+};
+const below = (dir, root) => root && dir.startsWith(root + path.sep);
+
+// The roots themselves can have aliases (e.g. /var and /private/var on macOS).
+function trustPaths(dir, target) {
+  const names = new Set([path.resolve(dir)]);
+  if (target) {
+    names.add(target);
+    for (const root of [os.homedir(), config.projectsDir]) {
+      const resolved = real(root);
+      if (below(target, resolved)) names.add(path.join(root, path.relative(resolved, target)));
+    }
+  }
+  return [...names];
+}
+
+// Check both names. A link inside an allowed folder must not lead outside it.
+export function launchFolder(folder, trees = []) {
+  const dir = path.resolve(String(folder || ''));
+  const roots = [os.homedir(), config.projectsDir];
+  const target = roots.some(root => below(dir, root)) && real(dir);
+  if (!target || !roots.some(root => below(target, real(root))) || !fs.statSync(target).isDirectory()) {
+    throw new Error('This folder does not exist.');
+  }
+  if (trees.length && !trees.some(({ dir: tree }) => {
+    const root = real(tree);
+    return (dir === tree || below(dir, tree)) && (target === root || below(target, root));
+  })) throw new Error(`This feature works in its worktree (${trees.map((w) => w.dir).join(', ')}). Start the session there.`);
+  return { dir, target };
+}
+
+function claudeTrustRow(dirs) {
   const name = 'Claude folder trust';
   const fix = 'Open Claude Code in this folder once and accept trust.';
-  const resolved = path.resolve(dir);
   let data;
   try { data = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8')); }
   catch { return warn(name, 'No trust record for this folder.', fix); }
-  const accepted = data?.projects?.[resolved]?.hasTrustDialogAccepted;
-  if (accepted === true) return pass(name, 'Folder is trusted.');
-  if (accepted === false) return fail(name, 'Folder trust was declined.', fix);
+  const answers = dirs.map(dir => data?.projects?.[dir]?.hasTrustDialogAccepted);
+  if (answers.includes(false)) return fail(name, 'Folder trust was declined.', fix);
+  if (answers.includes(true)) return pass(name, 'Folder is trusted.');
   return warn(name, 'No trust record for this folder.', fix);
 }
 
 // No TOML parser (zero dependencies): a narrow line scan for the section header and the `trust_level`
 // line inside it, nothing else. Never written, and no flag that grants trust is ever passed to Codex.
-function codexTrustRow(dir) {
+function codexTrustRow(dirs) {
   const name = 'Codex folder trust';
   const fix = 'Run `codex` in this folder once and trust it.';
-  const resolved = path.resolve(dir);
   let text;
   try { text = fs.readFileSync(path.join(codexHome(), 'config.toml'), 'utf8'); }
   catch { return warn(name, 'No trust record for this folder.', fix); }
-  const header = `[projects."${resolved}"]`;
-  const lines = text.split('\n');
-  const start = lines.findIndex((l) => l.trim() === header);
-  if (start === -1) return warn(name, 'No trust record for this folder.', fix);
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (line.startsWith('[')) break;
-    const m = /^trust_level\s*=\s*"([^"]*)"/.exec(line);
-    if (m) return m[1] === 'trusted' ? pass(name, 'Folder is trusted.') : fail(name, 'Folder trust is not set to trusted.', fix);
+  let matches = false, trusted = false;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('[')) {
+      const header = /^\[\s*projects\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\]\s*(?:#.*)?$/.exec(line);
+      const key = header?.[1];
+      matches = !!key && dirs.includes(key.startsWith("'") ? key.slice(1, -1) : json(key));
+    } else if (matches) {
+      const m = /^trust_level\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
+      if (!m) continue;
+      if ((m[1] ?? m[2]) !== 'trusted') return fail(name, 'Folder trust is not set to trusted.', fix);
+      trusted = true;
+    }
   }
+  if (trusted) return pass(name, 'Folder is trusted.');
   return warn(name, 'No trust record for this folder.', fix);
 }
 
@@ -109,7 +145,7 @@ async function providerRows(label, file) {
 // Three rows per provider, in order: CLI, sign-in, folder trust. Claude and Codex only; any other provider
 // (an external executor, which this tool cannot observe at all) gets no check. The CLI and sign-in rows are
 // cached per provider for 60 s; the trust row is a cheap file read, so it is read fresh every call.
-export async function preflightFor({ provider, dir }) {
+export async function preflightFor({ provider, dir, target = real(dir) }) {
   if (!Object.hasOwn(LABEL, provider)) return { ok: true, blocked: false, checks: [] };
   const now = Date.now();
   let entry = cache.get(provider);
@@ -117,7 +153,7 @@ export async function preflightFor({ provider, dir }) {
     entry = { at: now, rows: providerRows(LABEL[provider], BIN[provider]()) };
     cache.set(provider, entry);
   }
-  const checks = [...await entry.rows, TRUST[provider](dir)];
+  const checks = [...await entry.rows, TRUST[provider](trustPaths(dir, target))];
   const blocked = checks.some((c) => c.status === 'fail');
   return { ok: !blocked, blocked, checks };
 }

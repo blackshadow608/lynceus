@@ -290,17 +290,30 @@ async function startNext(s) {
   if (s.status !== 'running') return;
   if (others.length) return wait(s, `Waiting: another session is working in ${item.dir} (${others.join(', ')}).`);
   const repo = await repoState(item.dir);
+  if (s.status !== 'running') return;
   if (repo.dirty.length) return stop(s, 'paused', `Not started: ${item.dir} has ${repo.dirty.length} uncommitted change${repo.dirty.length === 1 ? '' : 's'} (${repo.dirty.slice(0, 3).map((l) => l.slice(3)).join(', ')}). Commit or discard them, so the item starts from a clean state.`);
   let workBranch = repo.git ? await currentBranch(item.dir) : null;
-  if (repo.git && !workBranch) return stop(s, 'paused', `Not started: ${item.dir} is on no branch. Check out a work branch first.`);
   if (s.status !== 'running') return;
-  if (DEFAULT_BRANCHES.includes(workBranch)) {
+  if (repo.git && !workBranch) return stop(s, 'paused', `Not started: ${item.dir} is on no branch. Check out a work branch first.`);
+  // busy holds this run until startNext returns. Stop can still cancel a pending launch.
+  const checkActive = () => {
+    if (s.status !== 'running') throw new Error('Queue stopped.');
+  };
+  const prepareBranch = async () => {
+    if (!repo.git) return;
+    const now = await repoState(item.dir);
+    if (now.dirty.length || now.head !== repo.head || await currentBranch(item.dir) !== workBranch) {
+      throw new Error('The checkout changed during launch. Check the folder before continuing.');
+    }
+    checkActive();
+    if (!DEFAULT_BRANCHES.includes(workBranch)) return;
     const name = branchName(config.branchPrefix, `queue-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`);
     const made = await run('git', ['checkout', '-b', name], item.dir);
-    if (!made.ok) return stop(s, 'paused', `Could not make a work branch in ${item.dir}: ${made.err.slice(0, 200)}`);
+    checkActive();
+    if (!made.ok) throw new Error(`Could not make a work branch in ${item.dir}: ${made.err.slice(0, 200)}`);
     workBranch = name;
     say(s, `${item.dir} was on the default branch. The queue made the work branch ${name}; main is not touched.`);
-  }
+  };
   try {
     // A research session leaves the task line open: the build takes it later.
     const research = item.phase === 'research';
@@ -309,14 +322,17 @@ async function startNext(s) {
     const run = await runNow(item.runInput);
     if (s.status !== 'running') return;
     const name = research ? researchItem(item.label) : item.label;
-    const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, provider: run.provider || 'claude', model: run.model, effort: run.effort }, { fromQueue: true });
+    const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, provider: run.provider || 'claude', model: run.model, effort: run.effort }, { fromQueue: true, checkActive, prepareBranch });
+    checkActive();
+    const branches = repo.git ? await branchesOf(item.dir) : {};
+    checkActive();
     s.waiting = null;
     const { runInput, ...rest } = item;
     record(() => addQueueRun({ sessionId: started.sessionId, scope: s.scope, itemId: item.id, label: item.label, phase: research ? 'research' : 'build', model: run.model, effort: run.effort, source: run.source, startedAt: new Date().toISOString() }));
-    s.current = { ...rest, run, sessionId: started.sessionId, turnId: started.turnId, startedAt: Date.now(), idlePolls: 0, git: repo.git, workBranch, base: repo.head, branches: repo.git ? await branchesOf(item.dir) : {} };
+    s.current = { ...rest, run, sessionId: started.sessionId, turnId: started.turnId, startedAt: Date.now(), idlePolls: 0, git: repo.git, workBranch, base: repo.head, branches };
     say(s, `Started${research ? ' research' : ''}: ${item.label} · ${run.model}, effort ${run.effort} (${run.how})${repo.git ? ` · from commit ${repo.head}` : ' · no git in this folder'}`, started.sessionId);
   } catch (e) {
-    stop(s, 'paused', `Could not start a session for "${item.label}": ${e.message}`);
+    if (s.status === 'running') stop(s, 'paused', `Could not start a session for "${item.label}": ${e.message}`);
   }
 }
 

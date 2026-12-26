@@ -27,7 +27,7 @@ import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
-import { preflightFor } from './preflight.mjs';
+import { launchFolder, preflightFor } from './preflight.mjs';
 
 const ACTIVE_MS = 120_000;
 const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
@@ -684,15 +684,17 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
   }
   provider ||= 'claude';
   const start = executorFor(provider, callbacks.fromQueue);
-  const dir = path.resolve(String(cwd || ''));
-  const allowed = [os.homedir(), config.projectsDir].some((root) => dir.startsWith(root + path.sep));
-  if (!allowed || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('This folder does not exist.');
-  // A feature with worktrees works only there: its sessions are linked to it by that folder.
   const trees = key ? scanVault().features.find((f) => f.key === key)?.worktrees || [] : [];
-  if (trees.length && !trees.some((w) => dir === w.dir || dir.startsWith(w.dir + path.sep))) throw new Error(`This feature works in its worktree (${trees.map((w) => w.dir).join(', ')}). Start the session there.`);
+  const { dir, target } = launchFolder(cwd, trees);
+  // Recheck after asynchronous preparation, including Codex model and thread setup.
+  const validateLaunch = () => {
+    callbacks.checkActive?.();
+    if (launchFolder(dir, trees).target !== target) throw new Error('The launch folder changed. Reload and try again.');
+    validateTask();
+  };
   // Readiness is checked here, not in a server gate, so the page button, MCP `do` and the queue share one refusal.
   if (!dryRun) {
-    const { blocked, checks } = await preflightFor({ provider, dir });
+    const { blocked, checks } = await preflightFor({ provider, dir, target });
     if (blocked) {
       const bad = checks.find((c) => c.status === 'fail');
       const label = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
@@ -729,8 +731,12 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
       }
     }
   }
-  validateTask();
-  const result = await start({ key, item, dir, text, name, model, effort, dryRun, validateTask, callbacks });
+  validateLaunch();
+  if (callbacks.prepareBranch) {
+    await callbacks.prepareBranch();
+    validateLaunch();
+  }
+  const result = await start({ key, item, dir, text, name, model, effort, dryRun, validateTask: validateLaunch, callbacks });
   if (!dryRun && claim) {
     // The session may already have edited this task. A failed claim must never cause a retry.
     try {

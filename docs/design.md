@@ -19,6 +19,8 @@ The application uses local CSS and native controls. Load shared tokens and compo
 | `public/provider.js` | Per-provider start args, the model/approach pick and the run step | see `docs/sessions.md`, `docs/codex.md` |
 | `public/preflight-box.js` | The start form’s [readiness box](sessions.md#provider-readiness-before-a-session-starts) | `preflightBoxHtml(state, { esc })` takes `'loading'`, `'error'`, `null`, or the preflight answer with `provider`. `app.js` owns the request and Start button. |
 
+`newFeatureWorktreeLine` also accepts the latest `{ repo, base }` for the open form. The sentence follows this preview on title edits. Only the button carries the choice to submit.
+
 Each has a direct test importing it (`test/<name>.test.mjs`), so its behaviour is checked without slicing `app.js`'s source. A test that still needs a slice of `app.js` (something not pulled into its own module, such as `applyFilter` or `checkDependencies`) stays a slice: do not pass it fixtures that belong to an extracted module instead.
 
 ## Tokens

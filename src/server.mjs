@@ -2,7 +2,6 @@ import { assertIdleRuns } from './drain.mjs';
 import { codexModels } from './codex-runtime.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { config, ROOT } from './config.mjs';
@@ -21,7 +20,7 @@ import { onFacts } from './stagegit.mjs';
 import { planPrompt } from './brief.mjs';
 import { openInHerdr } from './herdr.mjs';
 import { screenFor, replyFor, stopFor, providerChoices } from './executors.mjs';
-import { preflightFor } from './preflight.mjs';
+import { launchFolder, preflightFor } from './preflight.mjs';
 import { rebuild, whenBuilt } from './summary.mjs';
 import { whatDoing } from './doing.mjs';
 import { healthJob } from './health-job.mjs';
@@ -97,10 +96,7 @@ const posts = {
   '/api/preflight': (body) => {
     const provider = String(body?.provider || '');
     if (!providerChoices().some((p) => p.id === provider)) throw new Error(`Unknown agent "${provider}".`);
-    const dir = path.resolve(String(body?.dir || ''));
-    const allowed = [os.homedir(), config.projectsDir].some((root) => dir.startsWith(root + path.sep));
-    if (!allowed || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('This folder does not exist.');
-    return preflightFor({ provider, dir });
+    return preflightFor({ provider, ...launchFolder(body?.dir) });
   },
   // "Check with AI": one `claude -p` call, so a POST (it costs money); it writes nothing.
   '/api/check': checkWithAi,

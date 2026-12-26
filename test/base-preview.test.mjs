@@ -17,7 +17,7 @@ Object.assign(process.env, {
   LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_PLUGINS: path.join(root, 'plugins'),
   LYNCEUS_PLUGIN_STAGING: path.join(root, 'staging'), LYNCEUS_PLUGIN_MANAGED: path.join(root, 'managed'),
 });
-const { basePreview, worktreeOp, newFeatureOp } = await import('../src/worktree.mjs');
+const { baseOf, basePreview, worktreeOp, newFeatureOp } = await import('../src/worktree.mjs');
 
 function checkout(repo, branch = 'main') {
   const cwd = path.join(projects, repo);
@@ -217,4 +217,25 @@ test('a detached checkout can choose the default without attaching HEAD', async 
   const out = await newFeatureOp({ ...args, base: 'main' });
   assert.equal(out.worktree.base, 'main');
   assert.equal(git('branch', '--show-current'), '');
+});
+
+test('review follows the selected remote base despite a divergent main checkout', async () => {
+  const repo = 'review', git = checkout(repo);
+  git('branch', 'side');
+  fs.writeFileSync(path.join(projects, repo, 'default.txt'), 'upstream');
+  git('add', 'default.txt');
+  git('commit', '-qm', 'Default only');
+  const start = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', start);
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  git('checkout', '-q', 'side');
+  git('commit', '-q', '--allow-empty', '-m', 'Side only');
+  const { worktree } = await newFeatureOp({ repo, title: 'Next', base: 'origin/main' });
+  const { scanVault } = await import('../src/vault.mjs');
+  const feature = scanVault().features.find(f => f.key === 'review/next');
+  const base = baseOf(feature);
+  assert.equal(base, start.slice(0, 12));
+  assert.equal(git('diff', '--stat', base, worktree.branch), '');
+  assert.equal(git('rev-list', '--count', base + '..' + worktree.branch), '0');
+  assert.equal(git('branch', '--show-current'), 'side');
 });

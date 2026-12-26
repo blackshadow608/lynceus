@@ -144,3 +144,56 @@ test('a fresh clone with no config.local.json: the Rules page lists the tool\'s 
   assert.match(row.source, /docs\/agents\/delivery\.toml$/);
   assert.match(row.text, /^profile .*docs\/agents\/delivery\.toml$/);
 });
+
+const { basePreview, planOf, worktreeOp, newFeatureOp } = await import('../src/worktree.mjs');
+
+function divergent(name, base = '') {
+  config.profile.python = py.file;
+  const dir = repo(name, { 'docs/agents/delivery.toml': '[git]\nbranch_prefix = "dev"\n' + base });
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  git(dir, 'checkout', '-qb', 'side');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'Side work');
+  return dir;
+}
+
+test('real loader: a prefix alone leaves both creation paths waiting for a choice', { skip: py ? false : SKIP }, async () => {
+  const name = 'prefix', dir = divergent(name);
+  const existing = path.join(config.vault, 'Plans', name, 'existing.md');
+  fs.mkdirSync(path.dirname(existing), { recursive: true });
+  const note = '# Existing\n\n**Kind:** feature\n';
+  fs.writeFileSync(existing, note);
+  const preview = await basePreview({ repo: name });
+  assert.equal(preview.from, 'defaults');
+  assert.equal(preview.base, 'side');
+  assert.equal(preview.ahead, 1);
+  assert.equal(planOf({ repo: name, slug: 'existing' }).base, 'side');
+  const make = base => worktreeOp({ op: 'make', key: 'prefix/existing', base });
+  const create = base => newFeatureOp({ repo: name, title: 'Next', base });
+  const refs = git(dir, 'show-ref');
+  for (const action of [make, create]) await assert.rejects(action(), /Choose the branch/);
+  assert.equal(git(dir, 'show-ref'), refs);
+  assert.equal(fs.readFileSync(existing, 'utf8'), note);
+  assert.equal(fs.existsSync(path.join(path.dirname(existing), 'next.md')), false);
+  assert.equal((await make('side')).branch, 'dev-existing');
+  assert.equal((await create('origin/main')).worktree.branch, 'dev-next');
+  assert.equal(git(dir, 'rev-parse', 'dev-existing'), git(dir, 'rev-parse', 'side'));
+  assert.equal(git(dir, 'rev-parse', 'dev-next'), git(dir, 'rev-parse', 'origin/main'));
+  assert.equal(git(dir, 'branch', '--show-current'), 'side');
+});
+
+for (const base of ['main', 'origin/main']) {
+  test('real loader: configured branch wins over a same-name tag for ' + base, { skip: py ? false : SKIP }, async () => {
+    const name = base === 'main' ? 'local-tag' : 'remote-tag';
+    const dir = divergent(name, `base = "${base}"\n`);
+    git(dir, 'tag', base);
+    const preview = await basePreview({ repo: name });
+    assert.equal(preview.from, 'profile');
+    assert.equal(preview.base, base);
+    assert.equal(preview.same, true);
+    assert.equal(preview.ahead, 0);
+    const out = await newFeatureOp({ repo: name, title: 'Next' });
+    assert.equal(git(dir, 'rev-parse', out.worktree.branch), git(dir, 'rev-parse', 'refs/heads/main'));
+    assert.equal(git(dir, 'branch', '--show-current'), 'side');
+  });
+}

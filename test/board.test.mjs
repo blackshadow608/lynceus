@@ -55,3 +55,14 @@ test('slugOf matches the slug rule of src/write.mjs', () => {
   assert.equal(slugOf('  Fix   the Login Bug!! '), 'fix-the-login-bug');
   assert.equal(slugOf('a'.repeat(80)), 'a'.repeat(60));
 });
+
+test('New feature keeps a fresh preview while the title changes and resets it for another repo', () => {
+  const plan = { folder: '/app-{slug}', branch: '{slug}', base: 'other/feature', profile: {} };
+  const b = board({ gitRepos: ['app', 'second'], wtPlans: { app: plan, second: { ...plan, base: 'trunk' } } });
+  const preview = { repo: 'app', base: 'main' };
+  const render = title => newFeatureWorktreeLine(b, { ...helpers, formTitle: () => title }, preview);
+  assert.match(render(''), /from <code>main/);
+  assert.match(render('New Title'), /app-new-title.*from <code>main/);
+  b.chosenRepo = 'second';
+  assert.match(render('New Title'), /from <code>trunk/);
+});

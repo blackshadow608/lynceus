@@ -61,6 +61,7 @@ class ConfigError(Exception):
 class GitConfig:
     base: str = "origin/main"
     branch_prefix: str = "initials"
+    base_explicit: bool = False
 
 
 @dataclass(frozen=True)
@@ -322,10 +323,11 @@ def _build(raw: dict, repo_root: Path, config_path: Path) -> Config:
 # ---------- section parsers ----------
 
 def _parse_git(d: dict, repo_root: Path, config_path: Path) -> GitConfig:
+    base_explicit = "base" in d
     base = _pop_str(d, "base", "origin/main", config_path, "git.base")
     branch_prefix = _pop_str(d, "branch_prefix", "initials", config_path, "git.branch_prefix")
     _reject_unknown(d, "git", config_path)
-    return GitConfig(base=base, branch_prefix=_resolve_branch_prefix(branch_prefix, repo_root))
+    return GitConfig(base=base, base_explicit=base_explicit, branch_prefix=_resolve_branch_prefix(branch_prefix, repo_root))
 
 
 def _parse_ticket(d: dict, config_path: Path) -> TicketConfig:

@@ -9,7 +9,7 @@ import { config } from './config.mjs';
 import { scanVault } from './vault.mjs';
 import { PR_URL, prFactsNow, prMerged } from './stagegit.mjs';
 import { actInternal, slugOf } from './write.mjs';
-import { profileOf, profileNow, treeSettings, profileLabel } from './profile.mjs';
+import { profileOf, profileNow, profileBase, treeSettings, profileLabel } from './profile.mjs';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SETUP_MS = 300_000;
@@ -45,16 +45,21 @@ export const homeShort = (p) => (p.startsWith(os.homedir() + path.sep) ? `~/${p.
 // Read from the main checkout's files, so a page load runs no git: its branch, and whether a branch exists.
 const isMain = (main) => { try { return fs.statSync(path.join(main, '.git')).isDirectory(); } catch { return false; } };
 const branchOf = (main) => { try { return fs.readFileSync(path.join(main, '.git', 'HEAD'), 'utf8').match(/^ref: refs\/heads\/(.+)$/m)?.[1] || null; } catch { return null; } };
-function hasBranch(main, branch) {
-  if (fs.existsSync(path.join(main, '.git', 'refs', 'heads', branch))) return true;
-  try { return fs.readFileSync(path.join(main, '.git', 'packed-refs'), 'utf8').split('\n').some((l) => l.endsWith(` refs/heads/${branch}`)); } catch { return false; }
+function hasBranch(main, branch, namespace = 'heads') {
+  if (fs.existsSync(path.join(main, '.git', 'refs', namespace, branch))) return true;
+  try { return fs.readFileSync(path.join(main, '.git', 'packed-refs'), 'utf8').split('\n').some((l) => l.endsWith(` refs/${namespace}/${branch}`)); } catch { return false; }
 }
 
-// Where a review of one repo of the feature starts: the merge-base of its worktree branch and the profile's
-// `git.base` ref (`origin/main`: "Make worktree" made the branch from the fetched remote, and the local `main` may be
-// behind it), else the branch the main checkout is on (git, cached 30 s). When git cannot say: the commit the branch
-// was made from (first line of its reflog, read as a file). Without a worktree: `main`, or `master` when there is no `main`.
-// `repo` defaults to the feature's own repo; a feature with worktrees in two repos has one base per repo.
+// Configured short branch names must never resolve to tags. A slash can also
+// belong to a local branch (e.g. release/next).
+function profileRef(main, base) {
+  if (base.startsWith('refs/')) return base;
+  if (base.includes('/') && (hasBranch(main, base, 'remotes') || !hasBranch(main, base))) return `refs/remotes/${base}`;
+  return `refs/heads/${base}`;
+}
+
+// One review base per worktree. Git records the fully qualified starting ref
+// passed to worktree add in the branch creation entry, across server restarts.
 const baseCache = new Map();
 const shaOf = (main, a, b) => {
   try {
@@ -64,30 +69,30 @@ const shaOf = (main, a, b) => {
 };
 // The profile's base ref, from the cache only (no page waits for the loader). A profile that did not apply has none.
 const baseRefOf = (main) => {
-  const p = profileOf(main);
-  const ref = p.source && !p.error ? p.config?.git?.base : null;
-  return typeof ref === 'string' && /^[\w][\w./-]*$/.test(ref) ? ref : null;
+  const ref = profileBase(profileOf(main));
+  return typeof ref === 'string' && /^[\w][\w./-]*$/.test(ref) ? profileRef(main, ref) : null;
 };
-function mergeBase(main, branch) {
-  const ref = baseRefOf(main);
-  const key = `${main}\0${branch}\0${ref || ''}`;
+function mergeBase(main, branch, selected) {
+  const ref = selected || baseRefOf(main);
+  const key = `${main}\0${branch}\0${selected || ''}\0${ref || ''}`;
   const hit = baseCache.get(key);
   if (hit && Date.now() - hit.at < 30_000) return hit.value;
   let value = ref ? shaOf(main, `refs/heads/${branch}`, ref) : null;
   const head = branchOf(main);
-  if (!value && head && head !== branch) value = shaOf(main, `refs/heads/${branch}`, `refs/heads/${head}`);
+  if (!value && !selected && head && head !== branch) value = shaOf(main, `refs/heads/${branch}`, `refs/heads/${head}`);
   baseCache.set(key, { at: Date.now(), value });
   return value;
 }
 export function baseOf(f, projects = config.projectsDir, repo = f.repo) {
   const main = path.join(projects, repo);
   const w = (f.worktrees || []).find((x) => x.repo === repo && x.branch);
-  if (w) {
-    const mb = mergeBase(main, w.branch);
-    if (mb) return mb;
-  }
   let first = '';
   try { first = w ? fs.readFileSync(path.join(main, '.git', 'logs', 'refs', 'heads', w.branch), 'utf8').split('\n')[0] : ''; } catch { /* no reflog */ }
+  if (w) {
+    const selected = first.match(/\tbranch: Created from (refs\/(?:heads|remotes)\/\S+)$/)?.[1];
+    const mb = mergeBase(main, w.branch, selected);
+    if (mb) return mb;
+  }
   const sha = first.includes('branch: Created from') && first.split(' ')[1];
   if (/^[0-9a-f]{40}$/.test(sha || '')) return sha.slice(0, 12);
   return !hasBranch(main, 'main') && hasBranch(main, 'master') ? 'master' : 'main';
@@ -152,7 +157,7 @@ export async function basePreview({ projects = config.projectsDir, repo, slug = 
   const tip = (ref) => read('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`);
   const [start, end] = await Promise.all([
     tip(origin.ok ? 'refs/remotes/origin/HEAD' : `refs/heads/${preview.defaultBranch}`),
-    tip(settings.base || `refs/heads/${base}`),
+    tip(settings.base ? profileRef(main, base) : `refs/heads/${base}`),
   ]);
   if (!start.ok || !start.out) return unknown('Git could not find the default branch commit.');
   if (!end.ok || !end.out) return unknown('Git could not find the base commit.');
@@ -175,7 +180,7 @@ async function checkedBase(repo, slug, base) {
   if (!base || (base !== p.base && base !== p.defaultBranch)) {
     throw new Error('That branch was not offered. Reload the panel.');
   }
-  if (p.from === 'profile' && base === p.base) return { base, ref: base, fetch: true };
+  if (p.from === 'profile' && base === p.base) return { base, ref: profileRef(path.join(config.projectsDir, repo), base), fetch: true };
   // The only local defaults are main and master. Git keeps the remotes/
   // prefix on an ambiguous short remote name.
   const remote = base !== p.base && base.includes('/');
@@ -240,9 +245,9 @@ export async function makeTree({ projects = config.projectsDir, repo, slug, choi
   if (fs.existsSync(folder)) throw new Error(`The folder ${homeShort(folder)} already exists. Nothing was made.`);
   if (!(await git(['check-ref-format', '--branch', branch], main)).ok) throw new Error(`${branch} is no valid branch name (from the profile of ${repo}). Nothing was made.`);
   if ((await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], main)).ok) throw new Error(`The branch ${branch} already exists in ${repo}. Nothing was made.`);
-  const { base, ref = base, fetch = !!t.base } = choice ?? { base: plannedBase(t) };
+  const { base, ref = t.base ? profileRef(main, base) : `refs/heads/${base}`, fetch = !!t.base } = choice ?? { base: plannedBase(t) };
   if (!base) throw new Error(`${homeShort(main)} is not on a branch. Check out a branch there first.`);
-  const fetchError = fetch ? await fetchBase(main, base) : null;
+  const fetchError = fetch && ref.startsWith('refs/remotes/') ? await fetchBase(main, ref.slice('refs/remotes/'.length)) : null;
   if (!(await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], main)).ok) throw new Error(`The base ${base} is not in ${homeShort(main)}. Nothing was made.`);
   const made = await git(['worktree', 'add', '-b', branch, folder, ref], main);
   if (!made.ok) throw new Error(`git worktree add failed: ${made.err.slice(0, 300)}`);

@@ -16,7 +16,7 @@ The loader knows more sections (`ticket`, `adr`, `notes`, `prune`, `pr`: inputs 
 
 | Section | Keys | Used for |
 | --- | --- | --- |
-| `[git]` | `base` (default `origin/main`), `branch_prefix` (default `initials`: derived from `git config user.name`, or `WORKTREE_BRANCH_PREFIX`; any other value is the prefix itself, no trailing dash) | the branch a feature worktree is made from, its branch name `<prefix>-<slug>`, the review base |
+| `[git]` | `base` (only an explicit value selects a starting branch), `branch_prefix` (default `initials`: derived from `git config user.name`, or `WORKTREE_BRANCH_PREFIX`; any other value is the prefix itself, no trailing dash) | the branch a feature worktree is made from, its branch name `<prefix>-<slug>`, the review base |
 | `[worktree]` | `parent` (`..`), `name` (`{repo}-{slug}`), `link` (list; absent = the defaults), `setup` (list of commands; absent = the defaults) | where the worktree is, which ignored files it links from the main checkout, how it is set up |
 | `[checks]` | `run` (list of shell commands, run in the worktree, first failure stops) | the check after each queue item; an empty list is no check |
 | `[review]` | `pr` (a skill or command that pushes and opens the PR; absent = no remote, no PR) | the "Open PR ›" step |
@@ -47,6 +47,8 @@ success = "the feature note has a `**Monitored:** YYYY-MM-DD ok` line"
 ```
 
 (`git.branch_prefix` is left out on purpose: the default `initials` gives each user their own prefix.)
+
+The loader retains its `origin/main` default for other consumers. Its JSON field `config.git.base_explicit` records whether the profile supplied `git.base`. With only a prefix or other settings, Lynceus previews the checkout and asks for a choice under the usual [worktree rules](worktrees.md). Writing `base = "origin/main"` explicitly still selects it.
 
 ## Tests
 

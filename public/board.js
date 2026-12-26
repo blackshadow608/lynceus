@@ -17,16 +17,17 @@ export function newFeatureWarnings(b, helpers) {
   return repo && b.gitRepos.includes(repo) ? profileWarnings(b.wtPlans?.[repo]?.profile) : '';
 }
 
-export function newFeatureWorktreeLine(b, helpers) {
+export function newFeatureWorktreeLine(b, helpers, preview) {
   const { esc, branchOf, formRepo, formTitle } = helpers;
   const repo = formRepo(b), slug = slugOf(formTitle());
   if (!repo) return 'Choose a repo to see if it also gets a worktree.';
   if (!b.gitRepos.includes(repo)) return `<code>${esc(b.projectsDir)}/${esc(repo)}</code> has no git folder: only the note is made.`;
   const p = b.wtPlans?.[repo], at = (x) => esc(String(x || '').replaceAll('{slug}', slug || '<name>'));
   if (!p) return `Also makes the git worktree <code>${esc(b.projectsDir)}/${esc(repo)}-${esc(slug || '<name>')}</code> on branch <code>${esc(branchOf(slug || '<name>'))}</code>, from the branch its main checkout is on, and runs its setup command (if one is set). The tool never merges.`;
+  const base = preview?.repo === repo ? preview.base : p.base;
   const src = p.profile.reading ? 'profile: reading…' : p.profile.error ? `the profile failed (${esc(p.profile.error)}): defaults` : p.profile.source ? `profile <code>${esc(p.profile.source)}</code>` : 'no profile: defaults';
   const setup = p.setup ? `runs <code>${esc(p.setup)}</code>` : p.setupDefault ? 'runs the default setup (direnv, uv, when needed)' : 'runs no setup command';
-  return `Also makes the git worktree <code>${at(p.folder)}</code> on branch <code>${at(p.branch)}</code>, from <code>${esc(p.base || '?')}</code>, and ${setup} (${src}). The tool never merges.`;
+  return `Also makes the git worktree <code>${at(p.folder)}</code> on branch <code>${at(p.branch)}</code>, from <code>${esc(base || '?')}</code>, and ${setup} (${src}). The tool never merges.`;
 }
 
 // One feature = two lines. Line 1: name and where it lives. Line 2: the next step.

@@ -37,8 +37,21 @@ if (args[0] === '--version') {
   console.log(JSON.stringify({ loggedIn: MODE !== 'logout' }));
 } else if (name === 'codex' && args[0] === 'login') {
   if (MODE === 'auth-hang') return hang();
+  if (process.env.HOLD_LOGIN) {
+    const gate = process.env.HOLD_LOGIN;
+    fs.writeFileSync(gate, 'waiting');
+    const timer = setInterval(() => {
+      if (!fs.existsSync(gate)) {
+        clearInterval(timer);
+        console.error(MODE === 'logout' ? 'Not logged in' : 'Logged in using ChatGPT');
+      }
+    }, 10);
+    return;
+  }
   if (MODE === 'unknown-auth') { console.error('Status unavailable'); process.exit(1); }
   console.error(MODE === 'logout' ? 'Not logged in' : 'Logged in using ChatGPT');
+} else if (name === 'claude' && args[0] === '--bg') {
+  console.log('backgrounded · abcdef12 · fixture');
 } else {
   process.exit(1);
 }
@@ -218,6 +231,26 @@ test('codex trust: a trust_level other than "trusted" fails', async () => {
   assert.match(r.checks[2].fix, /codex` in this folder/);
 });
 
+test('Codex trust requires a complete quoted project header and value, allowing comments', async () => {
+  fresh(); process.env.MODE = 'ok';
+  const dir = freshDir();
+  const header = '[projects."' + dir + '"]';
+  for (const [section, level, status] of [
+    [header + ' # folder', '"untrusted"', 'fail'],
+    [header, "'untrusted' # refused", 'fail'],
+    ["[projects.'" + dir + "'] # folder", "'trusted'", 'pass'],
+    [header + ' junk', '"untrusted"', 'warn'],
+    [header, '"trusted" trailing', 'warn'],
+    [header, '"untrusted" trailing', 'warn'],
+    [header, "'untrusted\"", 'warn'],
+  ]) {
+    fs.writeFileSync(path.join(codexHomeDir, 'config.toml'), section + '\ntrust_level = ' + level + '\n');
+    const r = await preflightFor({ provider: 'codex', dir });
+    assert.equal(r.checks[2].status, status, section + ' ' + level);
+    assert.equal(r.blocked, status === 'fail');
+  }
+});
+
 test('codex trust: no config.toml warns', async () => {
   fresh(); process.env.MODE = 'ok';
   const emptyHome = path.join(root, 'codex-home-empty');
@@ -275,7 +308,7 @@ const projects = path.join(root, 'projects');
 fs.mkdirSync(projects, { recursive: true });
 
 const servers = [];
-async function startServer(mode = 'ok') {
+async function startServer(mode = 'ok', env = {}) {
   const port = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
   const child = spawn(process.execPath, [path.resolve(here, '../src/server.mjs')], {
     cwd: path.resolve(here, '..'),
@@ -287,7 +320,7 @@ async function startServer(mode = 'ok') {
       LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_PROJECTS: projects,
       LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(codexHomeDir, 'sessions'),
       LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(codexHomeDir, 'archived_sessions'),
-      LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_POLL: '1000',
+      LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_POLL: '1000', ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -345,6 +378,54 @@ test('POST /api/preflight answers the same shape as preflightFor, for a real fol
 
 // ---- launch() refuses a confirmed error, and lets a warning through (POST /api/start) -----------------------
 
+test('preflight and start reject an escaping link and enforce declined trust through an alias', async () => {
+  const s = await startServer();
+  const outside = path.join(projects, 'escape'), alias = path.join(projects, 'alias');
+  const actual = path.join(projects, 'actual');
+  fs.mkdirSync(actual);
+  fs.symlinkSync(bin, outside);
+  fs.symlinkSync(actual, alias);
+  trustCodex(codexHomeDir, fs.realpathSync(actual), 'untrusted');
+  trustClaude(actual, false);
+  for (const provider of ['codex', 'claude']) {
+    const preview = (dir) => s.post('/api/preflight', { provider, dir });
+    const start = (cwd) => s.post('/api/start', { provider, cwd, prompt: 'alias' });
+    for (const route of [preview, start]) {
+      const res = await route(outside);
+      assert.equal(res.status, 400);
+      assert.match((await res.json()).error, /folder does not exist/);
+    }
+    assert.equal((await (await preview(alias)).json()).blocked, true);
+    const res = await start(alias);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /folder trust/);
+  }
+});
+
+test('missing executable blocks start and skips sign-in', async () => {
+  const s = await startServer('ok', { LYNCEUS_CLAUDE: path.join(bin, 'missing') });
+  const dir = path.join(projects, 'missing-cli');
+  fs.mkdirSync(dir);
+  const preview = await (await s.post('/api/preflight', { provider: 'claude', dir })).json();
+  assert.deepEqual(preview.checks.slice(0, 2).map(c => c.status), ['fail', 'skip']);
+  const res = await s.post('/api/start', { provider: 'claude', cwd: dir, prompt: 'hello' });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /Claude CLI/);
+});
+
+test('POST /api/start dispatches exactly once on a warning', async () => {
+  const log = path.join(root, 'warning.log');
+  const s = await startServer('unknown-auth', { CALLS: log });
+  const dir = path.join(projects, 'warning');
+  fs.mkdirSync(dir);
+  const preview = await (await s.post('/api/preflight', { provider: 'claude', dir })).json();
+  assert.equal(preview.checks[1].status, 'warn');
+  const res = await s.post('/api/start', { provider: 'claude', cwd: dir, key: 'queue', item: 'fixture', prompt: 'warn-only' });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).sessionId, 'abcdef12');
+  assert.equal(fs.readFileSync(log, 'utf8').match(/^claude --bg /gm)?.length, 1);
+});
+
 test('POST /api/start is blocked with the readiness message when a row fails, and no session starts', async () => {
   const s = await startServer('cli-fail');
   const dir = path.join(projects, 'blocked'); fs.mkdirSync(dir, { recursive: true });
@@ -366,7 +447,7 @@ test('dryRun runs no readiness check at all, even with a broken CLI', async () =
 
 // ---- a fail row pauses a queue run with the readiness message, not a wasted item by item burn-down ----------
 
-test('a fail row pauses a queue run instead of starting a session', async (t) => {
+function queueFixture(t, mode, stop = false) {
   const qroot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-preflight-queue-')));
   t.after(() => fs.rmSync(qroot, { recursive: true, force: true }));
   const app = path.join(qroot, 'projects', 'app');
@@ -375,13 +456,24 @@ test('a fail row pauses a queue run instead of starting a session', async (t) =>
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: app, encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main');
   git('commit', '-q', '--allow-empty', '-m', 'base');
-  git('checkout', '-qb', 'work');
+  if (mode === 'cli-fail') git('checkout', '-qb', 'work');
+  const branch = git('branch', '--show-current');
+  const refs = git('show-ref');
   fs.writeFileSync(path.join(vault2, 'Plans/app/pf.md'), '# PF\n\n**Kind:** feature\n**Stage:** Build\n**Approach:** test it\n\n## Decisions\n\n## Tasks\n');
-  fs.writeFileSync(path.join(vault2, 'Plans/app/pf/issues/01.md'), '# 01 — First\n\n**Status:** ready-for-agent\n**Model:** haiku\n**Effort:** low\n\n## What to build\n\nFixture.\n');
+  const settings = mode === 'cli-fail' ? '**Model:** haiku\n**Effort:** low' : '**Provider:** codex';
+  fs.writeFileSync(path.join(vault2, 'Plans/app/pf/issues/01.md'), `# 01 — First\n\n**Status:** ready-for-agent\n${settings}\n\n## What to build\n\nFixture.\n`);
   const scope = 'app/pf';
   const runner = `
-    import { queueOp, runSummary } from './src/queue.mjs';
+    import fs from 'node:fs';
+    import { setTimeout as delay } from 'node:timers/promises';
+    import { queueOp, queueBusy } from './src/queue.mjs';
     await queueOp({ scope: ${JSON.stringify(scope)}, op: 'start', count: 1 });
+    if (process.env.HOLD_LOGIN) {
+      while (!fs.existsSync(process.env.HOLD_LOGIN)) await delay(10);
+      await queueOp({ scope: 'app/pf', op: 'stop' });
+      fs.unlinkSync(process.env.HOLD_LOGIN);
+    }
+    while (queueBusy()) await delay(10);
   `;
   const env = {
     ...process.env, HOME: home, CODEX_HOME: codexHomeDir,
@@ -391,13 +483,36 @@ test('a fail row pauses a queue run instead of starting a session', async (t) =>
     LYNCEUS_PLUGINS: path.join(qroot, 'no-plugins'), LYNCEUS_SESSIONS: path.join(qroot, 'sessions'),
     LYNCEUS_CODEX_SESSIONS: path.join(qroot, 'codex/sessions'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(qroot, 'codex/archived_sessions'),
     LYNCEUS_USAGE_DIR: path.join(qroot, 'usage'),
-    LYNCEUS_CLAUDE: path.join(bin, 'claude'), MODE: 'cli-fail',
+    LYNCEUS_CLAUDE: path.join(bin, 'claude'), MODE: mode, CALLS: path.join(qroot, 'calls'),
+    ...(stop && { HOLD_LOGIN: path.join(qroot, 'login') }),
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
   };
   execFileSync(process.execPath, ['--input-type=module', '-e', runner], { cwd: path.resolve(here, '..'), env, timeout: 30_000 });
   const saved = JSON.parse(fs.readFileSync(path.join(qroot, 'data', 'queue.json'), 'utf8'));
   const run = saved.runs.find((r) => r.scope === scope);
+  assert.doesNotMatch(fs.readFileSync(env.CALLS, 'utf8'), /^codex app-server|^claude --bg/m);
+  assert.equal(run.current, null);
+  assert.equal(git('branch', '--show-current'), branch);
+  assert.equal(git('show-ref'), refs);
+  return run;
+}
+
+test('a failed Claude CLI pauses a queue on its existing work branch', (t) => {
+  const run = queueFixture(t, 'cli-fail');
   assert.equal(run.status, 'paused');
   assert.match(run.reason, /Claude is not ready in this folder/);
-  assert.equal(run.current, null, 'no session was started for the item');
 });
+
+test('logged-out Codex pauses before the first queue branch or session', (t) => {
+  const run = queueFixture(t, 'logout');
+  assert.equal(run.status, 'paused');
+  assert.match(run.reason, /Codex is not ready in this folder: Codex auth/);
+});
+
+for (const mode of ['ok', 'logout']) {
+  test('Stop during login leaves the queue idle with zero launches: ' + mode, (t) => {
+    const run = queueFixture(t, mode, true);
+    assert.equal(run.status, 'idle');
+    assert.match(run.reason, /Queue stopped by you/);
+  });
+}
