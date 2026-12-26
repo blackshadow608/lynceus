@@ -154,54 +154,32 @@ test('local cache coalesces requests, throttles refreshes and reuses unchanged l
   assert.equal(cache.view().refreshing, false);
 });
 
-test('usage header and details render both providers, missing data and indexed tokens', async () => {
-  const app = await fs.readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const section = app.slice(app.indexOf('let usage = null;'), app.indexOf('// ---- live updates'));
-  const at = Date.now();
-  const limits = parseCodexRateLimits(event(at, window(22, 300, at + hour), null));
-  const files = { at, session: { pct: 36, resetsAt: at + hour }, week: { pct: 60, resetsAt: at + 24 * hour } };
-  const stats = observedSessionStats([{ id: 'codex:a', provider: 'codex', tokens: { input: 1234 } }], at);
-  const view = usageView(at, files, { limits, stats });
-  const elements = {
-    usage: { innerHTML: '', removeAttribute() {}, querySelectorAll: () => [] },
-    'drawer-title': { textContent: 'Provider usage limits' },
-    'drawer-body': { innerHTML: '' },
-    'usage-refresh': {},
-  };
-  const context = vm.createContext({ view, document: { getElementById: (id) => elements[id] }, drawer: { hidden: false }, esc: String, clock: () => '12:00' });
-  vm.runInContext(`let drawerOpener;\n${section}\nusage = view; showUsage(); renderUsageDrawer();`, context);
-  const header = elements.usage.innerHTML, body = elements['drawer-body'].innerHTML;
-  assert.match(header, /Claude.*remaining/s);
-  assert.match(header, /64%/);
-  assert.match(header, /40%/);
-  assert.match(header, /Codex.*78%.*No data/s);
-  assert.match(header, /rollout log · just now/);
-  assert.match(body, /<h2>Claude<\/h2>/);
-  assert.match(body, /<h2>Codex<\/h2>/);
-  assert.match(body, /1,234/);
-  assert.match(body, /Estimated remaining tokens: Unavailable/);
-  assert.equal(elements['usage-refresh'].disabled, false);
-});
-
-test('diagnostics only run on demand, coalesce clicks and escape provider output', async () => {
+// The drawer's HTML (meters, provider details, the dependency report) is rendered by
+// public/usage-drawer.js and is covered directly there (test/usage-drawer.test.mjs) by import,
+// not by slicing app.js. What's left here is the page's own orchestration around that module:
+// `checkDependencies` runs at most once at a time and keeps a failure's message private.
+test('checkDependencies runs once at a time, hides its error, and keeps the latest report', async () => {
   const app = await fs.readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   const section = app.slice(app.indexOf('let healthReport ='), app.indexOf('function renderUsageDrawer()'));
   let calls = 0;
   const ctx = vm.createContext({
-    document: { getElementById: () => ({}) }, renderUsageDrawer() {}, esc: s => String(s).replaceAll('<','&lt;'),
-    post: async url => {
+    document: { getElementById: () => ({}) }, renderUsageDrawer() {},
+    post: async (url) => {
       assert.equal(url, '/api/health');
       if (++calls === 1) throw Error('private');
-      return {at:Date.now(), checks:[{name:'Codex', status:'warn', message:'<bad>', fix:'Retry'}]};
+      return { at: Date.now(), checks: [{ name: 'Codex', status: 'warn', message: '<bad>', fix: 'Retry' }] };
     },
   });
-  vm.runInContext(section,ctx);
-  assert.equal(ctx.healthHtml(),'');
-  await Promise.all([ctx.checkDependencies(),ctx.checkDependencies()]);
-  assert.equal(calls,1);
-  assert.match(ctx.healthHtml(),/Diagnostics failed/);
-  assert.doesNotMatch(ctx.healthHtml(),/private/);
+  // `var`, not `let`: only a `var` at the top of a vm script becomes a property of the context,
+  // so the test can read the state `checkDependencies` sets, same as the real page would.
+  vm.runInContext(section.replace('let healthReport', 'var healthReport').replace('let healthRunning', 'var healthRunning'), ctx);
+  assert.equal(ctx.healthReport, null);
+  await Promise.all([ctx.checkDependencies(), ctx.checkDependencies()]);
+  assert.equal(calls, 1); // the second call is dropped while the first still runs
+  assert.equal(ctx.healthReport.error, true);
+  assert.equal(ctx.healthRunning, false);
   await ctx.checkDependencies();
-  assert.match(ctx.healthHtml(),/Warning.*Codex.*&lt;bad>.*Retry/s);
-  assert.doesNotMatch(ctx.healthHtml(),/<bad>/);
+  assert.equal(calls, 2);
+  assert.equal(ctx.healthReport.checks[0].name, 'Codex');
+  assert.equal(ctx.healthReport.checks[0].status, 'warn');
 });

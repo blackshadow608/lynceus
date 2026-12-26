@@ -2,6 +2,21 @@
 
 The application uses local CSS and native controls. Load shared tokens and components from `public/style.css` first. The navigation shell, board and feature page each have a separate stylesheet. Scope selectors to their screen and reuse the tokens below.
 
+## Modules
+
+`public/app.js` is the entry point: routing, the live page state (`current`, `usage`, `healthReport`, …), DOM writes, and every fetch. A cohesive area with no DOM of its own moves out behind an explicit interface — a function (or a small factory) that takes its data and the exact helpers it needs as arguments, never a bare reference to an `app.js` global. `app.js` imports it back and keeps the DOM, the live state and any call site outside this task's scope (the queue page, the start form) unchanged.
+
+| File | Owns | Takes |
+| --- | --- | --- |
+| `public/board.js` | The Board: `boardRow`, `boardView`, the "New feature" form text (`newFeatureWarnings`, `newFeatureWorktreeLine`, `slugOf`) | `boardRow(f, helpers)`, `boardView(b, ui, helpers)` — `ui` is `{ addingFeature, chip }` read from `current`; `helpers` is the formatting, badge and profile-warning functions, plus `formRepo`/`formTitle` to read the live new-feature form |
+| `public/usage-drawer.js` | Pure HTML for the usage header and the "Provider usage limits" drawer body (meters, provider detail, the dependency report) | `usageHeaderHtml`, `usageWarnHtml`, `usageDrawerBodyHtml`, `healthReportHtml`, each `(data…, { esc, clock })`. `app.js` keeps the state (`usage`, `healthReport`, `healthRunning`), the DOM writes (`showUsage`, `renderUsageDrawer`) and the fetches (`loadUsage`, `checkDependencies`, `refreshUsagePanel`) |
+| `public/plugin-tasks.js` | The task list of a plugin's note | `pluginTasks(data, { esc, plain, more })` |
+| `public/notepick.js` | Type-to-filter of the new-task note picker | `matchNotes(notes, query)` |
+| `public/swapbase.js` | Swapping a folder's base/profile/rules into a draft prompt | `swapBase`, `swapProfile`, `swapRules`, `fillPrompt`, `swapFolder`, `launchPrompt` |
+| `public/provider.js` | Per-provider start args, the model/approach pick and the run step | see `docs/sessions.md`, `docs/codex.md` |
+
+Each has a direct test importing it (`test/<name>.test.mjs`), so its behaviour is checked without slicing `app.js`'s source. A test that still needs a slice of `app.js` (something not pulled into its own module, such as `applyFilter` or `checkDependencies`) stays a slice: do not pass it fixtures that belong to an extracted module instead.
+
 ## Tokens
 
 Dark is the `prefers-color-scheme: dark` block; light is `:root`. Both keep the same names.
