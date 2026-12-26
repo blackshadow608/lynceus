@@ -246,6 +246,7 @@ function nfRefresh() {
   current.nfPreview = null;
   nfLine();
   delete button.dataset.base;
+  delete button.dataset.autoBase;
   button.textContent = 'Create the feature';
   button.disabled = false;
   if (current.data.gitRepos.includes(repo)) {
@@ -695,7 +696,7 @@ async function previewBase(button, box, args, showBase) {
     box.innerHTML = `<div style="color:var(--good)">${message} Nothing extra comes in.</div>`;
     // A behind-only checkout brings no extra commits but has a distinct tip.
     if (!same && !profile) {
-      button.dataset.base = base;
+      button.dataset.autoBase = base;
       button.textContent += ` from ${base}`;
     }
     button.disabled = false;
@@ -717,15 +718,22 @@ async function previewBase(button, box, args, showBase) {
   };
 }
 
+function previewWorktree(f, button) {
+  const repo = button.dataset.worktree, c = f.worktree.choices.find((x) => x.repo === repo);
+  const row = button.closest('[data-tree-plan]');
+  const args = { key: f.key, slug: f.slug };
+  if (repo !== f.repo) args.repo = repo;
+  delete button.dataset.autoBase;
+  button.textContent = `Make worktree in ${repo}`;
+  previewBase(button, row.querySelector('[data-preview]'), args, (base) => {
+    row.querySelector('p').innerHTML = worktreeLine(c, base);
+  });
+}
+
 function previewWorktrees(f) {
   for (const button of app.querySelectorAll('[data-worktree]')) {
-    const repo = button.dataset.worktree, c = f.worktree.choices.find((x) => x.repo === repo);
     const row = button.closest('[data-tree-plan]');
-    const args = { key: f.key, slug: f.slug };
-    if (repo !== f.repo) args.repo = repo;
-    const check = () => previewBase(button, row.querySelector('[data-preview]'), args, (base) => {
-      row.querySelector('p').innerHTML = worktreeLine(c, base);
-    });
+    const check = () => previewWorktree(f, button);
     const details = row.closest('details');
     if (details) details.addEventListener('toggle', check, { once: true });
     else check();
@@ -2351,7 +2359,7 @@ function startForm(f, options, drafts = new Map(), selected = null, inherited = 
   const models = claude ? rd.models || [] : agent?.models || [];
   const efforts = claude ? rd.efforts || [] : agent?.efforts || [];
   const readiness = codex || claude;
-  showDrawer(claude ? 'Start a session' : `Start a ${agent?.label || provider} session`, `<span>${esc(f.title)} · ${esc(item)}</span>`, `${claude ? usageWarn() : ''}${readiness ? '<div id="preflight-box" role="status"></div>' : ''}<div class="form start-form">
+  showDrawer(claude ? 'Start a session' : `Start a ${agent?.label || provider} session`, `<span>${esc(f.title)} · ${esc(item)}</span>`, `${claude ? usageWarn() : ''}<div id="preflight-box" role="status"></div><div class="form start-form">
     ${agent && agents.length > 1 ? `<div><label class="label" for="start-provider">Agent for this session</label>
       <select id="start-provider">${agents.map((a) => `<option value="${esc(a.id)}"${a.id === provider ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select>
       <p class="meta">Switching keeps separate drafts for each agent.</p></div>` : ''}
@@ -2403,7 +2411,7 @@ function startForm(f, options, drafts = new Map(), selected = null, inherited = 
     field('dir').addEventListener('change', loadSkills);
     loadSkills();
   }
-  if (readiness) watchPreflight(provider, field('dir'));
+  watchPreflight(readiness ? provider : null, field('dir'));
 }
 
 // Each form owns its requests. Even a quick A → B → A must discard the first A.
@@ -2413,8 +2421,14 @@ function watchPreflight(provider, folder) {
   let latest = 0;
   async function check() {
     const request = ++latest, dir = folder.value;
+    const missing = !dir.trim();
+    lockStart(launch, 'blocked', missing);
+    lockStart(drawer.querySelector('[data-copy="1"]'), 'blocked', missing);
+    if (missing || !provider) {
+      box.innerHTML = preflightBoxHtml(missing ? 'no-folder' : null, { esc });
+      return;
+    }
     box.innerHTML = preflightBoxHtml('loading', { esc });
-    lockStart(launch, 'blocked', false);
     const answer = await post('/api/preflight', { provider, dir }).catch(() => null);
     if (!box.isConnected || drawer.hidden || request !== latest || folder.value !== dir) return;
     box.innerHTML = preflightBoxHtml(answer?.checks?.length ? { provider, ...answer } : 'error', { esc });
@@ -2441,7 +2455,8 @@ async function loadCodexChoices(f, options, opts) {
   const launch = document.querySelector('[data-go=start]'), copy = document.querySelector('[data-copy="1"]');
   const lock = (on) => {
     lockStart(launch, 'models', on);
-    for (const el of [model, effort, copy, save, reset].filter(Boolean)) el.disabled = on;
+    lockStart(copy, 'models', on);
+    for (const el of [model, effort, save, reset].filter(Boolean)) el.disabled = on;
   };
   lock(true);
   let models;
@@ -2532,6 +2547,7 @@ async function loadSkills() {
   const box = document.getElementById('start-skills');
   const dir = document.getElementById('start-dir')?.value;
   if (!box) return;
+  if (!dir?.trim()) { box.replaceChildren(); return; }
   const list = await fetch(`/api/skills?dir=${enc(dir || '')}`).then((r) => r.json()).catch(() => []);
   if (!document.body.contains(box)) return;
   box.innerHTML = list.length ? `<span class="meta">Skills:</span>${list.map((k) => `<button type="button" class="btn small" data-skill="${esc(k.name)}" title="${esc(k.about)} (${esc(k.where)})">/${esc(k.name)}</button>`).join('')}` : '<span class="meta">No skills found.</span>';
@@ -2636,9 +2652,15 @@ document.addEventListener('click', (e) => {
     el.textContent = 'Making… (git, then setup)';
     const options = el.closest('[data-tree-plan]').querySelector('fieldset');
     if (options) options.disabled = true;
-    post('/api/worktree', { op: 'make', key: f.key, repo, base: el.dataset.base })
+    post('/api/worktree', { op: 'make', key: f.key, repo, base: el.dataset.base, autoBase: el.dataset.autoBase })
       .then((out) => { current.wtResult = { key: f.key, ...out }; if (current.wtFailed?.key === f.key) current.wtFailed = null; current.text = null; return load(false); })
-      .then(() => toast('Worktree made'), (err) => { if (options) options.disabled = false; el.disabled = false; el.textContent = label; toast(err.message, true); });
+      .then(() => toast('Worktree made'), (err) => {
+        if (options) options.disabled = false;
+        el.disabled = false;
+        el.textContent = label;
+        if (el.isConnected && el.dataset.autoBase) previewWorktree(f, el);
+        toast(err.message, true);
+      });
   } else if ((el = hit('[data-wt-remove]'))) {
     const f = current.data, repo = el.dataset.wtRemove;
     if (el.disabled) return;
@@ -2659,7 +2681,7 @@ document.addEventListener('click', (e) => {
     if (current.data.gitRepos?.includes(nfRepo())) el.textContent = 'Making the note and the worktree… (git, then setup)';
     const inputs = el.closest('.form').querySelectorAll('input, select');
     for (const input of inputs) input.disabled = true;
-    post('/api/newfeature', { repo: nfRepo(), base: el.dataset.base, title: v('nf-title'), problem: v('nf-problem'), goal: v('nf-goal') })
+    post('/api/newfeature', { repo: nfRepo(), base: el.dataset.base, autoBase: el.dataset.autoBase, title: v('nf-title'), problem: v('nf-problem'), goal: v('nf-goal') })
       .then((out) => {
         current.addingFeature = false;
         current.wtFailed = out.worktreeError ? { key: out.key, message: out.worktreeError } : null;
@@ -2667,7 +2689,13 @@ document.addEventListener('click', (e) => {
         current.openWorktree = !!(out.worktree || out.worktreeError);
         toast(out.worktreeError ? 'Feature created, worktree failed' : out.worktree ? 'Feature and worktree created' : 'Feature created', !!out.worktreeError);
         location.hash = `#/f/${enc(out.key)}`;
-      }, (err) => { for (const input of inputs) input.disabled = false; el.disabled = false; el.textContent = label; toast(err.message, true); });
+      }, (err) => {
+        for (const input of inputs) input.disabled = false;
+        el.disabled = false;
+        el.textContent = label;
+        if (el.isConnected && el.dataset.autoBase) nfRefresh();
+        toast(err.message, true);
+      });
   } else if ((el = hit('[data-first]'))) {
     const it = current.data.items[+el.dataset.i];
     post('/api/act', { action: 'priority', file: it.doc, line: it.line, to: el.dataset.first })

@@ -676,20 +676,24 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     if (!dryRun && (claim != null || taskContext != null)) validateTaskClaim(claim, taskContext);
   };
   validateTask();
+  const featureOf = (vault) => vault?.features.find((f) => f.key === key);
+  const feature = key ? featureOf(scanVault()) : null;
   // Older tabs send only the item label. Honor an explicit provider in the ticket there too.
   if (key && item && !provider) {
-    const feature = scanVault().features.find((f) => f.key === key);
     const label = researchOfItem(item) ?? item;
     provider = feature?.tickets.find((t) => `${t.num} ${t.title}` === label)?.note.provider;
   }
   provider ||= 'claude';
   const start = executorFor(provider, callbacks.fromQueue);
-  const trees = key ? scanVault().features.find((f) => f.key === key)?.worktrees || [] : [];
-  const { dir, target } = launchFolder(cwd, trees);
+  const { dir, target } = launchFolder(cwd, feature?.worktrees);
   // Recheck after asynchronous preparation, including Codex model and thread setup.
   const validateLaunch = () => {
-    callbacks.checkActive?.();
-    if (launchFolder(dir, trees).target !== target) throw new Error('The launch folder changed. Reload and try again.');
+    const vault = callbacks.fromQueue ? load().vault : key ? scanVault() : null;
+    callbacks.checkActive?.(vault);
+    const current = featureOf(vault);
+    if (feature && !current) throw new Error('This feature is no longer in the vault.');
+    if (feature?.worktrees.length && !current.worktrees.length) throw new Error('The worktree assignment changed. Reload and try again.');
+    if (launchFolder(dir, current?.worktrees).target !== target) throw new Error('The launch folder changed. Reload and try again.');
     validateTask();
   };
   // Readiness is checked here, not in a server gate, so the page button, MCP `do` and the queue share one refusal.
@@ -733,7 +737,7 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
   }
   validateLaunch();
   if (callbacks.prepareBranch) {
-    await callbacks.prepareBranch();
+    await callbacks.prepareBranch(validateLaunch);
     validateLaunch();
   }
   const result = await start({ key, item, dir, text, name, model, effort, dryRun, validateTask: validateLaunch, callbacks });

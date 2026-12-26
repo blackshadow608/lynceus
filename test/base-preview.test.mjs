@@ -219,8 +219,9 @@ test('a detached checkout can choose the default without attaching HEAD', async 
   assert.equal(git('branch', '--show-current'), '');
 });
 
-test('review follows the selected remote base despite a divergent main checkout', async () => {
-  const repo = 'review', git = checkout(repo);
+for (const logs of [true, false]) test('review follows the selected remote base with reflogs ' + logs, async () => {
+  const repo = 'review-' + logs, git = checkout(repo);
+  git('config', 'core.logAllRefUpdates', String(logs));
   git('branch', 'side');
   fs.writeFileSync(path.join(projects, repo, 'default.txt'), 'upstream');
   git('add', 'default.txt');
@@ -232,10 +233,53 @@ test('review follows the selected remote base despite a divergent main checkout'
   git('commit', '-q', '--allow-empty', '-m', 'Side only');
   const { worktree } = await newFeatureOp({ repo, title: 'Next', base: 'origin/main' });
   const { scanVault } = await import('../src/vault.mjs');
-  const feature = scanVault().features.find(f => f.key === 'review/next');
+  const feature = scanVault().features.find(f => f.key === repo + '/next');
+  if (!logs) {
+    assert.equal(fs.existsSync(path.join(projects, repo, '.git/logs/refs/heads', worktree.branch)), false);
+    git('update-ref', '-d', 'refs/remotes/origin/main'); // Also exercise the saved commit fallback.
+  }
   const base = baseOf(feature);
   assert.equal(base, start.slice(0, 12));
   assert.equal(git('diff', '--stat', base, worktree.branch), '');
   assert.equal(git('rev-list', '--count', base + '..' + worktree.branch), '0');
   assert.equal(git('branch', '--show-current'), 'side');
+});
+
+test('both forms reject automatic behind-only choices after divergence and allow a fresh radio choice', async () => {
+  const repo = 'automatic', git = checkout(repo);
+  const file = note(repo, 'existing'), original = '# Existing\n\n**Kind:** feature\n';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, original);
+  git('branch', 'older');
+  git('commit', '-q', '--allow-empty', '-m', 'Main only');
+  git('checkout', '-q', 'older');
+  const p = await basePreview({ repo });
+  assert.equal(p.ahead, 0);
+  assert.equal(p.same, false);
+  const automatic = { autoBase: p.base };
+  const make = choice => worktreeOp({ op: 'make', key: repo + '/existing', ...choice });
+  const create = choice => newFeatureOp({ repo, title: 'New One', ...choice });
+  const green = await newFeatureOp({ repo, title: 'Green', ...automatic });
+  assert.equal(git('rev-parse', green.worktree.branch), git('rev-parse', 'older'));
+  git('commit', '-q', '--allow-empty', '-m', 'Unrelated');
+  const refs = git('show-ref'), trees = git('worktree', 'list', '--porcelain');
+  for (const submit of [make, create]) await assert.rejects(submit(automatic), choose);
+  assert.equal(git('show-ref'), refs);
+  assert.equal(git('worktree', 'list', '--porcelain'), trees);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.equal(fs.existsSync(note(repo, 'new-one')), false);
+  assert.equal((await make({ base: 'older' })).base, 'older');
+  assert.equal((await create({ base: 'main' })).worktree.base, 'main');
+});
+
+for (const base of ['absent', 'release/absent']) test('missing configured local base fails before any write: ' + base, async () => {
+  const repo = 'missing-' + base.replace('/', '-'), git = checkout(repo);
+  git('tag', base);
+  fs.writeFileSync(path.join(profiles, repo + '.json'), JSON.stringify({ config: { git: { base } } }));
+  const refs = git('show-ref'), trees = git('worktree', 'list', '--porcelain');
+  await assert.rejects(newFeatureOp({ repo, title: 'Next' }), /could not find .*absent/);
+  assert.equal(fs.existsSync(note(repo, 'next')), false);
+  assert.equal(git('show-ref'), refs);
+  assert.equal(git('worktree', 'list', '--porcelain'), trees);
+  assert.equal(fs.existsSync(path.join(projects, repo + '-next')), false);
 });

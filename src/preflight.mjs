@@ -77,7 +77,8 @@ function trustPaths(dir, target) {
 
 // Check both names. A link inside an allowed folder must not lead outside it.
 export function launchFolder(folder, trees = []) {
-  const dir = path.resolve(String(folder || ''));
+  if (typeof folder !== 'string' || !folder.trim()) throw new Error('Choose a folder for the session.');
+  const dir = path.resolve(folder);
   const roots = [os.homedir(), config.projectsDir];
   const target = roots.some(root => below(dir, root)) && real(dir);
   if (!target || !roots.some(root => below(target, real(root))) || !fs.statSync(target).isDirectory()) {
@@ -102,6 +103,34 @@ function claudeTrustRow(dirs) {
   return warn(name, 'No trust record for this folder.', fix);
 }
 
+// Ignore multiline examples without treating a delimiter in a comment or a
+// single-line string as an opening quote. Keep the surrounding table active.
+function* tomlLines(text) {
+  let multiline = '';
+  for (const raw of text.split('\n')) {
+    const inside = !!multiline;
+    let quote = '';
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i];
+      if (c === '\\' && (quote || multiline) === '"') { i++; continue; }
+      if (multiline) {
+        if (raw.startsWith(multiline.repeat(3), i)) {
+          // A run of four or five quotes ends with the closing delimiter.
+          while (raw[i + 1] === multiline) i++;
+          multiline = '';
+        }
+      } else if (quote) {
+        if (c === quote) quote = '';
+      } else if (c === '#') break;
+      else if (c === '"' || c === "'") {
+        if (raw.startsWith(c.repeat(3), i)) { multiline = c; i += 2; }
+        else quote = c;
+      }
+    }
+    if (!inside && !multiline) yield raw.trim();
+  }
+}
+
 // No TOML parser (zero dependencies): a narrow line scan for the section header and the `trust_level`
 // line inside it, nothing else. Never written, and no flag that grants trust is ever passed to Codex.
 function codexTrustRow(dirs) {
@@ -111,14 +140,13 @@ function codexTrustRow(dirs) {
   try { text = fs.readFileSync(path.join(codexHome(), 'config.toml'), 'utf8'); }
   catch { return warn(name, 'No trust record for this folder.', fix); }
   let matches = false, trusted = false;
-  for (const raw of text.split('\n')) {
-    const line = raw.trim();
+  for (const line of tomlLines(text)) {
     if (line.startsWith('[')) {
       const header = /^\[\s*projects\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\]\s*(?:#.*)?$/.exec(line);
       const key = header?.[1];
       matches = !!key && dirs.includes(key.startsWith("'") ? key.slice(1, -1) : json(key));
     } else if (matches) {
-      const m = /^trust_level\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
+      const m = /^(?:trust_level|"trust_level"|'trust_level')\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
       if (!m) continue;
       if ((m[1] ?? m[2]) !== 'trusted') return fail(name, 'Folder trust is not set to trusted.', fix);
       trusted = true;

@@ -80,3 +80,9 @@ test('a fail outranks a warn: the box is red, not amber', () => {
   assert.equal(html.split('Install Claude Code').length, 2);
   assert.doesNotMatch(html, /card pad amber/);
 });
+
+test('a missing folder is blocked before any provider check', () => {
+  const html = preflightBoxHtml('no-folder', { esc });
+  assert.match(html, /Blocked.*No folder is available/);
+  assert.doesNotMatch(html, /ready in this folder|still try to start/);
+});

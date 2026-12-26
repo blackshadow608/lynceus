@@ -296,20 +296,30 @@ async function startNext(s) {
   if (s.status !== 'running') return;
   if (repo.git && !workBranch) return stop(s, 'paused', `Not started: ${item.dir} is on no branch. Check out a work branch first.`);
   // busy holds this run until startNext returns. Stop can still cancel a pending launch.
-  const checkActive = () => {
+  const checkRunning = () => {
     if (s.status !== 'running') throw new Error('Queue stopped.');
   };
-  const prepareBranch = async () => {
+  // Check eligibility only before dispatch. A started agent can immediately edit its ticket.
+  const checkActive = (vault) => {
+    checkRunning();
+    if (item.kind !== 'ticket') return;
+    const latest = featureItems(s.scope, { vault })?.items.find(i => i.id === item.id);
+    if (!latest?.ready || latest.dir !== item.dir || latest.phase !== item.phase ||
+        latest.label !== item.label || (latest.run.provider || 'claude') !== (item.run.provider || 'claude')) {
+      throw new Error('The ticket changed during launch. Check its status, folder and provider before continuing.');
+    }
+  };
+  const prepareBranch = async (validateLaunch) => {
     if (!repo.git) return;
     const now = await repoState(item.dir);
     if (now.dirty.length || now.head !== repo.head || await currentBranch(item.dir) !== workBranch) {
       throw new Error('The checkout changed during launch. Check the folder before continuing.');
     }
-    checkActive();
     if (!DEFAULT_BRANCHES.includes(workBranch)) return;
+    validateLaunch();
     const name = branchName(config.branchPrefix, `queue-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`);
     const made = await run('git', ['checkout', '-b', name], item.dir);
-    checkActive();
+    checkRunning();
     if (!made.ok) throw new Error(`Could not make a work branch in ${item.dir}: ${made.err.slice(0, 200)}`);
     workBranch = name;
     say(s, `${item.dir} was on the default branch. The queue made the work branch ${name}; main is not touched.`);
@@ -323,9 +333,9 @@ async function startNext(s) {
     if (s.status !== 'running') return;
     const name = research ? researchItem(item.label) : item.label;
     const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, provider: run.provider || 'claude', model: run.model, effort: run.effort }, { fromQueue: true, checkActive, prepareBranch });
-    checkActive();
+    checkRunning();
     const branches = repo.git ? await branchesOf(item.dir) : {};
-    checkActive();
+    checkRunning();
     s.waiting = null;
     const { runInput, ...rest } = item;
     record(() => addQueueRun({ sessionId: started.sessionId, scope: s.scope, itemId: item.id, label: item.label, phase: research ? 'research' : 'build', model: run.model, effort: run.effort, source: run.source, startedAt: new Date().toISOString() }));

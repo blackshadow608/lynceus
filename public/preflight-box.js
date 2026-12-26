@@ -2,6 +2,7 @@
 const LABEL = { claude: 'Claude', codex: 'Codex' };
 
 export function preflightBoxHtml(state, { esc }) {
+  if (state === 'no-folder') return '<div class="card pad red"><span class="badge b-failed">Blocked</span> No folder is available. Check the project folder or worktree and reopen this form.</div>';
   if (state === 'loading') return '<span class="badge b-ready">Checking…</span>';
   if (state === 'error') return '<div class="card pad amber"><span class="badge b-needs-me">Unverified</span> Could not check readiness. You can still try to start.</div>';
   if (!state?.checks?.length || !LABEL[state.provider]) return '';
