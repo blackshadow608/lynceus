@@ -44,6 +44,7 @@ Plain text, not an import: a docs file loads only when you read it.
 | Before you change | Read |
 | --- | --- |
 | `data/` files, `src/queue.mjs`, `src/outcomes.mjs`, `src/store.mjs`, `src/picks.mjs` | `docs/data-and-queue-runs.md` |
+| `src/evidence.mjs` | `docs/data-and-queue-runs.md` |
 | `src/write.mjs`, `src/markers.mjs`, note parser in `src/vault.mjs` | `docs/writes.md` |
 | `src/plugins.mjs` (the run of a plugin script), `src/pty-keys.py` | `docs/external-scripts.md` |
 | `public/plugin-tasks.js`, `src/plugins.mjs`, `plugins/`, `plugin.json`, the plugin routes and pages (`public/app.js`, `page.js`), `data/plugins/`, `src/plugin-manager.mjs`, `src/plugin-policy.mjs`, `src/plugin-wasm-runner.mjs`, `plugin-staging/`, `plugin-managed/` | `docs/plugins.md` |
