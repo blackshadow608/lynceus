@@ -71,7 +71,9 @@ The flow calls skills of Matt Pocock's repo (MIT). The repo holds no copy: `skil
 
 ## Repo workflows
 
-`workflows` gives a repository its own stage sequence, in the shape of `stages` in `workflow.json` (the stage key table and the fact vocabulary of `docs/stages.md`). `workflowFor(repo)` in `src/workflow-config.mjs` resolves it: `workflows.<repo>` (`<repo>` the repository folder name under `projectsDir`), else `workflows.default` for every repo without its own entry, else the built-in workflow of `workflow.json`. `default` is reserved for that fallback, so a repository folder literally named `default` cannot hold its own entry. An entry that does not validate, or a repo named `default` holding one, is skipped with its reason kept (`errors`); nothing here is wired into the stage computation yet (ticket 03 and after).
+Set `workflows` in Lynceus’s `config.local.json`. Each value is an array of [stages](stages.md#the-workflow-contract), just like the value of `stages` in `workflow.json`. Use the repository folder name under `projectsDir` as the key. A change takes effect on the next scan.
+
+`workflowFor(repo)` tries the repository entry, then `workflows.default`, then the built-in stages. The key `default` always selects the shared fallback, even for a folder named `default`. If an entry fails validation, the page and MCP show the errors and use the next valid sequence for reading. Fix the entry before setting or advancing a pin. **Compute it ›** can still clear the pin.
 
 ```json
 {
