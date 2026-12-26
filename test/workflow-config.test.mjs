@@ -288,3 +288,36 @@ test('workflowFor: pr false from a loaded profile with no review.pr does not req
   setWorkflows({ app: noReviewed });
   assert.deepEqual(workflowFor('app'), { stages: noReviewed, source: 'repo', errors: [] });
 });
+
+test('only own settings keys select a workflow, including a literal constructor or __proto__', () => {
+  for (const repo of ['constructor', 'toString', '__proto__']) {
+    setWorkflows({ app: fiveStage });
+    assert.equal(workflowFor(repo).source, 'builtin');
+    assert.ok(!workflowFor(repo).errors.includes('the workflow has no stages'));
+    setWorkflows({ default: { stages: defaultEntry } });
+    assert.equal(workflowFor(repo).source, 'default');
+    setWorkflows({ [repo]: { stages: fiveStage } });
+    assert.equal(workflowFor(repo).source, 'repo');
+  }
+  assert.match(validateWorkflow({ stages: fiveStage, automatic: true }).errors.join(), /automatic/);
+  assert.ok(validateWorkflow([Object.create(fiveStage[0]), ...fiveStage.slice(1)]).errors.length);
+});
+
+test('reject malformed optional fields, ambiguous pin names and out-of-order evidence', () => {
+  for (const [key, values] of Object.entries({
+    auto: ['false', 1, null, {}], final: ['true', 0, []], aliases: ['word', [1], [' '], {}],
+    next: [false, [null]], start: [false, ''], startLabel: [2, 'x\ny'], tab: [{}], view: [[]],
+  })) {
+    for (const value of values) {
+      const bad = [{ ...fiveStage[0], [key]: value }, ...fiveStage.slice(1)];
+      const { errors, stages } = validateWorkflow(bad);
+      assert.deepEqual(stages, []);
+      assert.ok(errors.some(e => e.includes('plant') && e.includes(key)), errors.join());
+    }
+  }
+  const override = (patch) => validateWorkflow([{ ...fiveStage[0], ...patch }, ...fiveStage.slice(1)]).errors;
+  assert.ok(override({ aliases: ['SHIP'] }).length);
+  assert.ok(override({ done: 'delivered' }).length);
+  assert.ok(override({ done: 'monitored' }).length);
+  assert.deepEqual(override({ auto: false, final: false }), []);
+});

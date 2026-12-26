@@ -71,7 +71,7 @@ The flow calls skills of Matt Pocock's repo (MIT). The repo holds no copy: `skil
 
 ## Repo workflows
 
-Set `workflows` in Lynceus’s `config.local.json`. Each value is an array of [stages](stages.md#the-workflow-contract), just like the value of `stages` in `workflow.json`. Use the repository folder name under `projectsDir` as the key. A change takes effect on the next scan.
+Set `workflows` in Lynceus’s `config.local.json`. Use the repository folder name under `projectsDir` as the key. Only explicit keys count, including for names like `constructor`. Each value can be an array of [stages](stages.md#the-workflow-contract) or an object with just one key, `"stages"`, holding that array. Use unquoted booleans for `auto` and `final`. Put review before delivery and monitoring after it. An extra `next` destination still requires the preceding evidence. A change takes effect on the next scan.
 
 `workflowFor(repo)` tries the repository entry, then `workflows.default`, then the built-in stages. The key `default` always selects the shared fallback, even for a folder named `default`. If an entry fails validation, the page and MCP show the errors and use the next valid sequence for reading. Fix the entry before setting or advancing a pin. **Compute it ›** can still clear the pin.
 

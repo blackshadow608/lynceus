@@ -458,7 +458,7 @@ test('an invalid entry retains errors on the default workflow and cannot auto-ad
   assert.equal(fallback.workflowSource, 'default');
   assert.equal(fallback.current, 'Outline');
   assert.ok(fallback.workflowErrors.includes('the workflow has no stages'));
-  feature('broken', 'x', { head: '**Stage:** Observe\n**Monitored:** 2026-12-26 ok tested\n' });
+  feature('broken', 'x', { tickets: ['done'], rounds: [CLEAN], head: '**Stage:** Observe\n**Monitored:** 2026-12-26 ok tested\n' });
   assert.equal(stageOf('broken', 'x').f.moved, null);
   workflows({ default: five });
   assert.deepEqual(stageOf('broken', 'x').f.moved, { from: 'Observe', to: 'Complete' });
@@ -507,4 +507,47 @@ test('direct release proof and monitoring follow renamed pins and their rule tex
   const review = stageOf('remote', 'x').f;
   assert.equal(review.current, 'Code check');
   assert.equal(review.unverified, true);
+});
+
+test('a configured final pin distinguishes approval, merge and successful monitoring', async () => {
+  workflows({ remote: five });
+  makeRepo('remote', { remote: true });
+  const pr = 'https://github.com/x/y/pull/201';
+  const base = { tickets: ['done'], rounds: [CLEAN], head: `**Stage:** Complete\n**PR:** ${pr}\n` };
+  feature('remote', 'work', base);
+  setPr(pr, 'OPEN', 'APPROVED');
+  assert.equal((await askedAndAnswered('remote', 'work')).now, 'Publish');
+  const merged = 'https://github.com/x/y/pull/202';
+  setPr(merged, 'MERGED');
+  const head = base.head.replace(pr, merged);
+  feature('remote', 'work', { ...base, head });
+  assert.equal((await askedAndAnswered('remote', 'work')).now, 'Observe');
+  feature('remote', 'work', { ...base, head: head + '**Monitored:** 2026-12-26 ok verified\n' });
+  assert.equal(stageOf('remote', 'work').f.finished, true);
+  feature('remote', 'work', { ...base, head: head + '**Monitored:** 2026-12-26 failed\n' });
+  assert.equal(stageOf('remote', 'work').f.finished, false);
+});
+
+test('pinned direct releases recheck the tag, and a missing monitor cannot bypass a stable policy', () => {
+  workflows({ local: five });
+  makeRepo('local');
+  fs.writeFileSync(path.join(projects, 'local/package.json'), '{"version":"1.0.0"}');
+  git('local', 'add', 'package.json');
+  git('local', 'commit', '-qm', 'version');
+  git('local', 'tag', 'v1.0.0');
+  const head = `**Stage:** Complete\n**Delivery:** direct v1.0.0 ${git('local', 'rev-parse', 'HEAD')}\n**Monitored:** 2026-12-26 ok\n`;
+  const base = { tickets: ['done'], rounds: [CLEAN], head };
+  feature('local', 'work', base);
+  assert.equal(stageOf('local', 'work').f.finished, true);
+  workflows({ local: five.filter(s => s.done !== 'monitored') });
+  feature('local', 'work', { ...base, head: head + '**Monitoring:** github-stable x/y\n' });
+  const f = stageOf('local', 'work').f;
+  assert.equal(f.finished, false);
+  assert.match(f.workflowBlock, /stable monitoring/);
+  workflows({ local: five });
+  feature('local', 'work', base);
+  git('local', 'tag', '-d', 'v1.0.0');
+  const lost = stageOf('local', 'work').f;
+  assert.equal(lost.finished, false);
+  assert.equal(lost.current, 'Publish');
 });

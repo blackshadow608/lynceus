@@ -107,3 +107,9 @@ test('a stale pin names the missing stage and can be cleared even with a compute
   assert.doesNotMatch(html, /Invalid workflow|Inferred|data-act="key" data-key="Stage" data-value="[^"]/);
   assert.equal(html.match(/data-act="key" data-key="Stage" data-value=""/g)?.length, 2);
 });
+
+test('a pin beyond missing evidence has an explanation and a keyboard-accessible way to clear it', () => {
+  const html = featurePage({ stages, stageSource: 'files', blockedPin: 'Cannot use <Archive>. Complete Check first.' });
+  assert.match(html, /Cannot use &lt;Archive&gt;\. Complete Check first\. .*data-value=""[^>]*>Compute it/);
+  assert.doesNotMatch(html, /This feature is done/);
+});

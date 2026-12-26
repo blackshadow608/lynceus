@@ -334,13 +334,17 @@ test('Board word and step refusals follow facts even when a built-in id is reuse
   const readFeature = () => feature('app/custom', { visit: false });
   const f = readFeature();
   assert.equal(f.workState, 'Ready to start');
-  assert.deepEqual(f.stages.map((s) => s.allowed), [true, true, true, false]);
+  assert.deepEqual(f.stages.map((s) => s.allowed), [true, false, false, false]);
   assert.equal(f.stages.at(-1).why, '"make" may not move to "end"');
   const list = stepsOf(f);
   assert.equal(one(list, 'deliver').why, 'the stage is Make, not Ship');
   assert.equal(one(list, 'monitor').why, 'the stage is Make, not Soak');
   assert.equal(one(list, 'cleanup').why, 'the stage is Make, not Closed');
   put('Plans/app/custom.md', '# Custom\n\n**Stage:** Ship\n');
+  assert.equal(readFeature().workState, 'Ready to start');
+  assert.match(readFeature().blockedPin, /Make/);
+  put('Plans/app/custom/issues/01-ready.md', '# 01 — Ready\n\n**Status:** done\n');
+  put('Plans/app/custom/reviews/round-1.md', '# Review\n- [x] Checked\n');
   assert.equal(readFeature().workState, 'Ship');
   stages.splice(2, 1);
   delete stages[0].next;

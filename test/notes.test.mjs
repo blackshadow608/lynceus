@@ -1107,6 +1107,10 @@ test('Stage: check the computed stage, then the current pin, accepting an alias,
   write(file, '# New\n\n**Kind:** feature\n');
   refused(file, stage('Observe'), /"scope" may not move to "soak"/);
   refused(file, { ...stage('Observe'), key: ['Stage'] }, /cannot be edited/);
+  refused(file, stage('ship'), /Code check/);
+  write(file, read(file) + '\n## Tasks\n- [x] Ready\n');
+  fs.mkdirSync(path.join(vault, 'Plans/app/new/reviews'), { recursive: true });
+  write('Plans/app/new/reviews/round-1.md', '# Review\n- [x] Checked\n');
   for (const value of ['iNsPeCt', 'Outline', 'ship']) {
     pin(file, value);
     assert.ok(read(file).includes(`**Stage:** ${value}\n`));
@@ -1164,16 +1168,19 @@ test('Stage: other notes and other keys keep working under an invalid override',
 });
 
 test('Stage: only writeMovedStages records an automatic move to the already current stage', () => {
-  const before = '# Board\n\n**Stage:** Observe\n**Monitored:** 2026-12-26 ok\n';
-  write(BOARD, before);
+  const file = 'Plans/app/auto.md';
+  fs.mkdirSync(path.join(vault, 'Plans/app/auto/reviews'), { recursive: true });
+  write('Plans/app/auto/reviews/round-1.md', '# Review\n- [x] Checked\n');
+  const before = '# Board\n\n**Stage:** Observe\n**Monitored:** 2026-12-26 ok\n\n## Tasks\n- [x] Ready\n';
+  write(file, before);
   workflows({ app: [], default: stages });
   writeMovedStages();
-  assert.equal(read(BOARD), before, 'an invalid override must never advance a pin through the fallback');
+  assert.equal(read(file), before, 'an invalid override must never advance a pin through the fallback');
   workflows({ app: stages });
-  refused(BOARD, stage('Complete'), /"archive" may not move to "archive"/);
+  refused(file, stage('Complete'), /"archive" may not move to "archive"/);
   writeMovedStages();
-  assert.equal(read(BOARD), before.replace('Observe', 'Complete'));
-  unpin(BOARD);
+  assert.equal(read(file), before.replace('Observe', 'Complete'));
+  unpin(file);
 });
 
 // ---- writes added for the MCP tools --------------------------------------------------------------------------------

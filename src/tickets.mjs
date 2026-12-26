@@ -60,7 +60,7 @@ export function ticketsText(arg) {
   const { items } = featureItems(f.key);
   const byRel = Object.fromEntries(f.tickets.map((t) => [t.rel, t]));
   const byNum = Object.fromEntries(f.tickets.map((t) => [t.num, t]));
-  const lines = [`feature: ${f.title}`, `stage: ${f.stage}`, `folders: ${f.startDirs.join(', ') || '(none)'}`];
+  const lines = [`feature: ${f.title}`, `stage: ${f.stage}`, `Stages: ${f.stages.map(s => s.label).join(' → ')}`, `folders: ${f.startDirs.join(', ') || '(none)'}`];
   if (!items.length) lines.push('', 'No tickets and no #ai tasks.');
   for (const i of items) {
     const t = byRel[i.id];

@@ -76,6 +76,7 @@ function featureLines(list, needs) {
     if (f.now) bits.push(`Now: ${f.now}`);
     if (f.next || f.nextStep) bits.push(`Next: ${f.next || f.nextStep.text}`);
     if (a.working || a.waiting) bits.push(`agents: ${a.working} working, ${a.waiting} waiting`);
+    bits.push(sequence(f));
     lines.push(`- ${bits.join(' · ')}`);
     const w = (by[f.key] || []).slice(0, 3).map((i) => `${i.text}${i.why ? ` (${i.why})` : ''}`);
     if (w.length) lines.push(`  waits for me (${f.needsMe}): ${w.join(' · ')}`);
@@ -299,8 +300,12 @@ function stepLines(f, steps) {
   return lines;
 }
 
+const sequence = (f) => 'Stages: ' + f.stages.map(s => s.label).join(' → ');
+
 function workflowLines(f) {
   const lines = f.workflowErrors.map((error) => `Workflow: ${oneLine(error)}`);
+  lines.push(sequence(f));
+  if (f.blockedPin) lines.push(oneLine(f.blockedPin));
   if (f.stalePin) lines.push(`Stale pin: "${oneLine(f.stalePin.word)}". This workflow accepts ${f.stalePin.labels.map(oneLine).join(', ')}.`);
   return lines;
 }

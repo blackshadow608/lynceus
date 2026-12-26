@@ -91,22 +91,26 @@ const LOOSE_NOTE = /^Plans\/[^/]+\/(?!project\.md$)[^/]+\.md$/i;
 
 // Use the same workflowFor(repo) result as the current stage, including for a
 // feature whose first home edit will create the note next to its folder.
-function checkStage(file, text, { auto = false, feature } = {}) {
+function homeFeature(file) {
   const key = noteKey(file);
-  const f = feature ?? scanVault().features.find((item) =>
+  return scanVault().features.find((item) =>
     item.kind === 'feature' && noteKey(item.home || `${item.folder}.md`) === key);
+}
+
+function checkStage(file, text, { auto = false, feature } = {}) {
+  const f = feature ?? homeFeature(file);
   if (!f) return;
 
-  // The reserved name and a cold profile are notices, as in stagesOf.
-  const error = f.workflowErrors.find((e) => e !== 'the repo profile is still being read'
-    && !e.startsWith('the repository "default" cannot have its own workflow:'));
-  if (!auto && error) throw new Error(`Cannot set the stage because ${error}.`);
+  if (f.workflowBlock && f.workflowErrors.includes(f.workflowBlock)) throw new Error(`Cannot set the stage because ${f.workflowBlock}.`);
   const word = text.toLowerCase();
   const to = f.stages.find((s) => [s.id, s.label, ...(s.aliases || [])]
     .some((name) => typeof name === 'string' && name.toLowerCase() === word));
   if (!to) throw new Error(`Unknown stage "${text}". Choose one of ${f.stages.map((s) => s.label).join(', ')}.`);
-  if (auto) return; // stagesOf already advanced to this destination.
-  if (f.stalePin) throw new Error(`Remove the unknown stage "${f.stalePin.word}" first.`);
+  if (f.workflowBlock) throw new Error(f.workflowBlock);
+  if (auto === true) {
+    if (f.moved?.to !== text || to.state !== 'current' || to.blockedBy) throw new Error('No automatic move to this stage.');
+    return;
+  }
   const from = f.stages.find((s) => s.state === 'current');
   if (!from) throw new Error('There is no current stage.');
   const move = canMove(f.stages, from.id, to.id);
@@ -703,6 +707,10 @@ const actions = {
     if (key === 'Closed' && text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('The Closed line holds a date: YYYY-MM-DD.');
     edit(file, (lines) => {
       if (key === 'Stage' && text) checkStage(file, text, options);
+      if (key === 'Closed' && text) {
+        const why = homeFeature(file)?.closeBlock;
+        if (why) throw new Error(why);
+      }
       const code = key === 'Stage' ? fenced(lines) : [];
       const end = headEnd(lines, code);
       const isKey = (l, k) => new RegExp(`^\\*\\*${k}\\b[^*]*\\*\\*`, 'i').test(l);

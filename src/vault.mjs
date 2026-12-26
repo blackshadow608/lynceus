@@ -3,7 +3,7 @@ import os from 'node:os';
 import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
 import { config, today as todayNow } from './config.mjs';
-import { FACTS, factProse, workflowFor } from './workflow-config.mjs';
+import { FACTS, factProse, workflowError, workflowFor } from './workflow-config.mjs';
 import { worktreesOf } from './links.mjs';
 import { branchName } from './profile.mjs';
 import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, verifiedRelease, prFacts, prApproved, prMerged } from './stagegit.mjs';
@@ -283,11 +283,9 @@ export function prStepOf(f) {
   return { built, clean, remote, urls };
 }
 
-// workflowFor includes these two notices even when no override exists.
-function invalidWorkflow(errors) {
-  return errors.some((error) => error !== 'the repo profile is still being read'
-    && !error.startsWith('the repository "default" cannot have its own workflow:'));
-}
+// A configured path can skip planning steps, but cannot supply evidence for these facts.
+const requiresProof = (fact) => ['allTicketsDone', 'reviewed', 'delivered', 'monitored'].includes(fact)
+  || /^(checks|file):/.test(fact);
 
 // Each stage's done fact reads the notes and git.
 function stagesOf(f) {
@@ -299,7 +297,10 @@ function stagesOf(f) {
   const monitoredOk = /^\d{4}-\d{2}-\d{2}\s+ok\b/i.test(kvAll(f, 'monitored').at(-1) || '');
   const evidence = kvAll(f, 'delivery');
   const direct = isFeature && !kvAll(f, 'pr').length && evidence.some((line) => /^direct\b/i.test(line));
-  const { stages: defs, source: workflowSource, errors: workflowErrors } = workflowFor(f.repo);
+  const policies = direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [];
+  const { stages: defs, source: workflowSource, errors: workflowErrors } = workflowFor(f.repo, { monitor: !!policies.length });
+  const invalid = workflowError(workflowErrors);
+  const guarded = workflowSource !== 'builtin' || !!invalid;
   const pin = kvAll(f, 'stage')[0];
   const said = pin?.toLowerCase();
   // Prefer a whole name over a shorter prefix. Older pins can have text after the stage name.
@@ -310,15 +311,14 @@ function stagesOf(f) {
   const stalePin = pin && explicit < 0 ? { word: pin, labels: defs.map((s) => s.label) } : null;
   const pinned = defs[explicit];
   const pinnedFinal = pinned?.final && pinned.done === 'closed';
-  const policies = direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [];
-  const checkDirect = direct && built && clean && ((explicit < 0 && !closedNote) ||
+  const checkDirect = direct && built && clean && (((guarded || explicit < 0) && !closedNote) ||
     (policies.length && (closedNote || pinned?.done === 'monitored' || pinnedFinal)));
   const release = checkDirect && evidence.length === 1 && singleRepo(f)
     ? verifiedRelease(mainOf(f.repo), evidence[0], f.worktrees.map((w) => w.branch).filter(Boolean)) : null;
   const monitoring = stableMonitor(config.dataDir, f.key, policies, release, closedNote);
   let delivery = null;
   // An old monitor result must not hide a withdrawn release when the worktree is gone.
-  const dl = () => (delivery ||= deliveryOf(f, { delivered: (monitoredOk && !direct) || closedNote }));
+  const dl = () => (delivery ||= deliveryOf(f, { delivered: (!guarded && monitoredOk && !direct) || closedNote }));
   const test = (rule) => {
     // A closed feature asks no PR and no git: what it needed is held, so its stage can reach Done.
     if (closedNote && isFeature && (rule === 'reviewed' || rule === 'delivered')) return true;
@@ -366,30 +366,37 @@ function stagesOf(f) {
     }
     return false; // `end`: the last stage has nothing after it
   };
-  let stages;
+  // Keep the built-in pin path lazy. Overrides need the same proof for computed
+  // progress, manual jumps, auto moves and pins already present on disk.
+  const done = guarded || explicit < 0 ? defs.map(s => test(s.done)) : null;
+  const gate = guarded ? defs.findIndex((s, i) => requiresProof(s.done) && !done[i]) : -1;
+  const missing = gate < 0 ? null : `Complete ${defs[gate].label} first (${defs[gate].done}).`;
+  const blockedPin = gate >= 0 && explicit > gate ? `Cannot use the stage "${pin}". ${missing}` : null;
+  const workflowBlock = invalid || (stalePin && `Remove the unknown stage "${stalePin.word}" first.`);
+  const closeBlock = workflowBlock || missing;
   let ahead = [];
   let moved = null;
-  if (explicit >= 0) {
-    // The Stage line sets the stage. A stage marked `auto` moves on by itself once its rule holds:
-    // monitoring that went well ends the feature without a click.
-    let at = explicit;
+  let at = explicit;
+  if (blockedPin) {
+    at = gate;
+  } else if (explicit >= 0) {
     if (monitoring && monitoring.status !== 'passed' && pinnedFinal) {
       const monitor = defs.findIndex(s => s.done === 'monitored');
       if (monitor >= 0) at = monitor;
     }
-    // A fallback keeps the feature readable, but must never advance a pin for an invalid override.
-    if (!invalidWorkflow(workflowErrors)) {
-      while (at < defs.length - 1 && defs[at].auto && test(defs[at].done)) at++;
+    if (!workflowBlock) {
+      while (at < defs.length - 1 && defs[at].auto === true && (done?.[at] ?? test(defs[at].done))) at++;
     }
     if (at > explicit) moved = { from: defs[explicit].label, to: defs[at].label };
-    stages = defs.map((s, i) => ({ id: s.id, label: s.label, state: i < at ? 'done' : i === at ? 'current' : 'todo' }));
   } else {
-    const done = defs.map((s) => test(s.done));
-    const first = done.indexOf(false);
-    stages = defs.map((s, i) => ({ id: s.id, label: s.label, state: first < 0 || i < first ? 'done' : i === first ? 'current' : 'todo' }));
-    // Plant and Deliver can hold with nothing to show (no git folder): they do not count as "files for a later stage".
-    ahead = defs.filter((s, i) => first >= 0 && i > first && done[i] && !['planted', 'delivered'].includes(s.done)).map((s) => s.label);
+    at = done.indexOf(false);
+    // Plant and Deliver can hold with nothing to show (no git folder).
+    ahead = defs.filter((s, i) => at >= 0 && i > at && done[i] && !['planted', 'delivered'].includes(s.done)).map(s => s.label);
   }
+  const stages = defs.map((s, i) => ({
+    id: s.id, label: s.label, state: at < 0 || i < at ? 'done' : i === at ? 'current' : 'todo',
+    ...(missing && i > gate ? { blockedBy: missing } : {}),
+  }));
   const RULES = { ...FACTS };
   if (monitoring) RULES.monitored = monitoring.reason;
   if (release) {
@@ -419,7 +426,8 @@ function stagesOf(f) {
   const now = stages.find((s) => s.state === 'current');
   const unverified = checkDirect && !release && (now?.done === 'reviewed' || now?.done === 'delivered');
   return { stages, ahead, moved, release, monitoring, unverified, workflowSource, workflowErrors, stalePin,
-    source: explicit >= 0 ? 'note' : 'files', current: now?.label || defs.at(-1).label, finished: !now || now.final };
+    workflowBlock, closeBlock, blockedPin, source: explicit >= 0 && !blockedPin ? 'note' : 'files',
+    current: now?.label || defs.at(-1).label, finished: !closeBlock && (!now || now.final) };
 }
 
 // ---- review rounds -----------------------------------------------------------

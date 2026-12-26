@@ -821,6 +821,9 @@ for (const [label, step] of [['Ship', 'deliver'], ['Soak', 'monitor']]) {
   test(`next and the page offer ${step} at ${label} with the original step id`, async (t) => {
     withStages(t, customStages);
     put('Plans/app/custom.md', `# Custom\n\n**Stage:** ${label}\n`);
+    put('Plans/app/custom/issues/01-test.md', '# Test\n\n**Status:** done\n');
+    put('Plans/app/custom/reviews/round-1.md', '# Review\n- [x] Checked\n');
+    git(path.join(projects, 'app'), 'update-ref', 'refs/heads/custom', 'HEAD');
     const f = await page('/api/feature?key=app/custom');
     assert.equal(f.stage, label);
     assert.equal(f[step].open, true);
@@ -834,7 +837,7 @@ for (const [label, step] of [['Ship', 'deliver'], ['Soak', 'monitor']]) {
 }
 
 test('next has no suggested call for a file fact, even under the id deliver', async (t) => {
-  withStages(t, [{ id: 'deliver', label: 'Audit', done: 'file:audit.md' }, ...customStages]);
+  withStages(t, [{ id: 'deliver', label: 'Audit', done: 'file:audit.md' }, ...customStages.map(s => ({ ...s, aliases: [] }))]);
   put('Plans/app/audit.md', '# Audit\n\n**Stage:** Audit\n');
   const text = await okText('next', { key: 'app/audit' });
   assert.match(text, /^Do now: No "do" step fits stage Audit\./m);

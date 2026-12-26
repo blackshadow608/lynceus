@@ -54,6 +54,9 @@ export function factProse(fact) {
 export const STAGE_KEYS = ['id', 'label', 'done', 'aliases', 'auto', 'final', 'next', 'start', 'startLabel', 'tab', 'view'];
 
 const ID_RE = /^[a-z][a-z0-9_-]*$/;
+const plain = (value) => value !== null && typeof value === 'object'
+  && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+const word = (value) => typeof value === 'string' && !!value && value === value.trim() && !/[\r\n]/.test(value);
 
 // Names a stage in an error sentence: by its id when it has a usable one, else by its position (1-based).
 function nameOf(stage, i) {
@@ -66,28 +69,48 @@ function nameOf(stage, i) {
 // list itself when it is valid, else `[]`. `pr` is the repo's own
 // `[review] pr` setting: a workflow for such a repo must also bind a stage
 // to `reviewed`.
-export function validateWorkflow(def, { pr = false } = {}) {
+export function validateWorkflow(def, { pr = false, monitor = false } = {}) {
   const errors = [];
-  if (!Array.isArray(def) || def.length === 0) return { stages: [], errors: ['the workflow has no stages'] };
+  if (plain(def) && Object.hasOwn(def, 'stages')) {
+    for (const key of Object.keys(def)) if (key !== 'stages') errors.push(`unknown workflow key "${key}"`);
+    def = def.stages;
+  }
+  if (!Array.isArray(def) || def.length === 0) return { stages: [], errors: [...errors, 'the workflow has no stages'] };
 
   const seenIds = new Set();
+  const names = new Map();
   const ids = new Set();
   def.forEach((stage) => { if (stage && typeof stage === 'object' && typeof stage.id === 'string' && stage.id) ids.add(stage.id); });
 
   def.forEach((stage, i) => {
-    if (!stage || typeof stage !== 'object' || Array.isArray(stage)) { errors.push(`stage ${i + 1} is not an object`); return; }
+    if (!plain(stage)) { errors.push(`stage ${i + 1} is not an object`); return; }
     const n = nameOf(stage, i);
     if (typeof stage.id !== 'string' || !stage.id) errors.push(`${n} has no id`);
     else if (!ID_RE.test(stage.id)) errors.push(`${n} has an id that is not lowercase letters, digits, "-" or "_" starting with a letter`);
     else if (seenIds.has(stage.id)) errors.push(`${n} has an id used by another stage`);
     if (typeof stage.id === 'string') seenIds.add(stage.id);
 
-    if (typeof stage.label !== 'string' || !stage.label) errors.push(`${n} has no label`);
+    if (!word(stage.label)) errors.push(`${n} has no label or an invalid single-line label`);
     else if (stage.label.length > 24) errors.push(`${n} has a label longer than 24 characters`);
 
     if (!isFact(stage.done)) errors.push(`${n} has a "done" fact outside the vocabulary`);
 
-    if ('next' in stage) {
+    for (const key of ['auto', 'final']) {
+      if (Object.hasOwn(stage, key) && typeof stage[key] !== 'boolean') errors.push(`${n} needs a boolean for "${key}"`);
+    }
+    for (const key of ['start', 'startLabel', 'tab', 'view']) {
+      if (Object.hasOwn(stage, key) && !word(stage[key])) errors.push(`${n} needs a nonempty single line of text for "${key}"`);
+    }
+    if (Object.hasOwn(stage, 'aliases') && (!Array.isArray(stage.aliases) || !stage.aliases.every(word))) {
+      errors.push(`${n} needs a list of nonempty single-line names for "aliases"`);
+    }
+    // Buttons write labels, and old notes may contain an id or alias. Each must round-trip.
+    for (const name of [stage.id, stage.label, ...(Array.isArray(stage.aliases) ? stage.aliases : [])].filter(word)) {
+      const key = name.toLowerCase();
+      if (names.has(key) && names.get(key) !== i) errors.push(`${n} shares the stage name "${name}" with another stage`);
+      names.set(key, i);
+    }
+    if (Object.hasOwn(stage, 'next')) {
       if (!Array.isArray(stage.next)) errors.push(`${n} has a "next" that is not a list`);
       else for (const to of stage.next) {
         if (to === stage.id) errors.push(`${n} has "next" naming itself`);
@@ -100,16 +123,23 @@ export function validateWorkflow(def, { pr = false } = {}) {
     }
   });
 
-  const finals = def.map((s, i) => (s && typeof s === 'object' && s.final ? i : -1)).filter((i) => i >= 0);
+  const finals = def.map((s, i) => (s?.final === true ? i : -1)).filter((i) => i >= 0);
   if (finals.length === 0) errors.push('no stage is marked final');
   else if (finals.length > 1) errors.push('more than one stage is marked final');
   else if (finals[0] !== def.length - 1) errors.push('the final stage is not the last entry');
   else if (def[finals[0]].done !== 'closed') errors.push('the final stage is not bound to the fact "closed"');
 
-  if (!def.some((s) => s && typeof s === 'object' && s.done === 'delivered')) errors.push('no stage is bound to the fact "delivered"');
-  if (pr && !def.some((s) => s && typeof s === 'object' && s.done === 'reviewed')) {
+  const facts = def.map(s => s?.done);
+  if (!facts.includes('delivered')) errors.push('no stage is bound to the fact "delivered"');
+  if (pr && !facts.includes('reviewed')) {
     errors.push('no stage is bound to the fact "reviewed", required because this repo reviews by pull request');
   }
+  const ship = facts.indexOf('delivered');
+  if (ship >= 0 && facts.lastIndexOf('reviewed') > ship) errors.push('reviewed must come before delivered');
+  if (facts.includes('monitored') && facts.indexOf('monitored') < facts.lastIndexOf('delivered')) {
+    errors.push('delivered must come before monitored');
+  }
+  if (monitor && !facts.includes('monitored')) errors.push('the stable monitoring policy requires a monitored stage');
 
   return { stages: errors.length ? [] : def, errors };
 }
@@ -123,14 +153,21 @@ export function canMove(stages, from, to) {
   if (i < 0) return { ok: false, why: `"${from}" is not a stage of this workflow` };
   const j = stages.findIndex((s) => s && s.id === to);
   if (j < 0) return { ok: false, why: `"${to}" is not a stage of this workflow` };
-  if (j < i || j === i + 1) return { ok: true };
-  if (Array.isArray(stages[i].next) && stages[i].next.includes(to)) return { ok: true };
-  return { ok: false, why: `"${from}" may not move to "${to}"` };
+  const extra = Array.isArray(stages[i].next) && stages[i].next.includes(to);
+  if (j >= i && j !== i + 1 && !extra) {
+    return { ok: false, why: `"${from}" may not move to "${to}"` };
+  }
+  const why = stages[j].blockedBy;
+  return why ? { ok: false, why } : { ok: true };
 }
 
 // The key of `workflows` that is the fallback for every repo without its own entry: a repo folder of this name
 // cannot hold its own entry (the key would mean two things at once), so it always gets the fallback too.
 const DEFAULT_KEY = 'default';
+const reserved = 'the repository "default" cannot have its own workflow: the key "default" always means the fallback';
+const reading = 'the repo profile is still being read';
+
+export const workflowError = (errors) => errors.find(e => e !== reserved && e !== reading);
 
 // One repo's workflow from the settings: `{ stages, source, errors }`, `source` one of `repo`, `default`, `builtin`.
 // `repo` is the repository folder name directly under the projects folder (a feature key `<repo>/<slug>` gives it).
@@ -139,9 +176,9 @@ const DEFAULT_KEY = 'default';
 // entry is missing or does not validate, and an invalid entry's errors are kept. A missing, non-object or
 // unreadable `workflows` key goes straight to `workflow.json` with no error of its own. Never an empty `stages`
 // list and never a throw.
-export function workflowFor(repo) {
+export function workflowFor(repo, { monitor = false } = {}) {
   const raw = readSettings(ROOT, process.env);
-  const workflows = raw.workflows;
+  const workflows = Object.hasOwn(raw, 'workflows') && raw.workflows;
   const hasWorkflows = !!workflows && typeof workflows === 'object' && !Array.isArray(workflows);
 
   // `profileOf` never waits: a cold or still-reading profile must count as `pr: true` (fail closed), so the
@@ -151,26 +188,26 @@ export function workflowFor(repo) {
   const pr = loaded ? !!profile.config.review?.pr : true;
 
   const errors = [];
-  if (repo === DEFAULT_KEY) errors.push(`the repository "${DEFAULT_KEY}" cannot have its own workflow: the key "${DEFAULT_KEY}" always means the fallback`);
-  if (profile.reading) errors.push('the repo profile is still being read');
+  if (repo === DEFAULT_KEY) errors.push(reserved);
+  if (profile.reading) errors.push(reading);
 
   if (!hasWorkflows) return { stages: workflow().stages, source: 'builtin', errors };
 
   // Tries one entry of `workflows`: null when there is none, else its validation (kept on failure).
-  const tryEntry = (entry) => {
-    if (entry === undefined) return null;
-    return validateWorkflow(entry, { pr });
+  const tryEntry = (key) => {
+    if (!Object.hasOwn(workflows, key)) return null;
+    return validateWorkflow(workflows[key], { pr, monitor });
   };
 
   if (repo !== DEFAULT_KEY) {
-    const own = tryEntry(workflows[repo]);
+    const own = tryEntry(repo);
     if (own) {
       if (!own.errors.length) return { stages: own.stages, source: 'repo', errors };
       errors.push(...own.errors);
     }
   }
 
-  const def = tryEntry(workflows[DEFAULT_KEY]);
+  const def = tryEntry(DEFAULT_KEY);
   if (def) {
     if (!def.errors.length) return { stages: def.stages, source: 'default', errors };
     errors.push(...def.errors);

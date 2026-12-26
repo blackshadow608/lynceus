@@ -543,7 +543,7 @@ function stageWriteButton(s, text = s.label, primary = false, title = '') {
   return `<button type="button" class="btn small${enabled && primary ? ' primary' : ''}" ${action} data-key="Stage" data-value="${esc(s.label)}"${hint ? ` title="${esc(hint)}"` : ''}>${esc(text)}</button>`;
 }
 
-const hasStagePin = (f) => f.home && (f.stageSource === 'note' || !!f.stalePin);
+const hasStagePin = (f) => f.home && (f.stageSource === 'note' || !!f.stalePin || !!f.blockedPin);
 const computeStage = '<button type="button" class="btn small" data-act="key" data-key="Stage" data-value="" title="Removes the **Stage:** line. The stage is then worked out from the notes and files.">Compute it ›</button>';
 
 // "Move to Review ›": writes the Stage line. Blue when the work of the stage now looks finished, unless a check
@@ -676,7 +676,7 @@ function stagePanel(f) {
   if (current.stageOpen === '_worktree' && f.worktree) return worktreePanel(f);
   if (current.stageOpen === '_set') {
     return `<div class="card pad" style="margin-top:10px"><div class="bar"><b>Set the stage by hand</b><span class="spacer"></span><button type="button" class="btn small" data-stage="_set">Close</button></div>
-      <p class="meta">This writes a <code>**Stage:**</code> line into the home note. It then wins over the guess from the files.</p>
+      <p class="meta">This writes a <code>**Stage:**</code> line into the home note. The repository’s required checks still apply.</p>
       <div class="bar stage-options">${f.stages.map((s) => stageWriteButton(s)).join('')}
         ${hasStagePin(f) ? computeStage : ''}</div></div>`;
   }
@@ -699,8 +699,6 @@ function driverBox(f) {
 }
 
 function stageStrip(f) {
-  if (f.closed) return `<div class="stages f-stepper" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}`;
-
   // Only a diagnostic the server gives as a refusal blocks moves. A profile still loading is a notice.
   const errors = f.workflowErrors || [];
   const invalid = f.stages.find((s) => s.allowed === false && errors.includes(s.why))?.why;
@@ -714,16 +712,20 @@ function stageStrip(f) {
   const stageTip = (s) => (s.tab ? `Open ${s.tab === 'plan' ? 'the plan' : s.tab === 'review' ? 'the review rounds' : s.view === 'all' ? 'all tickets and tasks' : 'the open work and its sessions'}` : s.files.length === 1 ? 'Open ' + docName(s.files[0], f.folder) : 'Show what this stage needs');
   const stages = f.stages.map((s) => {
     const active = s.state === 'current';
-    const done = s.state === 'done' || (active && s.final);
+    const done = s.state === 'done' || (active && s.final && f.finished);
     const enabled = s.allowed === true && !readOnly;
     const hint = enabled ? stageTip(s) : s.why || invalid || 'Remove the unknown stage first.';
     return `<button type="button" class="stage ${done ? 'done' : s.state}${current.stageOpen === s.id ? ' open' : ''}" data-stage="${esc(s.id)}"${enabled ? '' : ' disabled'} title="${esc(hint)}">${done ? '<span class="mark">✓</span>' : ''}${esc(active && f.workState || s.label)}</button>`;
   }).join('<span class="arrow">›</span>');
-  return `${warning}${readOnly && pin ? `<div class="bar f-note stage-pin">${pin}</div>` : ''}
-    <div class="stages f-stepper">${stages}${guess}${readOnly ? '' : pin}${nextStageButton(f)}</div>${stagePanel(f)}`;
+  const evidence = f.blockedPin ? `<div class="bar f-note stage-pin">${esc(f.blockedPin)} ${computeStage}</div>` : '';
+  return `${warning}${evidence}${readOnly && pin && !f.blockedPin ? `<div class="bar f-note stage-pin">${pin}</div>` : ''}
+    <div class="stages f-stepper">${stages}${guess}${readOnly || f.blockedPin ? '' : pin}${nextStageButton(f)}</div>${stagePanel(f)}`;
 }
 
 function featureView(f) {
+  const pipeline = f.kind === 'doc' ? '' : f.closed
+    ? `<div class="stages f-stepper" title="Historical pipeline">${f.stages.map((s, i) => `${i ? '<span class="arrow">›</span>' : ''}<button type="button" class="stage ${s.state === 'done' ? 'done' : ''}" data-stage="${s.id}">${esc(s.label)}</button>`).join('')}</div>${stagePanel(f)}`
+    : stageStrip(f);
   const tab = TABS.some((t) => t[0] === current.tab) ? current.tab : 'overview';
   const counts = {
     work: f.progress.total ? `${f.progress.done}/${f.progress.total}` : '', review: f.review.open + f.review.blocked || '', decisions: f.decisions.length || '',
@@ -762,7 +764,7 @@ function featureView(f) {
   ${driverBox(f)}
   ${f.monitoring ? `<div class="card pad f-note"><b>Release verification · ${esc(f.monitoring.status)}</b><p>${esc(f.monitoring.reason)}</p></div>` : ''}
   ${f.failed.length ? `<div class="card pad red f-failed"><div class="f-failed-head"><span class="label">A check failed</span>${f.home ? '<button type="button" class="btn small primary" data-act="key" data-key="Rechecked">Record successful recheck</button>' : ''}</div>${f.failed.map((x) => `<a class="row" href="#/s/${x.id}" title="${esc(x.text || 'no details')} — open the session"><span class="txt wrap"><b>${esc(x.title)}</b> — ${esc(x.text || 'no details')}</span><span class="meta num">${ago(x.ts)}</span></a>`).join('')}</div>` : ''}
-  ${f.kind === 'doc' ? '' : stageStrip(f)}
+  ${pipeline}
   <div class="progress">${p.total ? `<div class="meter${p.done === p.total ? ' full' : ''}"><i style="width:${(100 * p.done) / p.total}%"></i></div><b class="num">${p.done} of ${p.total}</b><span class="meta">${p.unit} done</span>` : ''}
     <span class="spacer"></span><span class="meta">Last activity ${ago(f.lastActivity)}</span></div>
   <nav class="tabs f-tabs">${TABS.map(([id, label]) => `<button type="button" class="tab${id === tab ? ' on' : ''}" data-tab="${id}">${label}${counts[id] ? count(counts[id]) : ''}</button>`).join('')}</nav>

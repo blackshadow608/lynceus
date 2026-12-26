@@ -22,7 +22,7 @@ Object.assign(process.env, {
 });
 for (const dir of ['vault/Workflow', 'sessions', 'codex/sessions', 'projects', 'profiles']) fs.mkdirSync(at(dir), { recursive: true });
 
-const { board, writeMovedStages } = await import('../src/model.mjs');
+const { board, writeMovedStages, startSession } = await import('../src/model.mjs');
 const { featureWithSteps } = await import('../src/steps.mjs');
 const { TOOLS } = await import('../src/mcp-tools.mjs');
 const { act } = await import('../src/write.mjs');
@@ -45,10 +45,15 @@ function put(rel, text) {
   fs.writeFileSync(file, text);
 }
 
-function feature(key, { header = '', reviewed = false } = {}) {
+function feature(key, { header = '', reviewed = false, delivered = false } = {}) {
   const [repo] = key.split('/');
   const dir = at('projects', repo);
   if (!fs.existsSync(dir)) execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  if (delivered) {
+    const git = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=t@t', ...args]);
+    git('commit', '-q', '--allow-empty', '-m', 'delivered work');
+    git('update-ref', 'refs/heads/' + key.split('/')[1], 'HEAD');
+  }
   put(home(key), `# ${key}\n\n**Kind:** feature\n${header}\n`);
   put(`Plans/${key}/issues/01-change.md`, `# Change\n\n**Status:** done\n**Repo:** ${repo}\n`);
   if (reviewed) put(`Plans/${key}/reviews/round-1.md`, `# Review\n\n**Repo:** ${repo}\n- [x] Checked\n`);
@@ -90,6 +95,8 @@ async function checkReads(f, list) {
   assert.ok(tickets.includes(`Plans/${key}/issues/01-change.md`), tickets);
   const next = await mcp('next', key);
   assert.equal(next.split('\n')[0], `${key} · stage ${stage}${f.stageSource === 'note' ? ' (set by hand in the note)' : ''}`);
+  const sequence = 'Stages: ' + f.stages.map(s => s.label).join(' → ');
+  for (const text of [brief, next, tickets, ...rows]) assert.ok(text.includes(sequence), text);
   const current = f.stages.find(s => s.state === 'current');
   assert.ok(next.includes(`To leave ${stage}: ${current.rule}`));
   for (const [step, fact] of [['deliver', 'delivered'], ['monitor', 'monitored']]) {
@@ -187,10 +194,13 @@ test('one Board and MCP list keep two workflows separate, including the same man
 
 test('each step of both sequences reaches the page and the four MCP reads in order', async () => {
   feature(a, { reviewed: true });
-  feature(b);
-  configure({ custom });
-  for (const [key, defs] of [[a, builtin.stages], [b, custom]]) {
+  const walk = 'walk/work';
+  feature(walk, { reviewed: true, delivered: true });
+  const manual = custom.map(s => ({ ...s, auto: false }));
+  configure({ walk: { stages: manual } });
+  for (const [key, defs] of [[a, builtin.stages], [walk, manual]]) {
     for (const stage of defs) {
+      if (stage.final && key === walk) put(home(key), read(key) + monitored + '\n');
       pin(key, stage.label);
       const f = page(key);
       checkStages(f, defs, stage.label);
@@ -242,12 +252,14 @@ test('a malformed third entry reports every error and blocks automatic and manua
   assert.equal(f.workflowSource, 'builtin');
   assert.deepEqual(f.workflowErrors, errors);
   assert.equal(f.stageMoved, null);
-  checkStages(f, builtin.stages, 'Monitor');
+  checkStages(f, builtin.stages, 'Build and review');
   const next = await checkReads(f, mcp('features'));
   assert.deepEqual(lines(next, 'Workflow: '), errors.map(e => `Workflow: ${e}`));
   const computed = checkBlocked(f, errors[0], `Cannot set the stage because ${errors[0]}.`);
   checkStages(computed, builtin.stages, 'Build and review');
   assert.throws(() => pin(key, 'Deliver'), { message: `Cannot set the stage because ${errors[0]}.` });
+  assert.throws(() => pin(b, 'Ship'), /Inspect/);
+  feature(b, { reviewed: true, header: '**Stage:** Inspect' });
   pin(b, 'Ship');
   assert.equal(page(b).stage, 'Ship');
 });
@@ -269,6 +281,8 @@ test('dropping a pinned stage keeps the computed label and blocks changes until 
   const why = 'Remove the unknown stage "Tickets" first.';
   const computed = checkBlocked(f, why, why);
   assert.equal(computed.stage, 'Inspect');
+  assert.throws(() => pin(b, 'Ship'), /Inspect/);
+  feature(b, { reviewed: true, header: '**Stage:** Inspect' });
   pin(b, 'Ship');
   assert.equal(page(b).stage, 'Ship');
 });
@@ -286,7 +300,7 @@ for (const [invalid, error] of [
     assert.ok(f.workflowErrors.includes(error));
     assert.equal(f.finished, false);
     assert.equal(f.stageMoved, null);
-    checkStages(f, builtin.stages, 'Monitor');
+    checkStages(f, builtin.stages, 'Build and review');
     checkBlocked(f, error, `Cannot set the stage because ${error}.`);
   });
 }
@@ -294,7 +308,7 @@ for (const [invalid, error] of [
 test('one scan crosses two satisfied auto stages and persists the final label in one write', () => {
   const key = 'adjacent/work';
   configure({ adjacent });
-  feature(key, { header: '**Stage:** Soak', reviewed: true });
+  feature(key, { header: '**Stage:** Soak', reviewed: true, delivered: true });
   const audit = `Plans/${key}/audit.md`;
   put(audit, '- [ ] Check the release\n');
   const before = read(key);
@@ -316,4 +330,118 @@ test('one scan crosses two satisfied auto stages and persists the final label in
   writeMovedStages();
   assert.equal(read(key), verified.replace('**Stage:** Soak', '**Stage:** Archive'));
   assert.equal(page(key).stageMoved, null);
+});
+
+test('constructor gets the ordinary Board and MCP workflow and can still move', async () => {
+  const key = 'constructor/work';
+  configure({ custom });
+  feature(key, { reviewed: true });
+  const row = board().features.find(f => f.key === key);
+  checkStages(row, builtin.stages, 'Deliver');
+  await settleProfiles();
+  await checkReads(page(key), mcp('features'));
+  pin(key, 'Monitor');
+  checkStages(page(key), builtin.stages, 'Monitor');
+});
+
+test('bad flags leave pins alone, boolean false holds a pin, true advances with proof', async () => {
+  const key = 'flags/work';
+  feature(key, { reviewed: true, delivered: true, header: '**Stage:** Monitor\n' + monitored });
+  const before = read(key);
+  for (const auto of ['false', false, true]) {
+    configure({ flags: custom.map(s => s.auto ? { ...s, auto } : s) });
+    const f = page(key);
+    const next = await mcp('next', key);
+    if (auto === 'false') {
+      assert.match(next, /boolean for "auto"/);
+      assert.equal(f.monitor.open, false);
+      assert.equal(f.finished, false);
+      assert.throws(() => pin(key, 'Done'), /boolean/);
+    } else {
+      assert.equal(f.stage, auto ? 'Archive' : 'Soak');
+      assert.equal(f.finished, auto);
+      assert.equal(f.monitor.open, !auto);
+    }
+    writeMovedStages();
+    assert.equal(read(key), auto === true ? before.replace('**Stage:** Monitor', '**Stage:** Archive') : before);
+  }
+});
+
+test('remote review, delivery and monitoring cannot be inferred from next, manual or automatic pins', async () => {
+  const key = 'unsafe/work';
+  const dir = at('projects/unsafe');
+  feature(key);
+  execFileSync('git', ['init', '-q', '--bare', at('remote.git')]);
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', at('remote.git')]);
+  const jumps = custom.map(s => s.id === 'inspect' ? { ...s, next: ['archive', 'soak'] } : s);
+  configure({ unsafe: { stages: jumps } });
+  for (const [header, reviewed] of [
+    ['', false], ['**Stage:** Ship', false], ['**Stage:** Archive', false],
+    ['**Stage:** Monitor\n' + monitored, true], ['**Stage:** Archive\n' + monitored, true],
+  ]) {
+    feature(key, { header, reviewed });
+    const before = read(key);
+    const f = page(key);
+    checkStages(f, jumps, 'Inspect');
+    assert.equal(f.finished, false);
+    assert.equal(f.cleanup, null);
+    assert.equal(f.worktree.canRemove, false);
+    assert.equal(f.cleanupEligible, false);
+    assert.deepEqual(board().features.find(r => r.key === key).stages, f.stages);
+    const next = await checkReads(f, mcp('features'));
+    if (header) assert.match(next, /Cannot use the stage/);
+    for (const action of ['deliver', 'monitor', 'cleanup', 'close']) {
+      assert.equal(f.steps.find(s => s.step === action).offered, false);
+    }
+    for (const stage of f.stages.slice(2)) {
+      assert.equal(stage.allowed, false);
+      assert.match(stage.why, /Inspect/);
+      assert.throws(() => pin(key, stage.label), { message: stage.why });
+    }
+    assert.throws(() => act({ action: 'key', file: home(key), key: 'Stage', auto: true, value: 'archive' }), /Inspect/);
+    assert.throws(() => act({ action: 'close', file: home(key), tasks: 'keep' }), /Inspect/);
+    writeMovedStages();
+    assert.equal(read(key), before);
+  }
+  for (const kind of ['deliver', 'monitor', 'cleanup']) {
+    await assert.rejects(startSession({ key, kind, cwd: dir, prompt: 'obsolete form', provider: 'codex', dryRun: true }), /no longer available/);
+  }
+  pin(key, '');
+  assert.equal(page(key).blockedPin, null);
+});
+
+test('each outstanding fact stops a configured jump, including a default override and an audit', async () => {
+  const key = 'proved/work';
+  const stages = adjacent.map(s => ({ ...s, next: s.final ? [] : ['archive'] }));
+  configure({ default: { stages } });
+  feature(key, { reviewed: true, header: '**Stage:** Soak\n' + monitored });
+  const before = read(key);
+  let f = page(key);
+  checkStages(f, stages, 'Ship');
+  assert.equal(f.monitor.open, false);
+  assert.equal(f.deliver.open, true);
+  assert.throws(() => pin(key, 'Soak'), /Ship/);
+  assert.throws(() => pin(key, 'Archive'), /Ship/);
+  writeMovedStages();
+  assert.equal(read(key), before);
+  await checkReads(f, mcp('features'));
+
+  const other = 'proved/verified';
+  feature(other, { reviewed: true, delivered: true, header: '**Stage:** Archive' });
+  f = page(other);
+  checkStages(f, stages, 'Soak');
+  assert.equal(f.finished, false);
+  assert.throws(() => pin(other, 'Archive'), /Soak/);
+  await checkReads(f, mcp('features'));
+  put(home(other), read(other) + monitored + '\n');
+  assert.equal(page(other).stage, 'Audit');
+  assert.throws(() => pin(other, 'Archive'), /Audit/);
+  pin(other, 'Inspect');
+  put('Plans/' + other + '/audit.md', '- [x] Verified\n');
+  pin(other, 'Archive');
+  assert.equal(page(other).finished, true);
+  assert.equal(page(other).steps.find(s => s.step === 'close').offered, true);
+  put('Plans/' + other + '/audit.md', '- [ ] Recheck\n');
+  assert.equal(page(other).finished, false);
+  assert.equal(page(other).stage, 'Audit');
 });

@@ -166,7 +166,7 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
   // Close: one choice for the open tasks and tickets (`tasks`: cancel, delete or keep), as the Close form asks.
   const open = openWorkOf(f);
   const left = open.tasks.length + open.tickets.length;
-  out.push(step('close', !!f.home && !closed, closed ? 'the feature is closed already' : 'this feature has no home note', {
+  out.push(step('close', !!f.home && !closed && !f.closeBlock, closed ? 'the feature is closed already' : f.closeBlock || 'this feature has no home note', {
     label: 'Close feature', open, choices: left ? CLOSE_CHOICES : ['keep'],
   }));
   return out;

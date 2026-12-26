@@ -25,3 +25,5 @@ The last two probes may run concurrently inside the time-limited diagnostics chi
 ## Launch adapters
 
 `startSession` in `src/model.mjs` owns shared checks and task claims. `src/executors.mjs` selects the launch adapter and applies the same queue restrictions to readiness and dispatch. Only Claude supports queued starts. See [Extending Lynceus](extensions.md) for the adapter contract and lifecycle checklist.
+
+Delivery, monitoring and cleanup forms recheck the current feature offer before dispatch. A stale form receives a conflict if a workflow edit or lost evidence has withdrawn the step. The check reads without recording a visit or building a summary.

@@ -419,10 +419,7 @@ const checksOf = (f) => checkStatus(
 
 function stagesWithMoves(f) {
   const from = f.stages.find((s) => s.state === 'current');
-  // Like automatic advancement in stagesOf, keep informational notices non-blocking.
-  const blocked = f.workflowErrors.find((error) => error !== 'the repo profile is still being read'
-    && !error.startsWith('the repository "default" cannot have its own workflow:'))
-    || (f.stalePin && `Remove the unknown stage "${f.stalePin.word}" first.`);
+  const blocked = f.workflowBlock;
   return f.stages.map((s) => {
     if (s === from) return { ...s, allowed: true };
     if (!from) return { ...s, allowed: false, why: 'There is no current stage.' };
@@ -437,11 +434,12 @@ const brief = (f) => {
   const [tree] = f.worktrees;
   const agents = { working: linkedAgents(f, 'working'), waiting: linkedAgents(f, 'waiting') };
   return {
-    cleanupEligible: cleanupEligible(f),
+    cleanupEligible: !f.closeBlock && cleanupEligible(f),
     cleanupTree: tree ? { branch: tree.branch, dir: tree.dir } : null,
     workState: workState(f, agents),
     key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: stagesWithMoves(f), stageSource: f.source, stageAhead: f.ahead,
     workflowSource: f.workflowSource, workflowErrors: f.workflowErrors, stalePin: f.stalePin,
+    blockedPin: f.blockedPin, closeBlock: f.closeBlock,
     progress: f.progress, needsMe: f.needsMe, lastActivity: f.lastActivity, unseen: f.unseen,
     // Finished = the pipeline reached its last stage. `stageMoved` = a stage moved on by itself.
     finished: f.finished, stageMoved: f.moved,
@@ -746,6 +744,14 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     }
   }
   validateTask();
+  // A stage form can outlive a workflow edit or withdrawn evidence. Check again
+  // after any profile and duplicate-session waits, before dispatch.
+  const step = kind || (item === CLEANUP_ITEM ? 'cleanup' : item);
+  if (!callbacks.fromQueue && ['deliver', 'monitor', 'cleanup'].includes(step)) {
+    if (!key || !feature(key, { visit: false })?.[step]?.open) {
+      throw new Conflict('This step is no longer available. Reload the feature and check its stage.');
+    }
+  }
   const result = await start({ key, item, dir, text, name, model, effort, dryRun, validateTask, callbacks });
   if (!dryRun && claim) {
     // The session may already have edited this task. A failed claim must never cause a retry.
@@ -934,8 +940,8 @@ function deliverOf(f) {
   const doc = String(cfg.doc || '').trim() || null;
   const byProfile = cfg.merge === 'agent';
   const closed = !!kvOf(f, /^closed/i);
-  const open = here && !closed && !!place.dir;
-  const why = !here || closed ? null : place.why;
+  const open = here && !closed && !f.workflowBlock && !!place.dir;
+  const why = !here || closed ? null : f.workflowBlock || place.why;
   const tpl = workflow().prompts || {};
   const rules = {
     // The session runs in the feature's own repo (`placeOf(f)`): only that repo's remote says whether it can push. A PR or a
@@ -978,8 +984,8 @@ function monitorOf(f) {
   const tools = (Array.isArray(cfg.tools) ? cfg.tools : []).map((t) => String(t).trim()).filter(Boolean);
   const doc = String(cfg.doc || '').trim() || null;
   const closed = !!kvOf(f, /^closed/i);
-  const open = here && !closed && !!place.dir;
-  const why = !here || closed ? null : place.why;
+  const open = here && !closed && !f.workflowBlock && !!place.dir;
+  const why = !here || closed ? null : f.workflowBlock || place.why;
   const urls = prStepOf(f).urls;
   const prompt = open ? fillTpl(workflow().prompts?.monitor, {
     title: f.title, path: `${config.vault}/${f.home}`,
