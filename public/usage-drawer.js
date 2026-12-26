@@ -3,15 +3,14 @@
 // the tests import it too. Every function here is pure HTML from its arguments; the page keeps
 // the live state (`usage`, `healthReport`, …), the DOM writes and the fetches.
 
-export const USAGE_PROVIDERS = ['claude', 'codex'];
-
-const usageProviderName = (key) => (key === 'claude' ? 'Claude' : 'Codex');
+const defaults = { claude: 'Claude', codex: 'Codex' };
+const providerKeys = usage => Object.keys(usage?.providers ?? defaults);
+const providerName = (key, u) => u?.label || defaults[key] || key;
 const providerUsage = (usage, key) => usage?.providers?.[key] || (key === 'claude' ? usage : null);
 const meterExpired = (m) => m.stale || (m.resetsAt != null && m.resetsAt <= Date.now());
 const meterOld = (m) => m.aged || Date.now() - m.at > 30 * 60_000;
 const meterLevel = (m) => (m.none || meterExpired(m) || meterOld(m) ? 'dim' : m.pct >= 95 ? 'red' : m.pct >= 80 ? 'amber' : '');
 const remainingText = (m) => (m.none ? 'No data' : meterExpired(m) ? 'Expired' : `${meterOld(m) ? 'Last ' : ''}${m.remainingPct ?? Math.max(0, 100 - m.pct)}%`);
-const shortSource = (source) => ({ 'status line file': 'status file', 'claude -p "/usage"': '/usage', 'Codex rollout log': 'rollout log', 'Codex account': 'account API' })[source] || source || 'no source';
 const usageAge = (at) => {
   if (!at) return 'no data';
   const minutes = Math.max(0, Math.floor((Date.now() - at) / 60000));
@@ -23,24 +22,35 @@ const usageAge = (at) => {
 const resetText = (m, clock) => (!m.resetsAt ? '' : m.key === 'session' ? clock(m.resetsAt) : `${new Date(m.resetsAt).toLocaleDateString('en-GB', { weekday: 'short' })} ${clock(m.resetsAt)}`);
 const usageNumber = (n) => (n == null ? 'Unavailable' : n.toLocaleString('en-US'));
 
-export function meterHtml(m, label, { esc, clock }) {
-  const available = Number(m.remainingPct ?? 100 - m.pct);
-  const width = m.none || meterExpired(m) || !Number.isFinite(available) ? 0 : Math.min(100, Math.max(0, available));
-  return `<span class="usage-window ${meterLevel(m)}" style="--left:${width}%"><span class="usage-window-main"><span>${esc(label)}</span> <b>${esc(remainingText(m))}</b></span>
-    <small>${m.resetsAt ? `Reset ${esc(resetText(m, clock))}` : 'Reset unknown'}</small>
-    <small>${m.none ? 'No source' : `${esc(shortSource(m.source))} · ${esc(usageAge(m.at))}`}</small></span>`;
+const windowName = m => m.short || ({ session: '5h', week: '7d' })[m.key] || m.label;
+const stateNames = { 'signed-out': 'Sign in', missing: 'Not installed', loading: 'Loading…', unavailable: 'Unavailable', ready: 'Not reported' };
+
+// Stable order breaks ties. Never substitute a stale reading for an available fresh one.
+export function usageSummary(provider, offline = false) {
+  const available = (provider?.meters || []).filter(m => !m.none && !meterExpired(m) && Number.isFinite(m.remainingPct));
+  const live = available.filter(m => !meterOld(m));
+  const best = (live.length ? live : available).sort((a, b) => a.remainingPct - b.remainingPct)[0];
+  if (!best) {
+    const expired = provider?.meters?.some(m => !m.none && meterExpired(m));
+    return { level: 'dim', window: '', value: offline ? 'Offline' : expired ? 'Expired' : stateNames[provider?.state] || 'No data' };
+  }
+  const old = offline || meterOld(best) || ['unavailable', 'missing', 'signed-out'].includes(provider.state);
+  return { level: old ? 'dim' : meterLevel(best), window: windowName(best),
+    value: (old ? 'Last ' : '') + best.remainingPct + '%' };
 }
 
-// The small header shown on the start form and queue page: each provider's two meters as one button
-// that opens the drawer. `usage` may be null (no data loaded yet).
-export function usageHeaderHtml(usage, { esc, clock }) {
-  return USAGE_PROVIDERS.map((key) => {
+export function usageHeaderHtml(usage, { esc }, offline = false) {
+  const rows = providerKeys(usage).map(key => {
     const u = providerUsage(usage, key);
-    const find = (name) => u?.meters?.find((m) => m.key === name) || { none: true };
-    return `<button type="button" class="ulim" data-usage="open" aria-label="${usageProviderName(key)} remaining, 5h ${esc(remainingText(find('session')))}, 7d ${esc(remainingText(find('week')))}. Open details" title="${usageProviderName(key)} account limits. Click for details."><span class="usage-provider-name">${usageProviderName(key)} <small>remaining</small></span>
-      <span class="usage-windows">${meterHtml(find('session'), '5h', { esc, clock })}${meterHtml(find('week'), '7d', { esc, clock })}</span></button>`;
-  }).join('');
+    const name = providerName(key, u);
+    const { level, window, value } = usageSummary(u, offline);
+    const description = [name, window, value, window ? 'remaining.' : '', 'Open usage details'].filter(Boolean).join(' ');
+    return `<button type="button" class="ulim ${level}" data-usage="open" data-provider="${esc(key)}" aria-controls="drawer" aria-label="${esc(description)}">
+      <span class="usage-name">${esc(name)}</span><span class="usage-period" title="${esc(window)}">${esc(window)}</span><b>${esc(value)}</b><span aria-hidden="true">›</span></button>`;
+  });
+  return '<span class="usage-caption">Remaining</span>' + rows.join('');
 }
+
 
 // A box on the start form and the queue page: a spent Claude limit does not stop anything, it only costs money.
 export function usageWarnHtml(usage, { esc, clock }) {
@@ -52,8 +62,11 @@ export function usageWarnHtml(usage, { esc, clock }) {
 
 export function usageStatsHtml(stats, key, { esc }) {
   if (!stats) return '<p class="meta">Local indexed session statistics are unavailable.</p>';
+  if (!stats.sessions) return '<p class="meta">No local sessions indexed yet.</p>';
   const labels = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheCreate', 'Cache write']];
-  const tokenCell = (token, count) => `<td><span class="num">${usageNumber(token?.total)}</span><small class="meta">${usageNumber(token?.sessions ?? 0)} / ${usageNumber(count)}</small></td>`;
+  const tokenCell = (token, count) => token?.total == null
+    ? '<td><span aria-label="Unavailable">—</span></td>'
+    : `<td><span class="num">${usageNumber(token?.total)}</span><small class="meta">${usageNumber(token?.sessions ?? 0)} / ${usageNumber(count)}</small></td>`;
   return `<h3>Observed local sessions</h3>
     <p class="meta">Session index · ${esc(usageAge(stats.at))}. Counts in the last 5 hours and 7 days are based on session activity.</p>
     <div class="usage-counts"><span><b>${usageNumber(stats.sessions)}</b> indexed</span><span><b>${usageNumber(stats.recentSession)}</b> last 5h</span><span><b>${usageNumber(stats.recentWeek)}</b> last 7d</span></div>
@@ -61,17 +74,31 @@ export function usageStatsHtml(stats, key, { esc }) {
     <p class="meta">Whole-session totals for sessions active in each period, including usage outside it. Each cell shows the number of sessions reporting that metric. ${key === 'codex' ? 'Cache reads may be included in input tokens.' : 'Cache tokens are reported separately from input.'}</p>`;
 }
 
+function detailMeter(m, state, esc) {
+  const title = esc(({ session: '5 hours', week: '7 days' })[m.key] || m.label);
+  if (m.none) return `<div class="usage-detail-limit dim"><b>${title}</b><strong>${esc(stateNames[state] || 'No data')}</strong></div>`;
+  const expired = meterExpired(m);
+  const old = meterOld(m) || ['unavailable', 'missing', 'signed-out'].includes(state);
+  const reset = m.resetsAt ? 'Resets ' + new Date(m.resetsAt).toLocaleString('en-GB', {
+    weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  }) : 'Reset time unavailable';
+  const value = expired ? 'Expired' : remainingText({ ...m, aged: old }) + ' remaining';
+  return `<div class="usage-detail-limit ${old ? 'dim' : meterLevel(m)}">
+    <b>${title}</b><strong>${esc(value)}</strong>
+    <span class="meta">${expired ? 'Awaiting new data' : esc(reset)}</span>
+    <span class="meta">${esc(m.source)} · ${esc(usageAge(m.at))}</span>
+    ${m.estimatedTokensRemaining == null ? '' : `<span class="meta">Estimated remaining tokens: ${usageNumber(m.estimatedTokensRemaining)}</span>`}
+  </div>`;
+}
+
 export function usageProviderDetailsHtml(key, usage, { esc, clock }) {
   const u = providerUsage(usage, key);
-  const meters = u?.meters || [{ key: 'session', label: 'Session', none: true }, { key: 'week', label: 'Week', none: true }];
-  return `<section class="usage-details"><h2>${usageProviderName(key)}</h2>
-    <div class="usage-detail-limits">${meters.map((m) => `<div class="usage-detail-limit ${meterLevel(m)}"><div><b>${esc(m.label)}</b> <strong>${esc(remainingText(m))}${m.none || meterExpired(m) ? '' : ' remaining'}</strong></div>
-      <span class="meta">${m.resetsAt ? `Resets ${esc(new Date(m.resetsAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : 'Reset time unavailable'}</span>
-      <span class="meta">${m.none ? 'No data yet' : `${esc(m.source)} · ${esc(usageAge(m.at))}${meterExpired(m) ? ' · awaiting new snapshot' : meterOld(m) ? ' · older snapshot' : ''}`}</span>
-      <span class="meta">Estimated remaining tokens: ${usageNumber(m.estimatedTokensRemaining)}</span></div>`).join('')}</div>
-    ${u?.sources?.map((x) => `<p class="meta"><b>${esc(x.name)}.</b> ${esc(x.note)} ${x.at ? `Last data ${esc(usageAge(x.at))}.` : 'No data yet.'}${x.error ? ` <span class="usage-error">${esc(x.error)}</span>` : ''}</p>`).join('') || ''}
-    ${usageStatsHtml(u?.stats, key, { esc })}
-    <p class="meta">${esc(u?.estimateNote || 'Token quota estimates are unavailable.')}</p>
+  const meters = u?.meters?.filter(m => !(m.none && m.key === 'model')) || [{ key: 'session', label: 'Session', none: true }, { key: 'week', label: 'Week', none: true }];
+  return `<section class="usage-details"><h2>${esc(providerName(key, u))}</h2>
+    <div class="usage-detail-limits">${meters.map(m => detailMeter(m, u?.state, esc)).join('')}</div>
+    ${u?.sources?.filter(x => x.error).map((x) => `<p class="meta"><b>${esc(x.name)}.</b> ${esc(x.note)} ${x.at ? `Last data ${esc(usageAge(x.at))}.` : 'No data yet.'}${x.error ? ` <span class="usage-error">${esc(x.error)}</span>` : ''}</p>`).join('') || ''}
+    ${u?.stats ? usageStatsHtml(u.stats, key, { esc }) : ''}
+    ${u?.stats?.sessions && u.estimateNote ? `<p class="meta">${esc(u.estimateNote)}</p>` : ''}
     ${key === 'claude' ? '<p class="meta">Usage credits (money spent) are not shown here. Run <code>/usage</code> in Claude Code to see them. At 100% used, new Claude sessions use paid usage credits.</p>' : ''}
   </section>`;
 }
@@ -92,6 +119,6 @@ export function healthReportHtml(healthReport, healthRunning, { esc }) {
 }
 
 // The full drawer body: an error line, the dependency report, the spent-limit warning, then each provider's detail.
-export function usageDrawerBodyHtml(usage, usageError, healthReport, healthRunning, fmt) {
-  return `${usageError ? `<p class="usage-error" role="status">${fmt.esc(usageError)}</p>` : ''}${healthReportHtml(healthReport, healthRunning, fmt)}${usageWarnHtml(usage, fmt)}${USAGE_PROVIDERS.map((key) => usageProviderDetailsHtml(key, usage, fmt)).join('')}`;
+export function usageDrawerBodyHtml(usage, usageError, healthReport, healthRunning, fmt, selected) {
+  return `${usageError ? `<p class="usage-error" role="status">${fmt.esc(usageError)}</p>` : ''}${healthReportHtml(healthReport, healthRunning, fmt)}${!selected && usage?.full?.length ? usageWarnHtml(usage, fmt) : ''}${providerKeys(usage).filter(key => !selected || selected === key).map((key) => usageProviderDetailsHtml(key, usage, fmt)).join('')}`;
 }

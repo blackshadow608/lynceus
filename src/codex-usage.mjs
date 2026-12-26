@@ -1,3 +1,4 @@
+import { retryDelay } from './usage-providers.mjs';
 import fs from 'node:fs';
 import readline from 'node:readline';
 import zlib from 'node:zlib';
@@ -129,26 +130,39 @@ export function observedSessionStats(sessions, now = Date.now()) {
 export function createLocalUsageCache({ readSessions, readAccount, readLimits = readCodexRateLimits,
   now = Date.now, intervalMs = MINUTE, forcedMs = 30_000 }) {
   let last = null, lastAttempt = -Infinity, error = null, running = null;
-  let account = null, accountAttempt = -Infinity;
+  let account = null, accountAttempt = -Infinity, failures = 0, accountId;
   const files = new Map();
 
   async function refreshAccount() {
+    let state = 'unavailable';
     try {
       const raw = await readAccount();
       const at = now();
+      if (raw && (raw.accountId ?? null) !== (accountId ?? null)) {
+        accountId = raw.accountId;
+        files.clear();
+        account = null;
+        if (last) last.limits = {};
+      }
       const limits = parseCodexAccountLimits(raw, at);
       if (limits.session || limits.week) {
+        failures = 0;
         account = { limits, at, error: null };
         return;
       }
-    } catch { /* RPC errors can contain private account information. */ }
-    account = { limits: null, at: account?.at ?? null, error: 'Could not read Codex account limits.' };
+    } catch (error) {
+      if (['missing', 'signed-out'].includes(error?.state)) state = error.state;
+    }
+    failures++;
+    const keep = state === 'unavailable' && accountId;
+    account = { limits: keep ? account?.limits : null, at: account?.at ?? null, state,
+      error: state === 'missing' ? 'Check the Codex CLI path.' : state === 'signed-out' ? 'Sign in to Codex.' : 'Could not read Codex account limits.' };
   }
 
   function refresh({ force = false } = {}) {
     if (running) return running;
     const start = now();
-    const accountDue = readAccount && start - accountAttempt >= (force ? forcedMs : 5 * MINUTE);
+    const accountDue = readAccount && start - accountAttempt >= (force ? forcedMs : retryDelay(5 * MINUTE, failures));
     if (!accountDue && start - lastAttempt < (force ? forcedMs : intervalMs)) return Promise.resolve();
     lastAttempt = start;
     running = Promise.resolve().then(async () => {
@@ -160,7 +174,9 @@ export function createLocalUsageCache({ readSessions, readAccount, readLimits = 
       const at = now();
       const stats = observedSessionStats(sessions, at);
       last = { ...last, at, stats };
-      if (account?.limits) {
+      // Rollouts carry no reliable owner identity. Never mix them into an identified account.
+      if (account?.limits || accountId || ['signed-out', 'missing'].includes(account?.state)) {
+        last.limits = {};
         error = null;
         return;
       }

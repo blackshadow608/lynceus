@@ -62,3 +62,7 @@ Use one 27px page title and 16px section headings, both at weight 650. Body text
 ## Verification
 
 Follow [Board QA](board-qa.md). Use a scratch vault, real browser clicks, keyboard navigation and a long project name. Check both themes. Refresh each route and test an empty list, a failed check and an interrupted request. Use only fixture data in documentation screenshots.
+
+## Compact account limits
+
+Use one provider button per row in the 192 px sidebar. Show the smallest fresh remaining percentage and its window. Stable adapter order breaks ties. Use the same selection in the narrow header, even when only a weekly limit exists. Show full details on activation, preserve the provider across refreshes and return focus by ID. The panel supports keyboard and touch and requires no hover. See [usage adapters](usage-providers.md).

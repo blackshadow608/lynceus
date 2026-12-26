@@ -16,7 +16,7 @@ import { rebuild } from './summary.mjs';
 import { featureWithSteps, STEPS } from './steps.mjs';
 import { launchPrompt, swapFolder } from '../public/swapbase.js';
 import { startRun } from '../public/provider.js';
-import { Refusal, fit, asButton, keyOf, oneLine, meterText } from './mcp-tools.mjs';
+import { Refusal, fit, asButton, keyOf, oneLine, usageText } from './mcp-tools.mjs';
 
 // The MCP tools that act: `do`, `feature_new`, `job`. Each runs what the page button of the same step runs, with the
 // folder, prompt, item, claim, model and effort of the step list (`src/steps.mjs`) and the refusals of that button.
@@ -258,7 +258,7 @@ export async function job({ name, key, plugin, id, model, effort, reset, revisio
     case 'usage_refresh': {
       const u = await asButton(() => usageOp({ refresh: true }));
       const failed = u.sources.find((x) => x.name === 'Usage command')?.error;
-      return `Usage: ${u.meters.map(meterText).join(' · ') + ' · Codex: ' + u.providers.codex.meters.map(meterText).join(' · ')}${u.full.length ? ` — FULL: ${u.full.join(', ')}` : ''}${failed ? `\nThe usage command failed: ${failed}` : ''}`;
+      return `${usageText(u)}${failed ? `\nThe usage command failed: ${failed}` : ''}`;
     }
     default: throw new Refusal(`Unknown job "${name}". Jobs: ${JOBS.join(', ')}.`);
   }

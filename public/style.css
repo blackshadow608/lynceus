@@ -302,12 +302,12 @@ pre.screen { background: var(--page); border: 1px solid var(--line); border-radi
 .what-lines div + div { margin-top: 3px; }
 
 /* Account limits: amber at 20% remaining or less, red at 5% or less. The sidebar's own
-   `.usage`/`.ulim`/`.usage-window*` box styles live in shell.css; these level colours are
+   `.usage`/`.ulim`/`.usage-period` box styles live in shell.css; these level colours are
    shared with the drawer's `.usage-detail-limit` cards. */
-.usage-window.amber, .usage-detail-limit.amber { border-color: var(--amber); }
-.usage-window.red, .usage-detail-limit.red { border-color: var(--red); }
-.usage-window.red b, .usage-detail-limit.red strong { color: var(--red); }
-.usage-window.dim, .usage-detail-limit.dim { border-color: var(--line-strong); color: var(--meta); }
+.usage-detail-limit.amber { border-color: var(--amber); }
+.usage-detail-limit.red { border-color: var(--red); }
+.usage-detail-limit.red strong { color: var(--red); }
+.usage-detail-limit.dim { border-color: var(--line-strong); color: var(--meta); }
 .usage-warn { margin-bottom: 12px; }
 .usage-details { margin: 0 0 20px; }
 .usage-details + .usage-details { border-top: 1px solid var(--line); padding-top: 16px; }
@@ -392,3 +392,10 @@ pre.screen { background: var(--page); border: 1px solid var(--line); border-radi
   .queue-item::after { margin-left: auto; }
 }
 .queue-status :is(.mono, .badge, .btn, p) { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+
+#drawer:has(#usage-refresh) { width: min(490px, 100vw); }
+#drawer:has(#usage-refresh) .drawer-head { padding: 14px; }
+#drawer:has(#usage-refresh) .drawer-head > div { min-width: 0; }
+#drawer:has(#usage-refresh) .btn[aria-disabled=true] { opacity: .65; cursor: progress; }
+#drawer:has(#usage-refresh) .usage-details { overflow-wrap: anywhere; }
+#drawer:has(#usage-refresh) .usage-tokens { display: block; overflow-x: auto; }

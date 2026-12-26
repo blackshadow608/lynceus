@@ -25,3 +25,5 @@ The last two probes may run concurrently inside the time-limited diagnostics chi
 ## Launch adapters
 
 `startSession` in `src/model.mjs` owns shared checks and task claims. `src/executors.mjs` selects the launch adapter and applies the same queue restrictions to readiness and dispatch. Only Claude supports queued starts. See [Extending Lynceus](extensions.md) for the adapter contract and lifecycle checklist.
+
+The sidebar uses the same safe-mode Claude probe and response validation as diagnostics. See [usage providers](usage-providers.md) for intervals, optional collectors, error states and adding another adapter.

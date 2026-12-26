@@ -23,16 +23,17 @@ test('usage header and details render both providers, missing data and indexed t
 
   const header = usageHeaderHtml(usage, fmt);
   assert.match(header, /Claude.*remaining/s);
-  assert.match(header, /64%/);
+  assert.doesNotMatch(header, /64%/);
   assert.match(header, /40%/);
-  assert.match(header, /Codex.*78%.*No data/s);
-  assert.match(header, /rollout log · just now/);
+  assert.match(header, /Codex.*5h.*78%/s);
+  assert.doesNotMatch(header, /No data/);
 
   const body = usageDrawerBodyHtml(usage, '', null, false, fmt);
   assert.match(body, /<h2>Claude<\/h2>/);
   assert.match(body, /<h2>Codex<\/h2>/);
   assert.match(body, /1,234/);
-  assert.match(body, /Estimated remaining tokens: Unavailable/);
+  assert.match(body, /Codex rollout log · just now/);
+  assert.match(body, /64% remaining/);
 });
 
 test('a usage load error and a spent limit both surface in the drawer body', () => {

@@ -1800,6 +1800,8 @@ function dismissDrawer() {
 function showDrawer(title, metaHtml, bodyHtml) {
   const opening = drawer.hidden;
   if (opening) drawerOpener = document.activeElement;
+  if (title === 'Provider usage limits') drawer.setAttribute('role', 'dialog');
+  else drawer.removeAttribute('role');
   current.taskPanel = null;
   aiReset();
   document.getElementById('drawer-title').textContent = title;
@@ -2551,7 +2553,7 @@ document.addEventListener('click', (e) => {
     answerSend(el.dataset.sendText ? [el.dataset.sendText] : [], text);
   } else if ((el = hit('[data-herdr]'))) {
     post('/api/herdr', { id: el.dataset.herdr }).then((out) => toast(out.text), (err) => toast(err.message, true));
-  } else if ((el = hit('[data-usage]'))) usagePanel();
+  } else if ((el = hit('[data-usage]'))) usagePanel(el.dataset.provider);
   else if ((el = hit('[data-merge]'))) {
     el.disabled = true;
     post('/api/queue', { op: 'merge', branch: el.dataset.merge, scope: current.data.scope })
@@ -2692,6 +2694,14 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'answer-text') { e.preventDefault(); document.querySelector('[data-send-text]')?.click(); return; }
+  if (e.key === 'Tab' && !drawer.hidden && document.getElementById('usage-refresh')) {
+    const controls = [...drawer.querySelectorAll('button:not(:disabled), a[href], [tabindex="0"]')];
+    const edge = e.shiftKey ? controls[0] : controls.at(-1);
+    if (document.activeElement === edge) {
+      e.preventDefault();
+      (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+    }
+  }
   if (e.key === 'Escape') {
     const menu = app.querySelector('.feature-toolbar details[open]');
     if (drawer.hidden && menu) { menu.open = false; menu.querySelector('summary').focus(); }
@@ -2727,7 +2737,7 @@ navigate();
 // which stay here as the page's own live state, next to the DOM writes and the fetches.
 
 let usage = null;
-let usageError = '', usageRefreshing = false;
+let usageError = '', usageRefreshing = false, selectedProvider;
 const health = createHealthCheck(() => post('/api/health', {}), renderUsageDrawer);
 
 function showUsage() {
@@ -2735,10 +2745,11 @@ function showUsage() {
   const buttons = [...box.querySelectorAll('[data-usage]')];
   const opener = buttons.indexOf(drawerOpener);
   const focused = buttons.indexOf(document.activeElement);
-  box.innerHTML = usageHeaderHtml(usage, { esc, clock });
+  box.innerHTML = usageHeaderHtml(usage, { esc, clock }, !!usageError);
   const updated = box.querySelectorAll('[data-usage]');
-  if (opener >= 0) drawerOpener = updated[opener];
-  if (focused >= 0) updated[focused]?.focus({ preventScroll: true });
+  const replacement = i => [...updated].find(b => b.dataset.provider === buttons[i].dataset.provider) || updated[0];
+  if (opener >= 0) drawerOpener = replacement(opener);
+  if (focused >= 0) replacement(focused)?.focus({ preventScroll: true });
   if (usageError) box.title = usageError;
   else box.removeAttribute('title');
 }
@@ -2776,11 +2787,11 @@ function renderUsageDrawer() {
   if (drawer.hidden || document.getElementById('drawer-title').textContent !== 'Provider usage limits') return;
   const refreshing = usageRefreshing || usage?.refreshing || usage?.index?.refreshing;
   const check = document.getElementById('usage-health');
-  if (check) check.disabled = health.running;
+  if (check) check.setAttribute('aria-disabled', String(health.running));
   const button = document.getElementById('usage-refresh');
-  button.disabled = !!refreshing;
+  button.setAttribute('aria-disabled', String(!!refreshing));
   button.textContent = refreshing ? 'Refreshing…' : 'Refresh';
-  document.getElementById('drawer-body').innerHTML = usageDrawerBodyHtml(usage, usageError, health.report, health.running, { esc, clock });
+  document.getElementById('drawer-body').innerHTML = usageDrawerBodyHtml(usage, usageError, health.report, health.running, { esc, clock }, selectedProvider);
 }
 
 async function refreshUsagePanel() {
@@ -2792,11 +2803,14 @@ async function refreshUsagePanel() {
   finally { usageRefreshing = false; showUsage(); renderUsageDrawer(); }
 }
 
-function usagePanel() {
+function usagePanel(provider) {
+  selectedProvider = provider;
   health.clear();
-  showDrawer('Provider usage limits', '<span>Account usage remaining</span><button type="button" class="btn small" id="usage-refresh">Refresh</button><button type="button" class="btn small" id="usage-health">Check dependencies</button>', '');
+  showDrawer('Provider usage limits', '<button type="button" class="btn small" id="usage-refresh">Refresh</button><button type="button" class="btn small" id="usage-health">Check dependencies</button>', '');
   document.getElementById('usage-health').addEventListener('click', checkDependencies);
-  document.getElementById('usage-refresh').addEventListener('click', refreshUsagePanel);
+  document.getElementById('usage-refresh').addEventListener('click', e => {
+    if (e.currentTarget.getAttribute('aria-disabled') !== 'true') refreshUsagePanel();
+  });
   renderUsageDrawer();
   // Opening the panel requests fresh numbers, using the same throttled cache as Refresh.
   refreshUsagePanel();

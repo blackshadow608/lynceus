@@ -76,8 +76,10 @@ export async function codexRateLimits() {
   try {
     client = await connect(undefined, null, null, 5000);
     return await client.rpc('account/rateLimits/read');
-  } catch {
-    throw new Error('Could not read Codex account limits. Check the CLI and sign-in.');
+  } catch (error) {
+    const state = error.message.startsWith('Cannot start Codex') ? 'missing'
+      : /not logged in|not authenticated|login required|sign in required/i.test(error.message) ? 'signed-out' : 'unavailable';
+    throw Object.assign(new Error('Could not read Codex account limits. Check the CLI and sign-in.'), { state });
   } finally { client?.close(); }
 }
 

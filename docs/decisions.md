@@ -99,3 +99,6 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 
 - 2026-12-26 Admit Claude and Codex through the same executor registry. Configured external executors remain manual until their lifecycle can be monitored.
 - 2026-12-26 Advance a queued Codex ticket only after the saved turn succeeds and the normal handoff checks pass — why: a ticket can be marked done before a turn fails, and a later turn on the same thread cannot prove the original work succeeded.
+- 2026-12-26 Register usage separately from executors and share normalized readings with the sidebar and MCP — why: a new account window should require no renderer edits and cannot grant or deny execution.
+- 2026-12-26 Show one labeled remaining value per provider and open its details on activation — why: hiding the second slot on small screens lost the only reported Codex window. Preserve keyboard access and space for navigation.
+- 2026-12-26 Keep identity-scoped Codex readings separate from unidentified logs and validate the Claude probe in diagnostics and polling — why: provider changes must not silently substitute another account or a billed model response.

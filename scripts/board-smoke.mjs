@@ -81,6 +81,29 @@ try {
   if (!await page.locator('#drawer :focus').count()) failures.push('Usage drawer lost focus');
   await page.keyboard.press('Escape');
   if (!await usage.evaluate((el) => document.activeElement === el)) failures.push('Usage did not regain focus');
+  // The account only reports a week. Keep this visible even on the smallest header.
+  await page.route('**/api/usage', async route => {
+    const data = await (await page.request.get(new URL('/api/usage', board).href)).json();
+    data.providers.codex = { label: 'Codex', state: 'ready', meters: [
+      { key: 'session', label: 'Session', none: true },
+      { key: 'week', label: 'Week', at: Date.now(), pct: 17, remainingPct: 83, source: 'fixture' },
+    ] };
+    await route.fulfill({ json: data });
+  });
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 750 });
+  await page.reload();
+  const codex = page.locator('#usage [data-provider="codex"]');
+  await codex.getByText('83%', { exact: true }).waitFor();
+  await codex.getByText('7d', { exact: true }).waitFor();
+  await codex.press('Space');
+  await page.locator('.usage-details h2').filter({ hasText: /^Codex$/ }).waitFor();
+  await page.locator('.usage-details').getByText('Not reported', { exact: true }).waitFor();
+  await page.keyboard.press('Shift+Tab');
+  if (!await page.locator('#usage-health:focus').count()) failures.push('Usage focus left the panel');
+  await activate(page.locator('#drawer-close'));
+  if (!await codex.evaluate(el => document.activeElement === el)) failures.push('Wrong provider regained focus');
+  await page.setViewportSize(original);
   const nav = page.getByRole('link', { name: 'Queue', exact: true });
   await nav.focus();
   const queueResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/tasks');

@@ -70,3 +70,7 @@ The [integrity matrix](board-integrity.md) covers request conflicts, simultaneou
 Use an open feature with completed tasks and a long failed validation message. Select **Failed checks** and search for the project. Confirm the row shows the blocker alongside progress. Open the feature at 320, 360, 768 and 1280 pixels. Read the full reason without hover. The current stage should be visible before horizontal scrolling. Open **More** with Enter, dismiss with Escape and check that focus returns to its summary. Verify that planning remains available alongside review and that selecting Set stage dismisses the menu before the panel opens. Repeat in light and dark themes.
 
 Open failures appear above recent and quiet work. Combine a status filter with a search that matches nothing. Clear filters should restore all rows and return focus to search. Check that long setup paths wrap inside their card.
+
+## Provider limits
+
+The browser smoke test injects a weekly-only account at 320px, opens it with Space and checks focus on Close. Compare Board, Queue, Sessions and launch at 320, 375, 768 and desktop widths with baseline captures. Exercise Enter, Escape, Shift+Tab, touch and refresh. Check both themes, zoom and long provider names. Confirm stale and missing windows differ from zero and that the page width stays within the viewport.
