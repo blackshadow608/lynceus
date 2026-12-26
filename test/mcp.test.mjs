@@ -76,7 +76,7 @@ before(async () => {
   child = spawn(process.execPath, [path.resolve(here, '../src/server.mjs')], {
     cwd: path.resolve(here, '..'),
     env: {
-      ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects,
+      ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_PR_TTL_MS: '500', LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects,
       LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(root, 'codex-archived'),
       LYNCEUS_TODAY: '2026-12-09', LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state.json'), STUB_FAIL: '2', LYNCEUS_USAGE_DIR: path.join(root, 'usage'),
       LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'), LYNCEUS_GH: path.join(here, 'stub-gh.mjs'), STUB_GH_STATE: path.join(root, 'gh.json'),
@@ -938,4 +938,29 @@ test('a stale Close for the sibling of a spec cannot replace the home note', asy
   assert.equal(r.status, 409);
   assert.equal(fs.existsSync(path.join(vault, file)), false);
   assert.equal(note(spec), '# Legacy\n');
+});
+
+test('changed PR facts persist an automatic Ship move without another note event', async (t) => {
+  withStages(t, customStages.map(s => s.id === 'ship' ? { ...s, auto: true } : s));
+  git(path.join(projects, 'app'), 'init', '-q', '--bare', path.join(root, 'origin.git'));
+  git(path.join(projects, 'app'), 'remote', 'add', 'origin', path.join(root, 'origin.git'));
+  const file = 'Plans/app/refresh.md';
+  const url = 'https://github.com/example/app/pull/42';
+  const state = (state) => fs.writeFileSync(path.join(root, 'gh.json'), JSON.stringify({ [url]: { state, reviewDecision: 'APPROVED' } }));
+  const detail = () => page('/api/feature?key=app/refresh');
+  state('OPEN');
+  put(file, '# Refresh\n**Stage:** Ship\n**PR:** ' + url + '\n\n## Tasks\n- [x] Built\n');
+  put('Plans/app/refresh/reviews/round-1.md', '# Review\n');
+  assert.ok(await until(async () => {
+    const f = await detail();
+    return f.stage === 'Ship' && !f.workflowErrors.length && !f.blockedPin;
+  }));
+  // Let the two-second note watcher and the profile retry drain before changing only the stub.
+  await new Promise(resolve => setTimeout(resolve, 2400));
+  const before = note(file);
+  assert.match(before, /Stage:\*\* Ship/);
+  state('MERGED');
+  assert.ok(await until(async () => (await detail()).stage === 'Soak'));
+  assert.ok(await until(() => note(file) === before.replace('**Stage:** Ship', '**Stage:** Soak')), note(file));
+  assert.equal((await detail()).stageMoved, null);
 });

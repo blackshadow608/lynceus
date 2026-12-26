@@ -120,3 +120,8 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-26 Keep reads available with a blocking diagnostic when settings cannot reload, and isolate stage tests from local settings — why: a partial edit must neither hide work nor authorize an advance.
 - 2026-12-26 Require whole configured names with single spaces and validate tab, view and session choices against existing controls — why: the stage on disk, in signals and on the page must agree, and a label cannot grant a session.
 - 2026-12-26 Index MCP waiting lists by exact project or feature key in a Map — why: a repository name can also be an inherited JavaScript property.
+- 2026-12-26 Require review when either the main checkout or the feature’s listed folder for that repository requires a PR, including during profile reads — why: the PR step can read a different profile in the feature folder.
+- 2026-12-26 Ignore terminal carriage returns when matching header fields and preserve line endings on edits — why: CRLF notes otherwise accumulate duplicate fields or retain a cleared pin.
+- 2026-12-26 Match any suffix on a built-in stage name only when no override applies — why: existing pins include punctuation and annotations while configured names must match in full.
+- 2026-12-26 Debounce PR changes and profile completions together before rescanning automatic pins — why: a merge can advance the stage without any note edit.
+- 2026-12-26 Count all active tickets and tasks together for configured stages and progress, requiring at least one for completion — why: an open task must hold Build and a cancelled ticket must never hide completed tasks.

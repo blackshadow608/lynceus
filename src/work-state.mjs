@@ -4,12 +4,23 @@ import builtin from '../workflow.json' with { type: 'json' };
 const legacyFacts = new Map(builtin.stages.map((s) => [s.id, s.done]));
 export const stageFact = (s) => s.done ?? legacyFacts.get(s.id);
 
+// Configured workflows count both kinds of work. Built-in stages retain
+// ticket-first selection, even when every ticket was cancelled.
+export function activeWork(f, source = f.workflowSource) {
+  const configured = source === 'repo' || source === 'default';
+  const tickets = f.tickets.filter(t => t.state !== 'cancelled');
+  if (!configured && f.tickets.length) return { items: tickets, unit: 'tickets' };
+  const tasks = f.tasks.filter(t => t.state !== 'cancelled');
+  if (!tickets.length) return { items: tasks, unit: 'tasks' };
+  return { items: tickets.concat(tasks), unit: tasks.length ? 'items' : 'tickets' };
+}
+
 // Explain progress inside the stage that needs a clean review.
 export function workState(f, agents) {
   if (!f.stages.some((s) => s.state === 'current' && stageFact(s) === 'reviewed')) return f.current;
   if (agents.working) return 'Agent working';
   if (agents.waiting) return 'Needs input';
-  const items = (f.tickets.length ? f.tickets : f.tasks).filter((t) => t.state !== 'cancelled');
+  const { items } = activeWork(f);
   if (!items.length) return 'Planned';
   const has = (state) => items.some((t) => t.state === state);
   if (has('doing')) return 'In progress';

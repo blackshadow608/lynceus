@@ -4,6 +4,7 @@
 // `workflowFor`, which resolves one repo's workflow from the settings.
 // `src/vault.mjs` reads `FACTS` for its own `RULES` prose instead of holding
 // a second copy. Docs: `docs/stages.md`.
+import fs from 'node:fs';
 import path from 'node:path';
 import { TABS } from '../public/stage-controls.js';
 import { config, readSettings, workflow, ROOT } from './config.mjs';
@@ -181,13 +182,21 @@ const reading = 'the repo profile is still being read';
 
 export const workflowError = (errors) => errors.find(e => e !== reserved && e !== reading);
 
+// Keep the repository requirement and include the listed folder used by the
+// feature's PR step. A second repo's worktree has its own workflow.
+export function workflowProfileDirs(repo, worktrees = []) {
+  const main = path.join(config.projectsDir, repo);
+  const dir = worktrees.find(w => w.repo === repo)?.dir;
+  return dir && dir !== main && fs.existsSync(dir) ? [main, dir] : [main];
+}
+
 // One repo's workflow from the settings: `{ stages, source, errors }`, `source` one of `repo`, `default`, `builtin`.
 // `repo` is the repository folder name directly under the projects folder (a feature key `<repo>/<slug>` gives it).
 // Reads the settings fresh on every call, like `workflow()` does for `workflow.json`. Resolution order:
 // `workflows[<repo>]`, `workflows.default`, then `stages` of `workflow.json` — the next one is tried whenever an
 // entry is missing or does not validate, and an invalid entry's errors are kept. An unreadable settings
 // file also falls back to the built-in list with a blocking error until the next successful read.
-export function workflowFor(repo, { monitor = false } = {}) {
+export function workflowFor(repo, { monitor = false, worktrees } = {}) {
   let raw;
   try {
     raw = readSettings(ROOT, process.env);
@@ -201,13 +210,12 @@ export function workflowFor(repo, { monitor = false } = {}) {
 
   // `profileOf` never waits: a cold or still-reading profile must count as `pr: true` (fail closed), so the
   // mandatory `reviewed` stage requirement is never silently dropped right after a start.
-  const profile = profileOf(path.join(config.projectsDir, repo));
-  const loaded = !profile.reading && !!profile.config;
-  const pr = loaded ? !!profile.config.review?.pr : true;
+  const profiles = workflowProfileDirs(repo, worktrees).map(profileOf);
+  const pr = profiles.some(p => p.reading || !p.config || p.config.review?.pr);
 
   const errors = [];
   if (repo === DEFAULT_KEY) errors.push(reserved);
-  if (profile.reading) errors.push(reading);
+  if (profiles.some(p => p.reading)) errors.push(reading);
 
   if (!hasWorkflows) return { stages: workflow().stages, source: 'builtin', errors };
 

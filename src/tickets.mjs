@@ -2,7 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { feature, featureItems } from './model.mjs';
 import { scanVault } from './vault.mjs';
 import { ingest } from './store.mjs';
-import { mainOf, prCacheOnly } from './stagegit.mjs';
+import { prCacheOnly } from './stagegit.mjs';
+import { workflowProfileDirs } from './workflow-config.mjs';
 import { profileNow } from './profile.mjs';
 
 // `npm run -s tickets -- <repo>/<slug>`: the queue items of a feature as the queue and the Queue page read them
@@ -87,8 +88,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   prCacheOnly();
   await ingest();
   const arg = process.argv[2] || '';
-  const resolved = resolveKey(arg);
-  if (resolved.key) await profileNow(mainOf(resolved.key.split('/')[0]));
+  const { features } = scanVault();
+  const resolved = resolveKey(arg, features.map(f => f.key));
+  const selected = features.find(f => f.key === resolved.key);
+  if (selected) await Promise.all(workflowProfileDirs(selected.repo, selected.worktrees).map(profileNow));
   const { text, code } = renderTickets(resolved);
   // model.mjs starts timers on import; exit after stdout is flushed.
   (code ? process.stderr : process.stdout).write(text + '\n', () => process.exit(code));

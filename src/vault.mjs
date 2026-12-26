@@ -4,6 +4,7 @@ import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
 import { config, today as todayNow } from './config.mjs';
 import { FACTS, factProse, workflowError, workflowFor } from './workflow-config.mjs';
+import { activeWork } from './work-state.mjs';
 import { worktreesOf } from './links.mjs';
 import { branchName, treeSettings } from './profile.mjs';
 import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, verifiedRelease, prFacts, prApproved, prMerged } from './stagegit.mjs';
@@ -41,7 +42,7 @@ function headOf(md) {
 
 // Both the reader and the writer must distinguish Stage from Stage history.
 export function headerField(line) {
-  const m = line.match(/^\*\*([^*]+?):?\*\*:?(?:\s+(.+))?$/);
+  const m = line.replace(/\r$/, '').match(/^\*\*([^*]+?):?\*\*:?(?:\s+(.+))?$/);
   return m && { key: m[1].trim(), value: m[2]?.trim() };
 }
 
@@ -259,8 +260,8 @@ function deliveryOf(f, { delivered = false, guarded = false } = {}) {
 }
 
 // Shared by the stage rules, direct releases and the PR step. A tickets round is never a code review.
-function reviewFacts(f) {
-  const items = (f.tickets.length ? f.tickets : f.tasks).filter((t) => t.state !== 'cancelled');
+function reviewFacts(f, source) {
+  const { items } = activeWork(f, source);
   const last = f.rounds.find((r) => r.kind === 'code');
   return { items, built: items.length > 0 && items.every((t) => t.state === 'done'),
     clean: !!last && last.comments.every((c) => c.state === 'done') };
@@ -301,7 +302,6 @@ const requiresProof = (fact) => ['allTicketsDone', 'reviewed', 'delivered', 'mon
 
 // Each stage's done fact reads the notes and git.
 function stagesOf(f) {
-  const { items, built, clean } = reviewFacts(f);
   const local = f.docs.map((d) => (f.folder ? d.rel.slice(f.folder.length + 1) : path.basename(d.rel)));
   // Only a feature has a worktree and a PR; a project or a plan file has none.
   const isFeature = f.kind === 'feature';
@@ -310,7 +310,10 @@ function stagesOf(f) {
   const evidence = kvAll(f, 'delivery');
   const direct = isFeature && !kvAll(f, 'pr').length && evidence.some((line) => /^direct\b/i.test(line));
   const policies = direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [];
-  const { stages: defs, source: workflowSource, errors: workflowErrors } = workflowFor(f.repo, { monitor: !!policies.length });
+  const { stages: defs, source: workflowSource, errors: workflowErrors } = workflowFor(f.repo, {
+    monitor: !!policies.length, worktrees: f.worktrees,
+  });
+  const { items, built, clean } = reviewFacts(f, workflowSource);
   const invalid = workflowError(workflowErrors);
   const guarded = workflowSource !== 'builtin' || !!invalid;
   const pin = kvAll(f, 'stage')[0];
@@ -318,8 +321,7 @@ function stagesOf(f) {
   // Only legacy built-in pins can have text after the stage name.
   const names = (s) => [s.id, s.label, ...(Array.isArray(s.aliases) ? s.aliases : [])]
     .filter((w) => typeof w === 'string' && w).map((w) => w.toLowerCase());
-  let explicit = said ? defs.findIndex((s) => names(s).includes(said)) : -1;
-  if (!guarded && said && explicit < 0) explicit = defs.findIndex((s) => names(s).some((w) => said.startsWith(w + ' ')));
+  const explicit = said ? defs.findIndex(s => names(s).some(w => guarded ? said === w : said.startsWith(w))) : -1;
   const stalePin = pin && explicit < 0 ? { word: pin, labels: defs.map((s) => s.label) } : null;
   const pinned = defs[explicit];
   const pinnedFinal = pinned?.final && pinned.done === 'closed';
@@ -335,7 +337,7 @@ function stagesOf(f) {
   // and its delivery fact still need all outstanding work resolved.
   let deliveryBlock = null;
   if (guarded && isFeature && !closedNote) {
-    if (!built || f.tasks.some(t => !['done', 'cancelled'].includes(t.state))) {
+    if (!built) {
       deliveryBlock = 'Finish the tickets and tasks before delivery.';
     } else if (f.rounds.some(r => r.done < r.total)) {
       deliveryBlock = 'Resolve the open review comments before delivery.';

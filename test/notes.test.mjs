@@ -1419,3 +1419,24 @@ test('Stage history survives clearing, setting and auto-advancing Stage', () => 
   writeMovedStages();
   assert.equal(read(file), head + '**Stage:** Done\n**Monitored:** 2026-12-26 ok\n');
 });
+
+test('CRLF header edits replace and clear exact fields alongside Stage history', () => {
+  const file = 'Plans/app/windows.md';
+  const head = '# Windows\r\n\r\n**Kind:** feature\r\n**Stage history:** Earlier\r\n';
+  const tail = '**Now:** Draft\r\n\r\n## Tasks\r\n';
+  write(file, head + '**Stage:** Plan\r\n' + tail);
+  pin(file, 'Tickets');
+  assert.equal(read(file), head + '**Stage:** Tickets\r\n' + tail);
+  unpin(file);
+  assert.equal(read(file), head + tail);
+  act({ action: 'key', file, key: 'Now', value: 'Ready' });
+  assert.equal(read(file), head + tail.replace('Draft', 'Ready'));
+  pin(file, 'Tickets');
+  assert.equal(read(file), head + '**Now:** Ready\r\n\r\n**Stage:** Tickets\r\n\r\n## Tasks\r\n');
+  write(file, head + '**Stage:** Monitor\r\n**Monitored:** 2026-12-26 ok\r\n');
+  writeMovedStages();
+  assert.equal(read(file), head + '**Stage:** Done\r\n**Monitored:** 2026-12-26 ok\r\n');
+  write(file, '# Old\r\n**Stage:** Plan\r\n');
+  unpin(file);
+  assert.equal(read(file), '# Old\r\n**Kind:** feature\r\n');
+});

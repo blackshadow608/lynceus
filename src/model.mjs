@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { workState } from './work-state.mjs';
+import { activeWork, workState } from './work-state.mjs';
 import { canMove } from './workflow-config.mjs';
 import { attachEstimates } from './estimate-steps.mjs';
 import os from 'node:os';
@@ -127,9 +127,8 @@ const sessionBrief = (s, reasons) => ({
 const maxTs = (list) => list.filter(Boolean).sort().at(-1) || null;
 
 function progressOf(f) {
-  if (f.tickets.length) return { unit: 'tickets', done: f.tickets.filter((t) => t.state === 'done').length, total: f.tickets.filter((t) => t.state !== 'cancelled').length };
-  const live = f.tasks.filter((t) => t.state !== 'cancelled');
-  return { unit: 'tasks', done: live.filter((t) => t.state === 'done').length, total: live.length };
+  const { items, unit } = activeWork(f);
+  return { unit, done: items.filter(t => t.state === 'done').length, total: items.length };
 }
 
 // The item a session was started for is done (or dropped) in the notes. An item that is not found there is not done.

@@ -715,19 +715,24 @@ const actions = {
       const code = fenced(lines);
       const end = headEnd(lines, code);
       const i = lines.findIndex((l, n) => n < end && !code[n] && headerField(l)?.key.toLowerCase() === key.toLowerCase());
+      // edit splits on LF. Keep the original terminator on replacement.
+      const cr = lines[i]?.endsWith('\r') ? '\r' : '';
       if (key === 'Rechecked' && i >= 0) {
-        const old = lines[i].match(/^\*\*Rechecked:\*\* (.+)$/i);
+        const old = lines[i].replace(/\r$/, '').match(/^\*\*Rechecked:\*\* (.+)$/i);
         if (!old || !recheck(old[1]) || old[1].slice(0, 24) >= text.slice(0, 24)) throw new Conflict('Check the existing recheck before recording another result.');
       }
-      if (i >= 0 && text) lines[i] = `**${key}:** ${text}`;
+      if (i >= 0 && text) lines[i] = `**${key}:** ${text}${cr}`;
       else if (i >= 0 && key === 'Stage' && LOOSE_NOTE.test(String(file)) && !lines.slice(0, end).some((l, n) => !code[n] && KIND_LINE.test(l))) {
         // A loose plan note is a feature by its Stage line or its Kind line: removing the first keeps it a feature.
-        lines[i] = '**Kind:** feature';
+        lines[i] = '**Kind:** feature' + cr;
       } else if (i >= 0) lines.splice(i, i + 2 < lines.length && !lines[i + 1].trim() ? 2 : 1);
       else if (text) {
         let after = -1;
         for (let n = 0; n < end; n++) if (!code[n] && (/^\*\*[^*]+\*\*/.test(lines[n]) || /^# /.test(lines[n]))) after = n;
-        lines.splice(after + 1, 0, '', `**${key}:** ${text}`);
+        const suffix = lines[0].endsWith('\r') ? '\r' : '';
+        const atEnd = after === lines.length - 1;
+        if (atEnd) lines[after] += suffix;
+        lines.splice(after + 1, 0, suffix, `**${key}:** ${text}` + (atEnd ? '' : suffix));
       }
     });
   },

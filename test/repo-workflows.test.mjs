@@ -543,7 +543,9 @@ test('a removed worktree keeps the merged branch from the profile', async () => 
 test('tickets CLI waits for the selected profile just like warm MCP tickets', async () => {
   const key = 'opt/work';
   configure({ opt: short });
-  feature(key, { reviewed: true });
+  const dir = at('projects/opt-work');
+  fs.mkdirSync(dir);
+  feature(key, { reviewed: true, header: '\n## Worktrees\n- opt: ' + dir + ' — branch work' });
   page(key);
   await settleProfiles();
   const cli = execFileSync(process.execPath, ['src/tickets.mjs', 'work'], {
@@ -592,4 +594,93 @@ test('settings reload errors block automatic and manual changes without leaking 
   configure();
   writeMovedStages();
   assert.equal(read(key), before.replace('**Stage:** Monitor', '**Stage:** Done'));
+});
+
+test('the listed feature profile requires review while loading and after it settles', async () => {
+  const key = 'policy/work';
+  const dir = at('projects/policy-work');
+  fs.mkdirSync(dir);
+  profile('policy-work', { review: { pr: '/open-pr' } });
+  configure({ policy: [short[0], short[2]] });
+  feature(key, { header: '\n## Worktrees\n- policy: ' + dir + ' — branch work' });
+  execFileSync('git', ['init', '-q', '--bare', at('origin.git')]);
+  execFileSync('git', ['-C', at('projects/policy'), 'remote', 'add', 'origin', at('origin.git')]);
+  await profileNow(at('projects/policy'));
+  const cold = page(key);
+  await settleProfiles();
+  const warm = page(key);
+  assert.equal(warm.review.pr.step, '/open-pr');
+  for (const f of [warm, cold]) {
+    assert.match(f.workflowErrors.join(), /reviewed/);
+    assert.equal(f.deliver.open, false);
+    assert.equal(f.steps.find(s => s.step === 'deliver').offered, false);
+  }
+  assert.match(cold.workflowErrors.join(), /still being read/);
+  assert.doesNotMatch(await mcp('next', key), /^Do now: .*"step":"deliver"/m);
+  assert.throws(() => pin(key, 'Ship'), /reviewed/);
+  profile('policy-work', {});
+  await profileNow(at('projects/policy'));
+  assert.match(page(key).workflowErrors.join(), /reviewed/);
+  await settleProfiles();
+  assert.equal(page(key).deliver.open, true);
+  profile('policy', { review: { pr: '/main-pr' } });
+  page(key);
+  await settleProfiles();
+  assert.match(page(key).workflowErrors.join(), /reviewed/, 'the main checkout requirement remains in force');
+});
+
+test('legacy built-in pins accept punctuation and suffixes, configured names remain exact', () => {
+  const key = 'legacy/pin';
+  for (const word of ['Monitor: awaiting checks', 'monitoring', 'Review—later']) {
+    put(home(key), '# Legacy\n**Stage:** ' + word + '\n');
+    const f = page(key);
+    assert.equal(f.stage, word.startsWith('Review') ? 'Build and review' : 'Monitor');
+    assert.equal(f.stageSource, 'note');
+    assert.equal(f.stalePin, null);
+    assert.equal(f.stages.find(s => s.id === 'plan').allowed, true);
+  }
+  configure({ legacy: custom });
+  put(home(key), '# Legacy\n**Stage:** Monitor: awaiting checks\n');
+  assert.equal(page(key).stalePin.word, 'Monitor: awaiting checks');
+});
+
+test('a cancelled ticket cannot hide completed tasks or count as active work', async () => {
+  const key = 'mixed/work';
+  configure({ mixed: [short[0], short[2]] });
+  const task = mark => put(home(key), '# Mixed\n**Kind:** feature\n\n## Tasks\n- [' + mark + '] Prepare\n');
+  task('x');
+  await profileNow(at('projects/mixed'));
+  assert.equal(page(key).stage, 'Archive');
+  put('Plans/mixed/work/issues/01-old.md', '# Old\n**Status:** cancelled\n');
+  const f = page(key);
+  assert.equal(f.stage, 'Archive');
+  assert.equal(f.closeBlock, null);
+  assert.deepEqual(f.progress, { unit: 'tasks', done: 1, total: 1 });
+  task('-');
+  assert.equal(page(key).stage, 'Ship');
+  assert.throws(() => act({ action: 'close', file: home(key), tasks: 'keep' }), /Finish the tickets/);
+  task('x');
+  act({ action: 'close', file: home(key), tasks: 'keep' });
+  assert.match(read(key), /\*\*Closed:\*\*/);
+});
+
+test('a done ticket and an open task hold configured Build, review and delivery', async () => {
+  const key = 'mixbuild/work';
+  feature(key, { reviewed: true, header: '\n## Tasks\n- [ ] Still open' });
+  await profileNow(at('projects/mixbuild'));
+  const build = { id: 'build', label: 'Build', done: 'allTicketsDone' };
+  configure({ default: [build, ...custom] });
+  const f = page(key);
+  assert.equal(f.stage, 'Build');
+  assert.equal(f.allDone, false);
+  assert.deepEqual(f.progress, { unit: 'items', done: 1, total: 2 });
+  assert.throws(() => pin(key, 'Outline'), /Complete Build/);
+  configure({ mixbuild: custom });
+  assert.equal(page(key).stage, 'Inspect');
+  assert.equal(page(key).workState, 'Partly done');
+  put(home(key), read(key).replace('[ ]', '[-]'));
+  assert.equal(page(key).stage, 'Ship');
+  configure();
+  put(home(key), read(key).replace('[-]', '[ ]'));
+  assert.equal(page(key).stage, 'Deliver', 'built-in review stays ticket-first');
 });

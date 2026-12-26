@@ -232,15 +232,16 @@ async function handle(req, res, url, json) {
   }
 }
 
-onFacts(notify);
-// Several profile reads may finish together. Re-scan once with current notes
-// and evidence, including pins that the cold scan could not safely advance.
-let profileRetry;
-onProfile(() => {
+// Profile and PR reads can finish together. Re-scan current notes and evidence
+// once, including pins that the cold scan could not safely advance.
+let stageRetry;
+function evidenceChanged() {
   notify();
-  clearTimeout(profileRetry);
-  profileRetry = setTimeout(writeMovedStages, 100);
-});
+  clearTimeout(stageRetry);
+  stageRetry = setTimeout(writeMovedStages, 100);
+}
+onFacts(evidenceChanged);
+onProfile(evidenceChanged);
 onNotesChanged(writeMovedStages);
 writeMovedStages();
 
