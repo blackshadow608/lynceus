@@ -25,3 +25,17 @@ The last two probes may run concurrently inside the time-limited diagnostics chi
 ## Launch adapters
 
 `startSession` in `src/model.mjs` owns shared checks and task claims. `src/executors.mjs` selects the launch adapter and applies the same queue restrictions to readiness and dispatch. Only Claude supports queued starts. See [Extending Lynceus](extensions.md) for the adapter contract and lifecycle checklist.
+
+## Provider readiness before a session starts
+
+`preflightFor({ provider, dir })` in `src/preflight.mjs` is a separate, fast, per-folder check, not the deep on-demand diagnostics above: no `claude -p`, no `/usage`, no model or effort catalog, no network, no `fork`. It answers rows shaped like `src/provider-health.mjs` (`{ name, status, message, fix }`, `status` one of `pass`, `fail`, `warn`, `skip`), plus `{ ok, blocked, checks }`. Claude and Codex only; any other provider (an external executor, which this tool cannot observe at all, `docs/executors.md`) gets `{ ok: true, blocked: false, checks: [] }`.
+
+Three rows per provider, in order:
+
+1. **CLI** — `<claudeBin|codexBin> --version`, 4 s. A version string is `pass`; a command that is missing or exits non-zero is `fail`; a timeout is `warn`.
+2. **Sign-in**, only when the CLI passed (else `skip`) — `claude auth status --json` (`loggedIn === true`) or `codex login status` (`/^logged in\b/im`), 4 s. A clear negative is `fail`; a timeout or an answer that does not parse is `warn`.
+3. **Folder trust**, a file read, never a command: Claude reads `~/.claude.json` → `projects[<resolved dir>].hasTrustDialogAccepted` (`true` pass, `false` fail, no entry / no file / bad JSON warn); Codex reads `config.toml` under the Codex home (`preflight.mjs` resolves it itself, the same `CODEX_HOME` / `~/.codex` rule `src/config.mjs:54` uses for everything else) → the `[projects."<resolved dir>"]` section's `trust_level` (`"trusted"` pass, anything else fail, no section / no file warn; a narrow line scan, no TOML parser). Neither file is ever written, and no flag that grants trust is ever passed.
+
+The CLI and sign-in rows are cached per provider for 60 s (a form that opens twice does not run the CLI twice); the trust row is a cheap read, so it is never cached.
+
+**Where it is called.** `POST /api/preflight` in `posts` of `src/server.mjs` (it runs commands, so a POST, like `POST /api/health`): body `{ provider, dir }`, answer `{ ok, blocked, checks }`; it refuses a provider this install does not offer and a folder that is not one `launch()` would accept (home folder or `projectsDir`, existing, a directory — it has no `key`, so it cannot repeat the worktree-ownership check). `launch()` in `src/model.mjs` calls the same module itself, after the worktree check and before the session starts, and throws on any `fail` row with that row's name, message and fix in one sentence (`<Provider> is not ready in this folder: …`); a `warn` never throws, and `dryRun` runs no check at all. Because the refusal lives in `launch()`, not behind a server gate, the page button, MCP `do` (through `asButton`, which turns the same error into the tool's refusal text) and the queue (`startNext`'s catch in `src/queue.mjs`, which pauses the run with that reason) all share it.

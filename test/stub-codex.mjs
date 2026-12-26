@@ -9,6 +9,14 @@ import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
+// `--version` and `login status`: the readiness checks of src/preflight.mjs (docs/sessions.md "Provider readiness
+// before a session starts"), which `launch()` now runs before every session start, including through this stub.
+// `STUB_AUTH=logout` fails the sign-in row; unset or any other value passes it, like a signed-in machine.
+if (process.argv[2] === '--version') { console.log('0.1.0'); process.exit(0); }
+if (process.argv[2] === 'login' && process.argv[3] === 'status') {
+  console.error(process.env.STUB_AUTH === 'logout' ? 'Not logged in' : 'Logged in using ChatGPT');
+  process.exit(0);
+}
 if (process.argv[2] !== 'app-server') process.exit(1);
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
 const tmpRoots = [os.tmpdir(), '/tmp'].filter(fs.existsSync).map((p) => fs.realpathSync(p) + path.sep);

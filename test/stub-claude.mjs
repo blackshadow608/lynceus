@@ -88,6 +88,14 @@ if (args.includes('--help')) {
   process.stdout.write(process.env.STUB_HELP_BARE_AGENTS && cmd === 'agents' ? 'Usage: claude agents [options]\n' : text);
   process.exit(0);
 }
+// `--version` and `auth status --json`: the readiness checks of src/preflight.mjs (docs/sessions.md "Provider
+// readiness before a session starts"), which `launch()` now runs before every session start, including through
+// this stub. `STUB_AUTH=logout` fails the sign-in row; unset or any other value passes it, like a signed-in machine.
+if (args[0] === '--version') { console.log('1.2.3 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status' && args.includes('--json')) {
+  console.log(JSON.stringify({ loggedIn: process.env.STUB_AUTH !== 'logout' }));
+  process.exit(0);
+}
 // One stub process at a time reads and writes the state file: the queue, the agent list poll and a start may run at once,
 // and an unlocked read of a half-written file made `claude agents --json` print no JSON. A lock older than 10 s is left over.
 if (file && (args.includes('--bg') || ['agents', 'stop', 'stub-session'].includes(args[0]))) {

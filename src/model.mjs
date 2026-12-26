@@ -27,6 +27,7 @@ import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
+import { preflightFor } from './preflight.mjs';
 
 const ACTIVE_MS = 120_000;
 const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
@@ -689,6 +690,15 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
   // A feature with worktrees works only there: its sessions are linked to it by that folder.
   const trees = key ? scanVault().features.find((f) => f.key === key)?.worktrees || [] : [];
   if (trees.length && !trees.some((w) => dir === w.dir || dir.startsWith(w.dir + path.sep))) throw new Error(`This feature works in its worktree (${trees.map((w) => w.dir).join(', ')}). Start the session there.`);
+  // Readiness is checked here, not in a server gate, so the page button, MCP `do` and the queue share one refusal.
+  if (!dryRun) {
+    const { blocked, checks } = await preflightFor({ provider, dir });
+    if (blocked) {
+      const bad = checks.find((c) => c.status === 'fail');
+      const label = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
+      throw new Error(`${label} is not ready in this folder: ${bad.name} — ${bad.message} ${bad.fix}`.trim());
+    }
+  }
   if (String(prompt || '').includes(READING_REF)) { await profileNow(dir); prompt = String(prompt).split(READING_REF).join(profileRef(dir)); }
   const text = promptFor(provider, String(prompt || '').trim());
   if (!text) throw new Error('The prompt is empty.');
