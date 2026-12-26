@@ -38,7 +38,8 @@ async function callTool(id, params, ctx = {}) {
   if (bad) return result(bad, true);
   try {
     // The logs are read as a GET route reads them: again at once after a file change, else at most every 5 s.
-    await ingest({ maxAgeMs: takeStale() ? 0 : 5000 });
+    // Evidence only needs stored queue runs. Leave the log index and its stale flag untouched.
+    if (!tool.skipIngest) await ingest({ maxAgeMs: takeStale() ? 0 : 5000 });
     return result(await tool.handler(args, ctx));
   } catch (e) {
     if (e instanceof Refusal) return result(fit(e.message.split('\n'), 'ask again with a narrower argument'), true);

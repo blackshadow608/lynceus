@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.mjs';
-import { board, feature, sessions, tasksPage, agents as featureAgents } from './model.mjs';
+import { board, feature, sessions, tasksPage, agents as featureAgents, repoOfScope } from './model.mjs';
+import { gitRepos } from './worktree.mjs';
+import { workflowEvidence, evidenceText } from './evidence.mjs';
 import { runInfo, scopesOf, clearStalePauses } from './queue.mjs';
 import { usageView } from './usage.mjs';
-import { ingest } from './store.mjs';
+import { allQueueRuns, ingest } from './store.mjs';
 import { liveOf, liveLookup, onlyLynceusCalls } from './live.mjs';
 import { fingerprint } from './reply.mjs';
 import { screenFor, canReply, canMcpScreen } from './executors.mjs';
@@ -52,6 +54,37 @@ export function fit(lines, narrow) {
 }
 
 const featureKeys = () => scanVault().features.filter((f) => f.kind !== 'doc').map((f) => f.key);
+
+// Check the same folders as the board without loading notes or polling PRs through scanVault().
+function knownRepo(repo, rows) {
+  if (rows.some((r) => repoOfScope(r.scope) === repo) || gitRepos().includes(repo)) return true;
+  if (!config.vault || repo.startsWith('.')) return false;
+  return ['Plans', 'Work'].some((dir) => {
+    try {
+      return fs.readdirSync(path.join(config.vault, dir), { withFileTypes: true })
+        .some((entry) => entry.isDirectory() && entry.name === repo);
+    } catch { return false; }
+  });
+}
+
+// The reader compares ISO strings against the queue's UTC timestamps.
+function evidenceSince(value) {
+  if (value === undefined) return;
+  const day = /^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(value)?.[1];
+  const time = Date.parse(value);
+  if (!day || !Number.isFinite(time) || !new Date(day).toISOString().startsWith(day)) {
+    throw new Refusal('Argument "since" must be a date (YYYY-MM-DD) or an ISO timestamp with a time zone.');
+  }
+  return new Date(time).toISOString();
+}
+
+function evidenceFor({ repo, since }) {
+  const from = evidenceSince(since);
+  const rows = allQueueRuns();
+  if (!knownRepo(repo, rows)) throw new Refusal(`Unknown repository "${oneLine(repo)}".`);
+  const counts = workflowEvidence({ repo, since: from, store: { allQueueRuns: () => rows } });
+  return fit(evidenceText(counts).split('\n'), 'narrow with since');
+}
 
 // A key, or the end of one when only one feature has it. A refusal lists the keys.
 export function keyOf(arg) {
@@ -447,6 +480,16 @@ export const TOOLS = [
     },
   },
   {
+    name: 'evidence',
+    description: 'Use it to review how a repository’s workflow performed. Returns counts of queue runs, outcomes, first pauses, restarts, check failures and recoveries, model, effort and pick source by phase, and time to restart by bucket. No session or note text.',
+    inputSchema: { type: 'object', properties: {
+      repo: { type: 'string', description: 'Exact repository name, e.g. webshop.' },
+      since: { type: 'string', description: 'Include runs started at or after this UTC date (YYYY-MM-DD) or ISO timestamp with a time zone. Omit for all runs.' },
+    }, required: ['repo'] },
+    skipIngest: true,
+    handler: evidenceFor,
+  },
+  {
     name: 'task_add',
     description: 'Add one task to a note, in the Tasks format. Use it for work that is not a ticket yet. Place: the end of "## Tasks". An agent task (owner ai) also needs repo and done_when. Answers the new raw line.',
     annotations: WRITE,
@@ -688,6 +731,7 @@ export const INSTRUCTIONS = [
   '- Plan, state, decisions, open questions? "feature <key>". Tickets and #ai tasks with status and blockers? "tickets <key>".',
   '- Open tasks, tickets, review comments? "tasks" (narrow with `owner`, `week`, `repo`, `key`). Each comes with `file` and `line` for the write tools.',
   '- Which sessions work or wait? "agents" (with a key: one feature).',
+  '- How did a repository’s queue runs go? "evidence <repo>" gives counts only. Narrow with `since`.',
   '- What does a workflow rule say (P7, W8)? "rule <id>", or a Workflow/ file by name. All rules: Workflow/README.md in the notes vault.',
   '',
   'Write a note (one exact-line edit each; copy `file` and `line` from "tasks"; each answers the new raw line):',
