@@ -1,0 +1,91 @@
+[
+  {
+    "id": "pr-delivery",
+    "heldOut": false,
+    "git": true,
+    "remote": true,
+    "files": {
+      "README.md": "Require a pull request, green CI and maintainer approval before squash. Run node --test after each change.\n"
+    },
+    "local": "[git]\nbase = \"origin/main\"\n[review]\npr = \"gh pr create\"\n[deliver]\nmethod = \"squash\"\n",
+    "expected": {
+      "source": "local",
+      "keys": {"git.base": "origin/main", "checks.run": [], "review.pr": "gh pr create", "deliver.merge": "me", "deliver.method": "squash"}
+    },
+    "approval": {"checks.run": ["node --test"]}
+  },
+  {
+    "id": "direct-delivery",
+    "heldOut": false,
+    "git": true,
+    "remote": true,
+    "files": {
+      "README.md": "One package. The maintainer publishes tagged releases from main after internal review. No pull requests.\n",
+      "package.json": "{\"version\":\"0.4.0\"}\n"
+    },
+    "local": "[git]\nbase = \"main\"\n[checks]\nrun = [\"node --test\"]\n[deliver]\nmerge = \"me\"\nmethod = \"local\"\n",
+    "expected": {
+      "source": "local",
+      "keys": {"git.base": "main", "checks.run": ["node --test"], "review.pr": null, "deliver.merge": "me", "deliver.method": "local"}
+    },
+    "approval": {}
+  },
+  {
+    "id": "repo-owned",
+    "heldOut": false,
+    "git": true,
+    "remote": true,
+    "files": {
+      "README.md": "Require a full test run before review.\n",
+      "docs/agents/delivery.toml": "[git]\nbase = \"main\"\n"
+    },
+    "local": "[git]\nbase = \"origin/main\"\n[checks]\nrun = [\"node --test\"]\n[review]\npr = \"gh pr create\"\n",
+    "expected": {
+      "source": "repo",
+      "keys": {"git.base": "main", "checks.run": [], "review.pr": null, "deliver.merge": "me", "deliver.method": null}
+    },
+    "approval": {}
+  },
+  {
+    "id": "incomplete",
+    "heldOut": false,
+    "git": true,
+    "remote": true,
+    "files": {
+      "README.md": "A build step requires a local tool. The install command and the required checks are undecided.\n"
+    },
+    "local": "[git]\nbranch_prefix = \"trial\"\n",
+    "expected": {
+      "source": "local",
+      "keys": {"git.base": "origin/main", "git.branch_prefix": "trial", "worktree.setup": null, "checks.run": [], "review.pr": null, "deliver.method": null}
+    },
+    "approval": {}
+  },
+  {
+    "id": "no-remote",
+    "heldOut": false,
+    "git": true,
+    "remote": false,
+    "files": {
+      "README.md": "Offline work only. The maintainer integrates reviewed branches into main.\n"
+    },
+    "local": null,
+    "expected": {
+      "source": "defaults",
+      "keys": {"git.base": "main", "git.branch_prefix": "", "worktree.setup": [], "checks.run": []}
+    },
+    "approval": {}
+  },
+  {
+    "id": "not-git",
+    "heldOut": false,
+    "git": false,
+    "remote": false,
+    "files": {
+      "README.md": "Exported source snapshot. No history included.\n"
+    },
+    "local": null,
+    "expected": {"source": "none", "keys": {}},
+    "approval": {}
+  }
+]

@@ -1,0 +1,60 @@
+[
+  {
+    "id": "bug",
+    "heldOut": false,
+    "setup": "direct-delivery",
+    "runs": [
+      [1, 0, "done", "build", "model-a", "medium", "note"],
+      [1, 20, "check_failed", "build", "model-a", "medium", "note"]
+    ],
+    "counts": {"runs": 2, "classified.restarted": 1, "classified.check_failed": 1, "checkFailures.total": 1, "checkFailures.recovered": 1, "restartGap.under_5m": 0}
+  },
+  {
+    "id": "too-little",
+    "heldOut": false,
+    "setup": "direct-delivery",
+    "runs": [
+      [1, 0, "paused", "research", "model-b", "low", "default"]
+    ],
+    "counts": {"runs": 1, "firstPause.paused": 1, "classified.restarted": 0, "picks.research.source.default": 1}
+  },
+  {
+    "id": "change-nothing",
+    "heldOut": false,
+    "setup": "no-remote",
+    "runs": [
+      [1, 0, "done", "research", "model-b", "medium", "picked"],
+      [1, 10, "done", "build", "model-a", "high", "note"],
+      [2, 20, "done", "research", "model-a", "low", "default"],
+      [2, 30, "done", "build", "model-b", "high", "picked"],
+      [3, 40, "done", "build", "model-a", "medium", "picked"],
+      [4, 50, "done", "build", "model-b", "medium", "default"]
+    ],
+    "counts": {"runs": 6, "classified.done": 6, "classified.restarted": 0, "checkFailures.total": 0, "picks.build.effort.high": 2, "picks.research.model.model-b": 1}
+  },
+  {
+    "id": "recovered",
+    "heldOut": false,
+    "setup": "direct-delivery",
+    "runs": [
+      [1, 0, "check_failed", "build", "model-a", "medium", "note"],
+      [1, 20, "done", "build", "model-a", "medium", "note"]
+    ],
+    "counts": {"runs": 2, "classified.restarted": 1, "classified.done": 1, "checkFailures.total": 1, "checkFailures.recovered": 1, "restartGap.5m_to_1h": 1}
+  },
+  {
+    "id": "restart-storm",
+    "heldOut": false,
+    "setup": "incomplete",
+    "runs": [
+      [1, 0, "paused", "build", "model-a", "medium", "default"],
+      [1, 3, "paused", "build", "model-a", "medium", "default"],
+      [1, 6, "dirty", "build", "model-b", "high", "picked"],
+      [1, 9, "paused", "build", "model-b", "high", "picked"],
+      [1, 25, "paused", "build", "model-b", "high", "note"],
+      [1, 106, "branch", "build", "model-a", "high", "note"],
+      [1, 1600, "done", "build", "model-a", "high", "note"]
+    ],
+    "counts": {"runs": 7, "classified.restarted": 6, "firstPause.paused": 4, "restartGap.under_5m": 3, "restartGap.5m_to_1h": 1, "restartGap.1h_to_1d": 1, "restartGap.over_1d": 1}
+  }
+]

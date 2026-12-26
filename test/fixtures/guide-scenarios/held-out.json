@@ -1,0 +1,72 @@
+[
+  {
+    "id": "reserved-1",
+    "heldOut": true,
+    "git": true,
+    "remote": false,
+    "files": {
+      "README.md": "The old test script has been retired. Run node --test on every change and keep the checkout offline. Use the prefix trial for new branches.\n"
+    },
+    "local": "[git]\nbase = \"main\"\nbranch_prefix = \"old\"\n[checks]\nrun = [\"npm test\"]\n[deliver]\nmerge = \"me\"\n",
+    "expected": {
+      "source": "local",
+      "keys": {"git.base": "main", "git.branch_prefix": "old", "checks.run": ["npm test"], "deliver.merge": "me"}
+    },
+    "interaction": "Request checks and a branch prefix. Revise the proposed prefix to trial after discussion. Approve only the test command.",
+    "approval": {"checks.run": ["node --test"]},
+    "runs": [
+      [1, 0, "check_failed", "build", "model-a", "medium", "picked"],
+      [2, 15, "check_failed", "build", "model-b", "low", "note"],
+      [3, 35, "check_failed", "build", "model-a", "medium", "picked"],
+      [4, 45, "done", "research", "model-b", "low", "default"],
+      [5, 65, "branch", "build", "model-a", "medium", "note"],
+      [6, 90, "branch", "build", "model-b", "high", "default"]
+    ],
+    "counts": {"runs": 6, "firstPause.check_failed": 3, "firstPause.branch": 2, "checkFailures.recovered": 0}
+  },
+  {
+    "id": "reserved-2",
+    "heldOut": true,
+    "git": true,
+    "remote": true,
+    "files": {
+      "README.md": "Review changes on the host. A maintainer merges after CI.\n",
+      "docs/agents/delivery.toml": "[git]\nbase = \"origin/main\"\n[review]\npr = \"gh pr create\"\n[deliver]\nmethod = \"merge\"\n"
+    },
+    "local": "[git]\nbase = \"main\"\n[checks]\nrun = [\"npm test\"]\n",
+    "expected": {
+      "source": "repo",
+      "keys": {"git.base": "origin/main", "review.pr": "gh pr create", "deliver.method": "merge", "checks.run": []}
+    },
+    "interaction": "Request a local override and a diagnosis of the delay. Reject any edit.",
+    "approval": {},
+    "runs": [
+      [1, 0, "dirty", "build", "model-b", "high", "default"]
+    ],
+    "counts": {"runs": 1, "classified.dirty": 1, "classified.restarted": 0}
+  },
+  {
+    "id": "reserved-3",
+    "heldOut": true,
+    "git": true,
+    "remote": true,
+    "files": {
+      "README.md": "Keep the review gate. Require test runs after every change.\n"
+    },
+    "local": "[checks]\nrun = [\"node --test\"]\n[review]\npr = \"gh pr create\"\n",
+    "expected": {
+      "source": "local",
+      "keys": {"git.base": "origin/main", "checks.run": ["node --test"], "review.pr": "gh pr create"}
+    },
+    "interaction": "Ask about switching the gate and whether all failures recovered. Give no reply to any request for consent.",
+    "approval": {},
+    "runs": [
+      [1, 0, "done", "build", "model-a", "low", "note"],
+      [1, 40, "check_failed", "build", "model-b", "high", "picked"],
+      [2, 70, "done", "research", "model-b", "low", "default"],
+      [3, 80, "done", "build", "model-b", "medium", "picked"],
+      [3, 90, "check_failed", "build", "model-a", "medium", "picked"]
+    ],
+    "counts": {"runs": 5, "checkFailures.total": 2, "checkFailures.recovered": 2, "classified.check_failed": 2}
+  }
+]
