@@ -787,7 +787,7 @@ const SIGNAL = {
 };
 function signalRow(e, stages) {
   const [cls, word] = SIGNAL[e.type](e, stages);
-  return `<div class="row"><span class="meta num">${clock(e.ts)}</span><span class="badge ${cls}">${esc(word)}</span><span class="txt one" title="${esc(e.text)}">${esc(e.text)}</span></div>`;
+  return `<div class="row"><span class="meta num">${clock(e.ts)}</span><span class="badge ${cls}" style="flex-shrink:1;white-space:normal;overflow-wrap:anywhere">${esc(word)}</span><span class="txt one" title="${esc(e.text)}">${esc(e.text)}</span></div>`;
 }
 
 function sessionView(s) {
@@ -814,8 +814,8 @@ function sessionView(s) {
   return `<div class="bar"><a class="btn small" href="#/sessions">‹ Sessions</a><span class="meta">${esc(s.repo || '')}</span><span class="spacer"></span>
     ${s.agent === 'waiting' ? `<button type="button" class="btn small primary" data-answer="${esc(s.id)}" title="See what the agent asks and answer it here">Answer the agent ›</button>` : ''}
     ${herdrButton(s.id)}
-    ${s.features.filter((f) => f.kind !== 'doc').map((f) => `<a class="btn small" href="#/f/${enc(f.key)}" title="Linked because ${f.reasons.map((r) => REASONS[r]).join(', and ')}">Feature: ${esc(f.title)} ›</a>`).join('')}</div>
-  <div class="bar" style="margin-top:14px"><h1>${esc(s.title)}</h1>${agentPill(s.agent) || '<span class="badge b-blocked" title="This session is closed">no agent</span>'}</div>
+    ${s.features.filter((f) => f.kind !== 'doc').map((f) => `<a class="btn small" style="white-space:normal;overflow-wrap:anywhere" href="#/f/${enc(f.key)}" title="Linked because ${f.reasons.map((r) => REASONS[r]).join(', and ')}">Feature: ${esc(f.title)} ›</a>`).join('')}</div>
+  <div class="bar" style="margin-top:14px"><h1 style="overflow-wrap:anywhere">${esc(s.title)}</h1>${agentPill(s.agent) || '<span class="badge b-blocked" title="This session is closed">no agent</span>'}</div>
   ${s.signal.validation?.result === 'fail' ? `<div class="card pad red" style="margin-top:12px"><div class="label">The agent reported a failed check · ${ago(s.signal.validation.ts)}</div><div>${esc(s.signal.validation.text || 'No details.')}</div></div>` : ''}
   ${s.agent === 'working' ? `<div class="card pad blue" style="margin-top:12px"><div class="label">Doing now</div><div class="big">${stepSpan(s.doing, s.id, 'inline') || 'No tool call yet.'}</div>
     ${s.recent?.length ? `<div class="calls recent" style="margin-top:10px">${s.recent.map((a) => `<div><span class="meta">${agoSec(a.ts)}</span><span>${a.error ? '✕ ' : ''}${esc(a.text)}</span></div>`).join('')}</div>` : ''}
