@@ -27,9 +27,14 @@ const storeOf = (rows) => ({ allQueueRuns: () => rows });
 const sumOf = (obj) => Object.values(obj).reduce((a, b) => a + b, 0);
 
 function cli(data) {
-  return execFileSync(process.execPath, ['src/evidence.mjs', 'sample'], {
-    encoding: 'utf8', env: { ...process.env, LYNCEUS_DATA: data },
-  });
+  const tmp = fs.mkdtempSync(path.join(root, 'tmp #'));
+  try {
+    return execFileSync(process.execPath, ['src/evidence.mjs', 'sample'], {
+      encoding: 'utf8', env: { ...process.env, LYNCEUS_DATA: data, TMPDIR: tmp }, stdio: 'pipe',
+    });
+  } finally {
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  }
 }
 
 test('importing the reader and querying missing or empty data leave no files', () => {
@@ -54,25 +59,83 @@ test('CLI reads a closed WAL database without creating sidecars or migrating an 
   assert.deepEqual(fs.readFileSync(file), before);
 });
 
+function assertRefused(data) {
+  assert.throws(() => cli(data), { status: 1, stdout: '', stderr: /Cannot read queue history/ });
+}
+
+const committedRun = `PRAGMA journal_mode=WAL;
+  CREATE TABLE queue_runs (scope TEXT, started_at TEXT, outcome TEXT);
+  INSERT INTO queue_runs VALUES ('sample/feat', '2026-12-01T10:00:00Z', 'done')`;
+
 test('CLI reads saved runs and refuses an orphan WAL without creating its missing index', () => {
   const data = fs.mkdtempSync(path.join(root, 'history-'));
   const file = path.join(data, 'lynceus.db');
   const db = new DatabaseSync(file);
-  db.exec(`PRAGMA journal_mode=WAL;
-    CREATE TABLE queue_runs (scope TEXT, started_at TEXT, outcome TEXT);
-    INSERT INTO queue_runs VALUES ('sample/feat', '2026-12-01T10:00:00Z', 'done')`);
+  db.exec(committedRun);
   db.close();
   assert.match(cli(data), /runs: 1\n\noutcome: done 1/);
   assert.deepEqual(fs.readdirSync(data), ['lynceus.db']);
   fs.writeFileSync(file + '-wal', 'incomplete');
-  const result = spawnSync(process.execPath, ['src/evidence.mjs', 'sample'], {
-    encoding: 'utf8', env: { ...process.env, LYNCEUS_DATA: data },
-  });
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, '');
-  assert.match(result.stderr, /Cannot read queue history/);
+  assertRefused(data);
   assert.equal(fs.existsSync(file + '-shm'), false);
   assert.equal(fs.readFileSync(file + '-wal', 'utf8'), 'incomplete');
+});
+
+const suffixes = ['', '-wal', '-shm'];
+const snapshot = file => suffixes.map(suffix => fs.readFileSync(file + suffix));
+
+function assertUnchanged(file, before) {
+  const after = snapshot(file);
+  suffixes.forEach((suffix, i) => assert.ok(after[i].equals(before[i]), 'source changed: lynceus.db' + suffix));
+}
+
+for (const writer of ['interrupted', 'live']) {
+  test(`CLI counts committed WAL rows without changing any bytes (${writer} writer)`, (t) => {
+    const data = fs.mkdtempSync(path.join(root, writer + '-'));
+    const file = path.join(data, 'lynceus.db');
+    if (writer === 'interrupted') {
+      // Leave SQLite's original, complete index behind without a close or checkpoint.
+      const child = spawnSync(process.execPath, ['-e', `
+        const db = new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+        db.exec(${JSON.stringify(committedRun)});
+        process.kill(process.pid, 'SIGKILL');
+      `, file]);
+      assert.equal(child.signal, 'SIGKILL', child.stderr.toString());
+    } else {
+      const db = new DatabaseSync(file);
+      t.after(() => db.close());
+      db.exec(committedRun);
+    }
+    const before = snapshot(file);
+    assert.ok(before[1].length > 32);
+    assert.equal(before[2].length, 32768);
+    assert.match(cli(data), /runs: 1\n\noutcome: done 1/);
+    assertUnchanged(file, before);
+  });
+}
+
+test('CLI ignores uncommitted spills and removes the private copy even after a truncated commit', () => {
+  const data = fs.mkdtempSync(path.join(root, 'spill-'));
+  const file = path.join(data, 'lynceus.db');
+  const db = new DatabaseSync(file);
+  db.exec(committedRun);
+  const [main, wal, index] = snapshot(file);
+  try {
+    db.exec(`PRAGMA cache_size=2; BEGIN;
+      INSERT INTO queue_runs VALUES ('sample/feat', '2026-12-01T11:00:00Z', zeroblob(100000))`);
+    const before = snapshot(file);
+    assert.ok(before[1].length > wal.length);
+    assert.match(cli(data), /runs: 1\n\noutcome: done 1/);
+    assertUnchanged(file, before);
+  } finally {
+    db.close();
+  }
+  fs.writeFileSync(file, main);
+  fs.writeFileSync(file + '-wal', wal.subarray(0, -1));
+  fs.writeFileSync(file + '-shm', index);
+  const before = snapshot(file);
+  assertRefused(data);
+  assertUnchanged(file, before);
 });
 
 test('CLI refuses an incomplete WAL index without repairing any source file', () => {
@@ -80,11 +143,8 @@ test('CLI refuses an incomplete WAL index without repairing any source file', ()
   const file = path.join(data, 'lynceus.db');
   // Capture the committed WAL before close checkpoints it, as after a writer crash.
   const db = new DatabaseSync(file);
-  db.exec(`PRAGMA journal_mode=WAL;
-    CREATE TABLE queue_runs (scope TEXT, started_at TEXT, outcome TEXT);
-    INSERT INTO queue_runs VALUES ('sample/feat', '2026-12-01T10:00:00Z', 'done')`);
-  const snapshot = () => ['', '-wal', '-shm'].map(suffix => fs.readFileSync(file + suffix));
-  const [main, wal, index] = snapshot();
+  db.exec(committedRun);
+  const [main, wal, index] = snapshot(file);
   db.close();
   assert.ok(wal.length > 0);
   fs.writeFileSync(file, main);
@@ -95,15 +155,9 @@ test('CLI refuses an incomplete WAL index without repairing any source file', ()
   for (const offset of [16, 64]) new Uint32Array(missingBlock.buffer, missingBlock.byteOffset + offset, 1)[0] = 4063;
   for (const incomplete of [Buffer.alloc(0), index.subarray(0, -1), Buffer.alloc(index.length), torn, missingBlock]) {
     fs.writeFileSync(file + '-shm', incomplete);
-    const before = snapshot();
-    const result = spawnSync(process.execPath, ['src/evidence.mjs', 'sample'], {
-      encoding: 'utf8', env: { ...process.env, LYNCEUS_DATA: data },
-    });
-    const after = snapshot();
-    for (const i of [0, 1, 2]) assert.ok(after[i].equals(before[i]), 'source changed: ' + ['db', 'wal', 'shm'][i]);
-    assert.equal(result.status, 1);
-    assert.equal(result.stdout, '');
-    assert.match(result.stderr, /Cannot read queue history/);
+    const before = snapshot(file);
+    assertRefused(data);
+    assertUnchanged(file, before);
   }
 });
 

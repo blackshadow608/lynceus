@@ -8,7 +8,8 @@
 // rather than copying them. `workflowEvidence` is pure: it writes nothing and makes no network or model
 // call, so tests run it offline against a synthetic store. The CLI opens its own read-only connection.
 
-import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdtempSync, openSync, readSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { KINDS, PAUSES, CLASSES, classify } from './outcomes.mjs';
@@ -140,22 +141,38 @@ export function evidenceText(e) {
   return lines.join('\n');
 }
 
-// SQLite can rebuild an interrupted writer's index even on a read-only connection.
 // Require whole index blocks, both initialized header copies and room for every
 // committed frame. Layout: https://www.sqlite.org/walformat.html
-function completeWalIndex(file) {
+function walFrames(file) {
   const fd = openSync(file, 'r');
   try {
     const { size } = fstatSync(fd);
     const blocks = size / 32768;
-    if (!Number.isInteger(blocks) || blocks < 1) return false;
+    if (!Number.isInteger(blocks) || blocks < 1) throw new Error('Incomplete WAL index');
     const header = Buffer.alloc(96);
     if (readSync(fd, header) !== header.length || header[12] !== 1
-        || !header.subarray(0, 48).equals(header.subarray(48))) return false;
+        || !header.subarray(0, 48).equals(header.subarray(48))) throw new Error('Invalid WAL header');
     const [frames] = new Uint32Array(header.buffer, header.byteOffset + 16, 1);
-    return frames <= 4062 + (blocks - 1) * 4096;
+    if (frames > 4062 + (blocks - 1) * 4096) throw new Error('Missing WAL index block');
+    return frames;
   } finally {
     closeSync(fd);
+  }
+}
+
+function fileVersion(file) {
+  const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+  return [dev, ino, size, mtimeNs, ctimeNs].join(':');
+}
+
+function queryRuns(db, frames = 0) {
+  try {
+    const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='queue_runs'").get();
+    // Recovery can silently stop at the last valid commit of a truncated log.
+    if (frames && walFrames(db.location() + '-shm') < frames) throw new Error('Incomplete WAL');
+    return table ? db.prepare('SELECT * FROM queue_runs ORDER BY started_at').all() : [];
+  } finally {
+    db.close();
   }
 }
 
@@ -165,17 +182,27 @@ async function readQueueRuns() {
   const file = join(config.dataDir, 'lynceus.db');
   if (!existsSync(file)) return [];
   const { DatabaseSync } = await import('node:sqlite');
-  // Even read-only SQLite can create sidecars on a closed WAL database. Only a
-  // checkpointed file can be read as immutable. Keep live, committed WAL rows visible.
-  const uri = pathToFileURL(file);
-  if (!existsSync(file + '-wal')) uri.searchParams.set('immutable', '1');
-  else if (!completeWalIndex(file + '-shm')) throw new Error('Queue history needs WAL recovery. Open Lynceus first.');
-  const db = new DatabaseSync(uri.href, { readOnly: true });
+  if (!existsSync(file + '-wal')) {
+    const uri = pathToFileURL(file);
+    uri.searchParams.set('immutable', '1');
+    return queryRuns(new DatabaseSync(uri.href, { readOnly: true }));
+  }
+
+  // Even a read-only SQLite connection may update reader marks or rebuild a
+  // complete index. Let SQLite recover the WAL using only a private copy.
+  const main = fileVersion(file);
+  const wal = fileVersion(file + '-wal');
+  const frames = walFrames(file + '-shm');
+  const dir = mkdtempSync(join(tmpdir(), 'lynceus-evidence-'));
   try {
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='queue_runs'").get()) return [];
-    return db.prepare('SELECT * FROM queue_runs ORDER BY started_at').all();
+    const copy = join(dir, 'lynceus.db');
+    copyFileSync(file, copy);
+    copyFileSync(file + '-wal', copy + '-wal');
+    // A concurrent checkpoint, append or replacement can mix two generations.
+    if (main !== fileVersion(file) || wal !== fileVersion(file + '-wal')) throw new Error('Queue history changed');
+    return queryRuns(new DatabaseSync(copy, { readOnly: true }), frames);
   } finally {
-    db.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
