@@ -18,7 +18,7 @@ The [setup guide](guides/workflow-setup.md) calls `await profileForGuide(dir)` f
 - Otherwise the notice is null. A selected local file supplies the whole profile. The loader fills in missing keys, so a value equal to a default cannot tell us whether the user set it.
 - With a successful read and `source: null`, `config` contains loader defaults. For current behavior use the checkout branch and the application fallbacks in `treeSettings` and `checksOf`. Show the effects of activating profile defaults before asking to create a file. A loader error or missing Python support leaves the source unverified.
 
-The guide previews a diff against the current local TOML and asks for explicit approval before applying any edit. It never writes to the managed repository or `config.local.json`. Run `node --test test/guide-setup.test.mjs` for the scratch profile reads and the consent rules in the guide text.
+The guide previews a diff against the current local TOML and asks for explicit approval before applying any edit. It never writes to the managed repository. TOML selection has no effect on which JSON entry supplies stages. Only [versions with repository workflows](guides/workflow-setup.md#before-the-first-question) can support a separately approved `workflows[<repo>]` edit in Lynceus’s local settings. Run `node --test test/guide-setup.test.mjs` for the scratch profile reads and the consent rules in the guide text.
 
 ## Keys the tool reads
 

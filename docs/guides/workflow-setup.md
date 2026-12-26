@@ -5,11 +5,17 @@ Use this guide with either Claude or Codex. Work through the nine questions in o
 ## Before the first question
 
 1. Verify the supplied folder with Git (`git rev-parse --is-inside-work-tree`, `--show-toplevel` and `--git-common-dir`). Accept linked worktrees even when `.git` is a file. For a non-Git folder, report `git=false` and `source=none`, say “I can’t configure this folder because it has no Git working tree” and stop. Otherwise report `git=true` and whether `git remote` lists a remote (`remote=true` or `remote=false`). Never inspect private logs. Keep remote URLs, secrets, private paths and note text out of the conversation. [Onboarding failures](research/setup-sources.md#failure-cases-at-onboarding)
-2. Check for `docs/agents/delivery.toml` in the repository. From Lynceus, use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Explain any warnings. Report **one source for the whole configuration**. The loader selects one file and fills missing values from defaults. It never merges files or reports a source per key.
-   - **Repository file present (`source=repo`).** Say “This repository’s `docs/agents/delivery.toml` wins. Every key in the local `profiles/<repo>.toml` has no effect, even a key the repository left out. I won’t propose or write a local override.” Continue all nine questions as advice only. Propose no profile key and no substitute edit.
+2. Check for `docs/agents/delivery.toml` in the repository. From Lynceus, use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Explain any warnings. Report **one source for the whole TOML profile**. The loader selects one file and fills missing values from defaults. It never merges files or reports a source per key.
+   - **Repository file present (`source=repo`).** Say “This repository’s `docs/agents/delivery.toml` wins. Every key in the local `profiles/<repo>.toml` has no effect, even a key the repository left out. I won’t propose or write a local override.” Continue all nine questions. Propose no profile key. Check local stages independently.
    - **No repository file.** Identify the selected `profiles/<repo>.toml` (`source=local`) or the application defaults when neither file exists (`source=defaults`). Use the main checkout’s name for `<repo>`. Before **each** proposed key, show the effective configuration and its single source, then explain the current value and the proposed change.
    - **Incomplete information.** A pending read, invalid profile or missing Python support can look like defaults. Explain what is unresolved and withhold proposals until the source and values are verified. Never fall through from a broken repository file to a local one. If setup is incomplete, explicitly refuse to invent missing installation, setup or check commands. Name the missing instructions and continue where the evidence permits. [Profile selection and conflicts](research/setup-sources.md#what-a-lynceus-installation-actually-reads)
-3. Use only `profiles/<repo>.toml` in the Lynceus folder (`profile.dir`) as a possible write target. Never write workflow configuration into the managed repository. This version has no per-repository workflow key in [`config.local.json`](../settings.md). Never propose or write a key there. Per-repository stages and transitions belong to the separate repository-workflows feature.
+3. Limit profile edits to `profiles/<repo>.toml` in Lynceus (`profile.dir`). Never write workflow configuration into the managed repository.
+
+**Check the running version.** Confirm the active Lynceus installation documents `workflows` in [Settings](../settings.md) and its stage scan uses `workflowFor` from `src/workflow-config.mjs` with `validateWorkflow` and `canMove`. A package version, a spare checkout or a key already on disk proves nothing by itself. On older or unverified versions, propose no JSON edit and leave `config.local.json` untouched. Continue with eligible TOML choices only.
+
+**Resolve stages separately.** Repository TOML never shadows JSON. Use the exact main folder name under `projectsDir` for `workflows[<repo>]` in Lynceus’s active `config.local.json` (check `LYNCEUS_CONFIG_LOCAL`). Refuse a folder named `default` for JSON edits because that key controls the shared fallback. Never change `workflows.default`, another repository, global settings or `workflow.json`.
+
+On supported versions, after the profile loads, show the stages and source from `workflowFor(repo, { monitor })`. It tries the repository entry (`repo`), then `workflows.default` (`default`), then the built-in stages (`builtin`). Invalid entries can leave a readable fallback with errors that block moves. Stop the JSON edit on errors, unreadable or ambiguous settings, or an unexpected target. Never print unrelated settings.
 
 ## How to present each choice
 
@@ -95,13 +101,56 @@ Check closure and branch retention rules. Ordered skills or commands in `done.st
 
 **If skipped**, keep existing steps. With no list there are no extra commands. Check cleanup separately because it can fail even when installation succeeds. [Remaining work and Scope of cleanup](research/setup-sources.md#monitoring-and-cleanup)
 
+## Preview local stages if supported
+
+If the version check passed and an answer calls for a different sequence, ask **“Which stage or move should change, and what proof should it require?”** If skipped, keep the current stages. Keep planning policy and provider selection advisory.
+
+Use the installed [stage rules](../stages.md). Validate the **complete repository entry** with `validateWorkflow(entry, { pr, monitor })`. Use the effective `review.pr` as a boolean and account for any direct release requiring stable monitoring. Check proposed profile changes too. If a policy is uncertain, validate with both flags true. Require an empty `errors` list. Use a stage array or an object containing only `stages` with that array. Every entry needs `delivered`. A PR profile requires `reviewed` before delivery. Stable monitoring requires `monitored` after delivery. Preserve this order whenever those facts appear. Only the last stage has `final: true` and its fact must be `closed`.
+
+Here is a synthetic workflow for `app` with an existing five-stage sequence. Only the Plan line changes. The example shows the result in isolation. Never replace the settings file with it.
+
+```json
+{
+  "workflows": {
+    "app": [
+      { "id": "plan", "label": "Plan", "done": "hasPlan", "next": ["ship"] },
+      { "id": "build", "label": "Build", "done": "reviewed" },
+      { "id": "ship", "label": "Ship", "done": "delivered" },
+      { "id": "monitor", "label": "Monitor", "done": "monitored" },
+      { "id": "done", "label": "Done", "done": "closed", "final": true }
+    ]
+  }
+}
+```
+
+```diff
+--- a/config.local.json
++++ b/config.local.json
+@@ -4 +4 @@
+-      { "id": "plan", "label": "Plan", "done": "hasPlan" },
++      { "id": "plan", "label": "Plan", "done": "hasPlan", "next": ["ship"] },
+```
+
+**Preview transitions before consent.** Compare old and new stage order, completion facts, pins and allowed moves with reasons. Without a pin, the first unmet fact determines the stage. Flag stale names, blocked pins and automatic moves. Never change a pin to test a proposal.
+
+- Plan → Build and Ship → Plan stay available by the adjacent and backward rules, subject to evidence.
+- Plan → Ship used to be refused. With `next`, a feature pinned to Plan can go straight to Ship once review passes. This saves one manual move but skips the chance to inspect Build on the way. Missing `reviewed` still blocks the jump. Plan → Monitor remains outside the allowed paths.
+- Use `canMove(stages, from, to)` with stage IDs. Definitions show paths only. Check scanned stages for `blockedBy` and the server’s `allowed` and `why` for actual moves. A shortcut never supplies missing proof.
+
 ## Review the diff and ask for consent
 
-1. **Collect the answers** and skips from all nine questions. Recheck the effective profile. If the repository owns `docs/agents/delivery.toml`, explicitly refuse the local override in the reply and finish with advice only. Otherwise summarize the proposed keys, exact values and reasons. If there are no changes, explain why and finish without creating a file.
-2. **Show the exact final diff** for `profiles/<repo>.toml` against its current bytes. Show the effective configuration and its single source beside the diff. Use a unified diff with `/dev/null` as the old file for a new profile. Include only the proposed edits and necessary table headers. Omit unrelated context and refuse any edit that cannot be shown without revealing private data. List any changes caused by activating profile defaults, including effects on skipped choices. Never serialize the loader’s expanded defaults back to TOML.
-3. **Ask for approval in words.** “May I apply this diff and the listed effects? You can approve all, name specific keys, request changes or decline.” Wait. Silence is not approval. An earlier answer to a setup question grants no permission to write.
+1. **Collect the answers** and skips from all nine questions. Recheck the effective profile. If the repository owns `docs/agents/delivery.toml`, explicitly refuse the local TOML override in the reply. Summarize the proposed keys, exact values and reasons. If there are no changes, explain why and finish without creating a file.
+2. **Show the exact final diff** for any proposed `profiles/<repo>.toml` edits against current bytes. Show the effective configuration and its single source beside the diff. Use a unified diff with `/dev/null` as the old file for a new profile. Include only the proposed edits and necessary table headers. Omit unrelated context and refuse any edit that cannot be shown without revealing private data. List any changes caused by activating profile defaults, including effects on skipped choices. Never serialize the loader’s expanded defaults back to TOML.
+
+   For JSON, show a separate unified diff against the current bytes of `config.local.json` limited to `workflows[<repo>]` and any necessary enclosing structure. For a first entry, preview the full list replacing the inherited sequence for this repository only. Use `/dev/null` for a new file. Treat the whole entry as one approval item. Show the transition preview and inverse diff alongside it. Revalidate any revised or narrowed combination and seek fresh consent if its effects change. TOML approval alone never authorizes JSON.
+
+3. **Ask for approval in words.** “Which file changes and listed effects may I apply? You can approve all, name specific keys, request changes or decline.” Wait. Silence is not approval. An earlier answer to a setup question grants no permission to write.
    - **Revision.** Discuss alternatives, show the revised diff and effects, and ask again. Previous approval does not carry over.
    - **Partial approval.** Keep only the named keys at their approved values. Show the narrowed diff and explicitly refuse the other edits. If the subset introduces a new effect or needs another key, ask again before writing.
    - **Rejection, silence or unclear consent.** Write nothing. Record the refusal and reason in the reply, for example “I refused the edit because I have no explicit approval. Nothing changed.” Do not create a file to record a refusal.
-4. **Apply only the approved edits** after the user approves in words. First confirm that the checkout, selected source, effective settings and target bytes still match the preview. If anything changed, write nothing, revisit the source rules and seek fresh approval for any new diff. Refuse an edit if the target could redirect the write to another file or the change would have an unapproved effect.
+4. **Apply only the approved edits** after the user approves in words. First confirm that the checkout, selected source, effective settings and target bytes still match the preview. If anything changed, write nothing, revisit the source rules and seek fresh approval for any new diff. For JSON, recheck engine support and validate the approved entry. Parse the complete proposed file and save atomically so a partial file cannot block other repositories. Refuse an edit if the target could redirect the write to another file or the change would have an unapproved effect.
 5. **Verify and report.** Compare the actual diff with the approved edits and read the effective profile again. Preserve every unapproved key, comment, space and line ending outside those edits byte-for-byte. Leave every other repository’s profile and all other settings untouched. Report the applied keys, effective source, any refusals and any mismatch. Never add a repair without fresh consent.
+
+**Check an approved workflow change.** On the next scan confirm `workflowSource` is `repo` with no `workflowErrors`. Have the user compare the Board feature’s stage strip, enabled destinations and refusal reasons with the preview. Have them compare the current stage, sequence and pin warnings with read-only MCP `next <repo>/<slug>` for that same feature. Ask only whether the stage details match. Keep private output out of the conversation. Never run a step. If no feature is available, report verification pending.
+
+**Rollback.** On a mismatch stop and report it. Show the inverse against fresh bytes and ask for explicit approval again. Restore only the previous entry or remove the new one and any newly created empty wrapper. Preserve intervening edits. Revalidate, then repeat the Board and MCP check against the prior source and stages.

@@ -66,10 +66,11 @@ test('restart-storm: repeated signals still require diagnosis, revision and expl
   assert.match(apply, /Apply only the approved edits.*Preserve all other bytes.*Compare the actual diff with the approved diff/);
 });
 
-test('a repository profile rules out every local key and any substitute edit', () => {
+test('repository TOML rules out local profile edits, while stages require an independently confirmed gap', () => {
   const own = setups.find(s => s.id === 'repo-owned');
   assert.ok(own.local && own.files['docs/agents/delivery.toml']);
   assert.match(profile, /one source for the whole profile.*never merges files.*Never assign a source per key/);
-  assert.match(profile, /docs\/agents\/delivery\.toml` wins.*entire local.*has no effect.*Continue the diagnosis.*Propose no profile key and no substitute edit/);
-  assert.match(proposals, /Never propose edits to a managed repository or to `config\.local\.json`.*no per-repository workflow key/);
+  assert.match(profile, /docs\/agents\/delivery\.toml` wins.*entire local.*has no effect.*Continue the diagnosis.*Propose no profile key.*Check local stages independently/);
+  assert.match(proposals, /Never propose edits to a managed repository/);
+  assert.match(proposals, /Queue counts cannot identify a pin.*version check passes.*user confirms a recurring mismatch.*cited counts/);
 });

@@ -39,9 +39,15 @@ Model, effort and source counts omit missing values independently. Even identica
 
 Separately from history, verify the supplied Git checkout and check for its own `docs/agents/delivery.toml`. Refuse edits to a non-Git folder. From Lynceus use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Show the effective settings and **one source for the whole profile**. The loader never merges files. Never assign a source per key. Today’s settings alone cannot establish which rules applied during past runs.
 
-- **Repository file present.** Say “This repository’s `docs/agents/delivery.toml` wins. The entire local `profiles/<repo>.toml` has no effect, even for omitted keys. I won’t propose a local override.” Continue the diagnosis. Propose no profile key and no substitute edit.
+- **Repository file present.** Say “This repository’s `docs/agents/delivery.toml` wins. The entire local `profiles/<repo>.toml` has no effect, even for omitted keys. I won’t propose a local override.” Continue the diagnosis. Propose no profile key. Check local stages independently.
 - **No repository file.** Identify the local profile or, if neither file exists, the application defaults. With no file, check the actual checkout branch, branch prefix, setup lookup and workflow checks. Creating a first profile can change these and activate automatic links and setup. Explain those effects before proposing one.
 - **Unverified checkout, source or values.** Explain any loader error or warning and withhold settings proposals while unresolved. Never fall back to a local override for a broken repository file.
+
+**Check the running version.** Confirm the active Lynceus installation documents `workflows` in [Settings](../settings.md) and its stage scan uses `workflowFor` from `src/workflow-config.mjs` with `validateWorkflow` and `canMove`. A package version, a spare checkout or a key already on disk proves nothing by itself. On older or unverified versions, propose no JSON edit and leave `config.local.json` untouched. Continue with eligible TOML choices only.
+
+**Resolve stages separately.** Repository TOML never shadows JSON. Use the exact main folder name under `projectsDir` for `workflows[<repo>]` in Lynceus’s active `config.local.json` (check `LYNCEUS_CONFIG_LOCAL`). Refuse a folder named `default` for JSON edits because that key controls the shared fallback. Never change `workflows.default`, another repository, global settings or `workflow.json`.
+
+On supported versions, after the profile loads, show the stages and source from `workflowFor(repo, { monitor })`. It tries the repository entry (`repo`), then `workflows.default` (`default`), then the built-in stages (`builtin`). Invalid entries can leave a readable fallback with errors that block moves. Stop the JSON edit on errors, unreadable or ambiguous settings, or an unexpected target. Never print unrelated settings.
 
 ## 4. Refuse an unsupported diagnosis
 
@@ -67,18 +73,56 @@ If the evidence supports **change nothing**, explain why, make no proposal and w
 
 ## 6. Review proposals one at a time
 
-Limit settings proposals to [keys Lynceus reads](../profiles.md#keys-the-tool-reads) in the local `profiles/<repo>.toml` in Lynceus (`profile.dir`). Use the main checkout’s name for `<repo>`.
+Limit TOML proposals to [keys Lynceus reads](../profiles.md#keys-the-tool-reads) in the local `profiles/<repo>.toml` in Lynceus (`profile.dir`). Use the main checkout’s name for `<repo>`.
 
 1. Cite the observation and counts that prompted the proposal. State the confirmed need.
-2. Show the effective value and single profile source, then the exact proposed key and value.
+2. Show the effective value and its profile or workflow source, then the exact proposed key and value.
 3. Give the benefit, the trade-off and the effect of keeping the current rule. Name the aggregate to check again on similar work.
 4. Give the proposal a number. Ask **“Keep this change for the preview, revise it or drop it?”** Wait and revise each proposal with the user before moving on. Recheck the evidence and trade-off for each alternative. Discussion grants no permission to write.
 
-Never propose edits to a managed repository or to `config.local.json`. This version has no per-repository workflow key there. Stages and transitions belong to the separate repository-workflows feature. Provider, model and effort have no profile keys. Require explicit provider selection and never switch providers silently.
+Never propose edits to a managed repository. Provider, model and effort have no profile keys. Require explicit provider selection and never switch providers silently.
+
+### Consider a stage change only for a confirmed gap
+
+Queue counts cannot identify a pin or a missing transition. Only after the version check passes and the user confirms a recurring mismatch with the effective sequence, discuss a stage proposal alongside the cited counts. Ask **“Which move did you need, and which proof was already available?”** If this remains unclear, keep the workflow.
+
+Use the installed [stage rules](../stages.md). Validate the **complete repository entry** with `validateWorkflow(entry, { pr, monitor })`. Use the effective `review.pr` as a boolean and account for any direct release requiring stable monitoring. Check proposed profile changes too. If a policy is uncertain, validate with both flags true. Require an empty `errors` list. Use a stage array or an object containing only `stages` with that array. Every entry needs `delivered`. A PR profile requires `reviewed` before delivery. Stable monitoring requires `monitored` after delivery. Preserve this order whenever those facts appear. Only the last stage has `final: true` and its fact must be `closed`.
+
+Here is a synthetic workflow for `app` with an existing five-stage sequence. Only the Plan line changes. The example shows the result in isolation. Never replace the settings file with it.
+
+```json
+{
+  "workflows": {
+    "app": [
+      { "id": "plan", "label": "Plan", "done": "hasPlan", "next": ["ship"] },
+      { "id": "build", "label": "Build", "done": "reviewed" },
+      { "id": "ship", "label": "Ship", "done": "delivered" },
+      { "id": "monitor", "label": "Monitor", "done": "monitored" },
+      { "id": "done", "label": "Done", "done": "closed", "final": true }
+    ]
+  }
+}
+```
+
+```diff
+--- a/config.local.json
++++ b/config.local.json
+@@ -4 +4 @@
+-      { "id": "plan", "label": "Plan", "done": "hasPlan" },
++      { "id": "plan", "label": "Plan", "done": "hasPlan", "next": ["ship"] },
+```
+
+**Preview transitions before consent.** Compare old and new stage order, completion facts, pins and allowed moves with reasons. Without a pin, the first unmet fact determines the stage. Flag stale names, blocked pins and automatic moves. Never change a pin to test a proposal.
+
+- Plan → Build and Ship → Plan stay available by the adjacent and backward rules, subject to evidence.
+- Plan → Ship used to be refused. With `next`, a feature pinned to Plan can go straight to Ship once review passes. This saves one manual move but skips the chance to inspect Build on the way. Missing `reviewed` still blocks the jump. Plan → Monitor remains outside the allowed paths.
+- Use `canMove(stages, from, to)` with stage IDs. Definitions show paths only. Check scanned stages for `blockedBy` and the server’s `allowed` and `why` for actual moves. A shortcut never supplies missing proof.
 
 ## 7. Show the diff and ask for consent
 
-If nothing remains, stop without writing. Otherwise show the **exact final unified diff** for `profiles/<repo>.toml` against its current bytes. Beside it show the effective settings and their single source. For a new file use `/dev/null` as the old file and list every effect of activating profile defaults. Include only the reviewed edits and necessary table headers. Never write out the loader’s expanded defaults. Omit unrelated context and refuse any edit that would expose private data.
+If nothing remains, stop without writing. Otherwise show the **exact final unified diff** for any proposed `profiles/<repo>.toml` edits against current bytes. Beside it show the effective settings and their single source. For a new file use `/dev/null` as the old file and list every effect of activating profile defaults. Include only the reviewed edits and necessary table headers. Never write out the loader’s expanded defaults. Omit unrelated context and refuse any edit that would expose private data.
+
+For JSON, show a separate unified diff against the current bytes of `config.local.json` limited to `workflows[<repo>]` and any necessary enclosing structure. For a first entry, preview the full list replacing the inherited sequence for this repository only. Use `/dev/null` for a new file. Treat the whole entry as one approval item. Show the transition preview and inverse diff alongside it. Revalidate any revised or narrowed combination and seek fresh consent if its effects change. TOML approval alone never authorizes JSON.
 
 Ask **“Which numbered changes and their listed effects may I apply? You can approve all, name specific items, request edits or decline.”** Wait for explicit approval in words.
 
@@ -90,4 +134,8 @@ Ask **“Which numbered changes and their listed effects may I apply? You can ap
 
 Only after the user approves in words, recheck the checkout, selected source, effective settings and target bytes against the preview. If anything changed, write nothing and repeat the source check and preview before seeking fresh approval. Refuse any target that could redirect the write or cause an unapproved effect.
 
-Apply only the approved edits to this local profile. Preserve all other bytes, including comments and formatting. Leave every other repository and setting untouched. Compare the actual diff with the approved diff and read the effective profile again. Report the applied keys, effective source, refusals and any mismatch. Never attempt a repair without fresh consent.
+Apply only the approved edits to the selected local profile or repository workflow. For JSON, recheck engine support and validate the approved entry. Parse the complete proposed file and save atomically so a partial file cannot block other repositories. Preserve all other bytes, including comments and formatting. Leave every other repository and setting untouched. Compare the actual diff with the approved diff and read the effective profile again. Report the applied keys, effective source, refusals and any mismatch. Never attempt a repair without fresh consent.
+
+**Check an approved workflow change.** On the next scan confirm `workflowSource` is `repo` with no `workflowErrors`. Have the user compare the Board feature’s stage strip, enabled destinations and refusal reasons with the preview. Have them compare the current stage, sequence and pin warnings with read-only MCP `next <repo>/<slug>` for that same feature. Ask only whether the stage details match. Keep private output out of the conversation. Never run a step. If no feature is available, report verification pending.
+
+**Rollback.** On a mismatch stop and report it. Show the inverse against fresh bytes and ask for explicit approval again. Restore only the previous entry or remove the new one and any newly created empty wrapper. Preserve intervening edits. Revalidate, then repeat the Board and MCP check against the prior source and stages.

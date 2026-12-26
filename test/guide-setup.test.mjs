@@ -56,10 +56,10 @@ for (const setup of setups.filter(s => s.git)) {
 test('setup guide rules out ineffective edits before asking questions', () => {
   const before = guide.slice(0, guide.indexOf('## 1. Planning'));
   assert.match(before, /non-Git folder.*source=none.*stop/);
-  assert.match(before, /one source for the whole configuration.*never merges files or reports a source per key/);
+  assert.match(before, /one source for the whole TOML profile.*never merges files or reports a source per key/);
   assert.match(before, /docs\/agents\/delivery\.toml` wins.*Every key.*has no effect.*Continue all nine questions.*Propose no profile key/);
   assert.match(before, /Never write workflow configuration into the managed repository/);
-  assert.match(before, /no per-repository workflow key.*config\.local\.json.*Never propose or write a key there/);
+  assert.match(before, /Propose no profile key.*Check local stages independently/);
 });
 
 test('setup guide collects answers, previews the actual local diff, asks, then applies and verifies', () => {
@@ -67,6 +67,7 @@ test('setup guide collects answers, previews the actual local diff, asks, then a
   assert.ok(cleanup >= 0);
   const [collect, preview, consent, apply, verify] = guide.slice(cleanup).split(/^\d+\. \*\*/m).slice(1);
   assert.match(collect, /^Collect the answers.*all nine questions/);
+  assert.doesNotMatch(collect, /finish with advice only/);
   assert.match(preview, /^Show the exact final diff.*profiles\/<repo>\.toml.*current bytes.*effective configuration and its single source/);
   assert.match(consent, /^Ask for approval in words.*Wait\. Silence is not approval/);
   assert.match(consent, /show the revised diff and effects, and ask again/);
