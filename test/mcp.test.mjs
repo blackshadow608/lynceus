@@ -376,10 +376,10 @@ test('next: stage, what is missing, queue, agents, what waits, usage and the Do 
 });
 
 test('next: no step fits: the count of open items by hand, the Next line of the note, and a Do now line that names no do call', async () => {
-  // One ticket done, one Codex ticket (it starts only from its ticket panel): the queue takes none, and a done ticket is not open work.
+  // One ticket done, one ticket of a provider this build does not know: the queue takes none, and a done ticket is not open work.
   put('Plans/app/hold.md', '# Hold\n\n**Stage:** Build\n**Approach:** hold it\n**Next:** Resume when the vendor answers.\n');
   put('Plans/app/hold/issues/01-one.md', '# 01 — One\n\n**Status:** done\n');
-  put('Plans/app/hold/issues/02-two.md', '# 02 — Two\n\n**Status:** ready-for-agent\n**Provider:** codex\n');
+  put('Plans/app/hold/issues/02-two.md', '# 02 — Two\n\n**Status:** ready-for-agent\n**Provider:** ghost\n');
   let t;
   try { t = textOf(await tool('next', { key: 'app/hold' })); } finally {
     fs.rmSync(path.join(vault, 'Plans/app/hold'), { recursive: true });
@@ -390,8 +390,21 @@ test('next: no step fits: the count of open items by hand, the Next line of the 
   assert.match(t, /^Next \(a line of the home note, not a step\): Resume when the vendor answers\.$/m);
   const now = t.split('\n').filter((l) => l.startsWith('Do now: '));
   assert.equal(now.length, 1);
-  assert.match(now[0], /^Do now: No "do" step fits now: no item is ready \(Start this Codex ticket from its ticket panel\)\. Read "tickets app\/hold": .* tell the user and stop\.$/);
+  assert.match(now[0], /^Do now: No "do" step fits now: no item is ready \(Unknown provider "ghost" in the note\)\. Read "tickets app\/hold": .* tell the user and stop\.$/);
   assert.doesNotMatch(now[0], /\bdo \{/);
+});
+
+test('next: a ready Codex ticket is offered to the queue like a Claude one', async () => {
+  put('Plans/app/hold.md', '# Hold\n\n**Stage:** Build\n**Approach:** hold it\n');
+  put('Plans/app/hold/issues/01-one.md', '# 01 — One\n\n**Status:** ready-for-agent\n**Provider:** codex\n');
+  let t;
+  try { t = textOf(await tool('next', { key: 'app/hold' })); } finally {
+    fs.rmSync(path.join(vault, 'Plans/app/hold'), { recursive: true });
+    fs.rmSync(path.join(vault, 'Plans/app/hold.md'));
+  }
+  assert.match(t, /^ {2}- build · "Run all" · count 1 \(1 ready now\)/m);
+  assert.match(t, /^ {2}- start_item · item Plans\/app\/hold\/issues\/01-one\.md · 01 One · ready for the queue$/m);
+  assert.match(t, /\bdo \{"key":"app\/hold","step":"build","count":1\}/);
 });
 
 test('next: a plan feature names its page button; a running queue shows with its state', async () => {

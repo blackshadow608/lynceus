@@ -218,10 +218,13 @@ test('launch selects only registered providers and checks queue permission even 
   const preview = provider => ({ provider, cwd, prompt: 'preview', dryRun: true });
   for (const provider of ['constructor', 'other', '__proto__'])
     await assert.rejects(startSession(preview(provider)), /No agent "[^"]+" is registered\. Choose one of: claude, codex\./);
-  await assert.rejects(startSession(preview('codex'), { fromQueue: true }), /ticket panel/);
   const claude = await startSession(preview(undefined), { fromQueue: true });
   assert.equal(claude.command, 'claude');
   assert.deepEqual(claude.args.slice(-2), ['--', 'preview']);
+  // Codex keeps the queue too: it has the same full lifecycle (screen, reply, stop) as Claude.
+  const codexFromQueue = await startSession(preview('codex'), { fromQueue: true });
+  assert.deepEqual(codexFromQueue.args, ['--', 'preview']);
+  assert.equal(codexFromQueue.command, 'codex');
   const codex = await startSession(preview('codex'));
   assert.deepEqual(codex.args, ['--', 'preview']);
   assert.equal(codex.command, 'codex');
