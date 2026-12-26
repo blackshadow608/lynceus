@@ -19,12 +19,12 @@ Use the following map from the tool’s headings to the [aggregate fields](resea
 | outcome | `outcomes.<kind>` out of `runs` | Last recorded event per queue row, such as `outcomes.done` or `outcomes.stopped`. Running and unknown rows have no raw event. Queue completion alone proves neither review nor delivery. |
 | first pause | `firstPause.<kind>` out of `runs`, or out of all first pauses for their mix | Only the first pause on a row survives, even if the row later finishes. |
 | classified | `classified.<kind>` out of `runs` | `classified.restarted` counts earlier attempts with a later matching start, even after success. Without a later start, a completion counts as `classified.done_after_pause` if it paused, otherwise `classified.done`. |
-| restart gap | Each `restartGap` bucket out of the sum of measured gaps | Elapsed time from a row ending in `paused`, `dirty`, `check_failed` or `branch` to the next matching start. Same-row retries and pauses without a next start supply no gap. |
+| restart gap | Each `restartGap` bucket out of the sum of measured gaps | Elapsed time from a row ending in `paused`, `dirty`, `check_failed` or `branch` to the earliest matching start at or after its end. Skip invalid times and overlapping starts. Same-row retries and pauses without an eligible start supply no gap. |
 | check failed, recovered | `checkFailures.total` out of `runs`, then `checkFailures.recovered` out of `checkFailures.total` | The total equals `firstPause.check_failed`. It counts rows. Neither the number of failing commands nor the number of runs that reached checks is available. |
 | build picks | `picks.build.model.<value>`, `picks.build.effort.<value>`, `picks.build.source.<value>` | Divide by the sum for that field in build. For example, use only recorded build efforts for an effort share. |
 | research picks | `picks.research.model.<value>`, `picks.research.effort.<value>`, `picks.research.source.<value>` | Use the separate total for that field in research. Sources include `note`, `picked` and `default`. |
 
-Model, effort and source counts omit missing values independently. Even identical counts cannot tell you which choices went together, how those runs ended or which provider performed better.
+Model, effort and source counts omit missing values independently. Include `other` in the denominator for its field. It groups unrecognized values. Never infer a specific model, effort or source from that bucket. Even identical counts cannot tell you which choices went together, how those runs ended or which provider performed better.
 
 **Retries and delays.** Outcomes, first pauses and classifications describe the same rows. Never add those totals or count attempts as distinct items. Restarts and gaps match scope, phase and item ID, falling back to labels if either ID is missing. Labels can repeat. Report queue pickup only. User response time and exact delays are unknown.
 

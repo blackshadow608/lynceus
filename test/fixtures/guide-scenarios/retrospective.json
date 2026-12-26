@@ -30,7 +30,7 @@
       [3, 40, "done", "build", "model-a", "medium", "picked"],
       [4, 50, "done", "build", "model-b", "medium", "default"]
     ],
-    "counts": {"runs": 6, "classified.done": 6, "classified.restarted": 0, "checkFailures.total": 0, "picks.build.effort.high": 2, "picks.research.model.model-b": 1}
+    "counts": {"runs": 6, "classified.done": 6, "classified.restarted": 0, "checkFailures.total": 0, "picks.build.effort.high": 2, "picks.research.model.other": 2}
   },
   {
     "id": "recovered",

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { apply, newRow, KINDS, CLASSES } from '../src/outcomes.mjs';
 
-// The injected store is synthetic. Isolate the SQLite store opened by model.mjs on import too.
+// Keep even an accidental application store import inside the scratch root.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-evidence-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 Object.assign(process.env, {
@@ -23,6 +25,55 @@ const row = (over = {}) => ({
 });
 const storeOf = (rows) => ({ allQueueRuns: () => rows });
 const sumOf = (obj) => Object.values(obj).reduce((a, b) => a + b, 0);
+
+function cli(data) {
+  return execFileSync(process.execPath, ['src/evidence.mjs', 'sample'], {
+    encoding: 'utf8', env: { ...process.env, LYNCEUS_DATA: data },
+  });
+}
+
+test('importing the reader and querying missing or empty data leave no files', () => {
+  assert.equal(fs.existsSync(process.env.LYNCEUS_DATA), false);
+  const data = path.join(root, 'empty');
+  assert.match(cli(data), /runs: 0\n/);
+  assert.equal(fs.existsSync(data), false);
+  fs.mkdirSync(data);
+  assert.match(cli(data), /runs: 0\n/);
+  assert.deepEqual(fs.readdirSync(data), []);
+});
+
+test('CLI reads a closed WAL database without creating sidecars or migrating an older schema', () => {
+  const data = fs.mkdtempSync(path.join(root, 'old #'));
+  const file = path.join(data, 'lynceus.db');
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA user_version=1; CREATE TABLE runs (session_id TEXT)");
+  db.close();
+  const before = fs.readFileSync(file);
+  assert.match(cli(data), /runs: 0\n/);
+  assert.deepEqual(fs.readdirSync(data), ['lynceus.db']);
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('CLI reads saved runs and refuses an orphan WAL without creating its missing index', () => {
+  const data = fs.mkdtempSync(path.join(root, 'history-'));
+  const file = path.join(data, 'lynceus.db');
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE queue_runs (scope TEXT, started_at TEXT, outcome TEXT);
+    INSERT INTO queue_runs VALUES ('sample/feat', '2026-12-01T10:00:00Z', 'done')`);
+  db.close();
+  assert.match(cli(data), /runs: 1\n\noutcome: done 1/);
+  assert.deepEqual(fs.readdirSync(data), ['lynceus.db']);
+  fs.writeFileSync(file + '-wal', 'incomplete');
+  const result = spawnSync(process.execPath, ['src/evidence.mjs', 'sample'], {
+    encoding: 'utf8', env: { ...process.env, LYNCEUS_DATA: data },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Cannot read queue history/);
+  assert.equal(fs.existsSync(file + '-shm'), false);
+  assert.equal(fs.readFileSync(file + '-wal', 'utf8'), 'incomplete');
+});
 
 test('an empty store: every count is zero', () => {
   const e = workflowEvidence({ repo: 'lynceus', store: storeOf([]) });
@@ -68,6 +119,37 @@ const attempt = (minute, kind) => apply(newRow({
 const failed = attempt(10, 'check_failed');
 const done = attempt(20, 'done');
 const counts = (rows, since) => workflowEvidence({ repo: 'lynceus', since, store: storeOf(rows) });
+
+test('restart gaps skip overlapping and invalid times and use the earliest eligible instant', () => {
+  const pause = { ...attempt(0, 'paused'), ended_at: at(30) };
+  const overlap = attempt(15, 'done');
+  assert.equal(sumOf(counts([pause, overlap]).restartGap), 0);
+  assert.equal(counts([pause, attempt(30, 'done')]).restartGap.under_5m, 1);
+  assert.equal(sumOf(counts([{ ...pause, started_at: 'invalid' }, attempt(35, 'done')]).restartGap), 0);
+  for (const started_at of ['2026-12-01T10:31:00', '2026-12-31T12:99:00Z', null]) {
+    assert.equal(sumOf(counts([pause, { ...done, started_at }]).restartGap), 0);
+  }
+  for (const ended_at of [at(-1), '2026-12-01T10:05:00', null]) {
+    assert.equal(sumOf(counts([{ ...pause, ended_at }, done]).restartGap), 0);
+  }
+  const first = { ...attempt(35, 'done'), started_at: '2026-12-01T09:35:00-01:00' };
+  const later = attempt(100, 'done');
+  assert.deepEqual(counts([later, overlap, first, pause]).restartGap,
+    { under_5m: 0, '5m_to_1h': 1, '1h_to_1d': 0, over_1d: 0 });
+});
+
+test('only fixed keys reach the counts, even for malformed rows and inherited property names', () => {
+  const e = counts([
+    row({ model: '__proto__', effort: 'constructor', source: 'toString', outcome: 'private' }),
+    row({ model: 'gpt-6.2-sol', effort: 'xhigh', source: 'note' }),
+    row({ model: null, effort: null, source: null }),
+  ]);
+  assert.deepEqual(e.picks.build, {
+    model: { other: 1, 'gpt-6.2-sol': 1 }, effort: { other: 1, xhigh: 1 }, source: { other: 1, note: 1 },
+  });
+  assert.equal(e.classified.unknown, 1);
+  assert.deepEqual(Object.keys(e.classified), CLASSES);
+});
 
 test('a prior success cannot recover a later failure, including at the inclusive since boundary', () => {
   const rows = [attempt(0, 'done'), failed];

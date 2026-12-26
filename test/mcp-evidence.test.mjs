@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 
 // Use the JSON-RPC dispatcher and a scratch SQLite store. No server, live logs or provider calls.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-mcp-evidence-'));
@@ -52,6 +53,24 @@ test('evidence returns only the repository aggregate and includes runs at the si
   assert.doesNotMatch(all.content[0].text, /private|secret|elsewhere|skipped/i);
   const recent = await evidence({ repo: 'app', since: '2026-12-02T11:00:00+01:00' });
   assert.match(recent.content[0].text, /runs: 1\n\noutcome: done 1\n/);
+});
+
+test('MCP and CLI expose only fixed pick buckets from legacy logs and live WAL rows', async () => {
+  const scope = 'legacy/secret', startedAt = '2026-12-01T10:00:00Z';
+  const file = at('legacy.json');
+  fs.writeFileSync(file, JSON.stringify({ scope, log: [{
+    sessionId: 'private-run', ts: startedAt, text: 'Started: task · /private/other-project/model, effort high (set in the note)',
+  }] }));
+  assert.equal(store.backfillQueueRuns(file), 1);
+  store.addQueueRun({ sessionId: 'private-research', scope, startedAt, phase: 'research', label: 'private label',
+    model: 'secret-model', effort: 'secret-effort', source: 'secret-source' });
+  const result = await evidence({ repo: 'legacy' });
+  assert.ok(!result.isError);
+  const cli = execFileSync(process.execPath, ['src/evidence.mjs', 'legacy'], { encoding: 'utf8' });
+  assert.equal(cli, result.content[0].text + '\n');
+  assert.doesNotMatch(cli, /private|other-project|secret/);
+  assert.match(cli, /build picks:\n  model: other 1\n  effort: high 1\n  source: note 1/);
+  assert.match(cli, /research picks:\n  model: other 1\n  effort: other 1\n  source: other 1/);
 });
 
 test('evidence counts ordered retries once and excludes earlier or unrelated successes', async (t) => {

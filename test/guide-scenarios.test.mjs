@@ -37,7 +37,7 @@ test('only reviewed synthetic inputs, no nested repositories, private paths or n
   // or a pasted sentence, and checking against the actual vault would violate isolation.
   const reviewed = {
     'setup.json': 'e4c70aef7a53962bbbf8b14221ada5a54fc2e5565ccbf5911d4e7991b1b5e5fa',
-    'retrospective.json': 'dc4eb2be871741bab041ba666c1cd227173b7283178ab0fcf2b4d6b1459bbb20',
+    'retrospective.json': '6c9dc6edc9126831b951ea5fca71131e18421bf30df90038ea025039430a3b16',
     'held-out.json': 'e5cb4babfb7379b40f93e48eb675d65da1410c5d65e1311a90a70ab03fe07b14',
   };
   assert.deepEqual(fs.readdirSync(fixtures).sort(), ['build.mjs', ...Object.keys(reviewed)].sort());

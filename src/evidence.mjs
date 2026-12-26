@@ -6,13 +6,29 @@
 // Reads `queue_runs` through an injected `store` (an object with `allQueueRuns()`, the shape of
 // `src/store.mjs`), and reuses the rules of `src/outcomes.mjs` (`KINDS`, `PAUSES`, `CLASSES`, `classify`)
 // rather than copying them. `workflowEvidence` is pure: it writes nothing and makes no network or model
-// call, so tests run it offline against a synthetic store. The CLI below passes the real `store.mjs`.
+// call, so tests run it offline against a synthetic store. The CLI opens its own read-only connection.
 
-import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { KINDS, PAUSES, CLASSES, classify } from './outcomes.mjs';
-import { repoOfScope } from './model.mjs';
+import { repoOfScope } from './repo-scope.mjs';
 
 const zero = (keys) => Object.fromEntries(keys.map((k) => [k, 0]));
+
+// Neither note settings nor backfilled log tokens are safe to publish as arbitrary keys.
+const publicPicks = {
+  model: ['haiku', 'sonnet', 'opus', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra'],
+  effort: ['low', 'medium', 'high', 'xhigh', 'max'],
+  source: ['note', 'picked', 'default'],
+};
+
+function countPick(phase, field, value) {
+  if (!value) return;
+  const key = publicPicks[field].includes(value) ? value : 'other';
+  const counts = phase[field];
+  counts[key] = (counts[key] || 0) + 1;
+}
 
 // Same item as the private `same` of `src/outcomes.mjs`: a research run and its build are two items.
 const sameItem = (a, b) => a.scope === b.scope && (a.phase || 'build') === (b.phase || 'build')
@@ -55,6 +71,18 @@ function recoveredCheck(failed, rows) {
 const GAP_BUCKETS = [['under_5m', 5 * 60_000], ['5m_to_1h', 60 * 60_000], ['1h_to_1d', 24 * 60 * 60_000], ['over_1d', Infinity]];
 const bucketOf = (ms) => GAP_BUCKETS.find(([, max]) => ms < max)[0];
 
+function restartDelay(pause, rows) {
+  const end = eventTime(pause.ended_at);
+  if (!(end > eventTime(pause.started_at))) return NaN;
+  let next = Infinity;
+  for (const row of rows) {
+    if (!sameItem(pause, row)) continue;
+    const start = eventTime(row.started_at);
+    if (start >= end && start < next) next = start;
+  }
+  return next - end;
+}
+
 // Counts only, for one repository. Both sides of a recovery must be in the inclusive window.
 export function workflowEvidence({ repo, since, store }) {
   const all = store.allQueueRuns().filter((r) => repoOfScope(r.scope) === repo);
@@ -68,27 +96,24 @@ export function workflowEvidence({ repo, since, store }) {
   const restartGap = zero(GAP_BUCKETS.map(([name]) => name));
   let checkFailed = 0, recovered = 0;
 
-  const bump = (obj, key) => { if (key) obj[key] = (obj[key] || 0) + 1; };
-
   for (const r of rows) {
     if (KINDS.includes(r.outcome)) outcomes[r.outcome]++;
     if (KINDS.includes(r.first_pause)) firstPause[r.first_pause]++;
-    classified[classify(r.outcome ? r : { ...r, outcome: 'unknown' }, all)]++;
+    const known = KINDS.includes(r.outcome) || r.outcome === 'running';
+    classified[known ? classify(r, all) : 'unknown']++;
 
     const phase = picks[r.phase === 'research' ? 'research' : 'build'];
-    bump(phase.model, r.model);
-    bump(phase.effort, r.effort);
-    bump(phase.source, r.source);
+    countPick(phase, 'model', r.model);
+    countPick(phase, 'effort', r.effort);
+    countPick(phase, 'source', r.source);
 
     if (r.first_pause === 'check_failed') {
       checkFailed++;
       if (recoveredCheck(r, rows)) recovered++;
     }
 
-    if (PAUSES.includes(r.outcome) && r.ended_at) {
-      const next = all.filter((o) => o !== r && sameItem(r, o) && o.started_at > r.started_at)
-        .sort((a, b) => a.started_at.localeCompare(b.started_at))[0];
-      const gap = next && Date.parse(next.started_at) - Date.parse(r.ended_at);
+    if (PAUSES.includes(r.outcome)) {
+      const gap = restartDelay(r, rows);
       if (Number.isFinite(gap)) restartGap[bucketOf(gap)]++;
     }
   }
@@ -112,13 +137,38 @@ export function evidenceText(e) {
   return lines.join('\n');
 }
 
+// Loading the application store would create directories, migrate tables and invalidate caches.
+async function readQueueRuns() {
+  const { config } = await import('./config.mjs');
+  const file = join(config.dataDir, 'lynceus.db');
+  if (!existsSync(file)) return [];
+  const { DatabaseSync } = await import('node:sqlite');
+  // Even read-only SQLite can create sidecars on a closed WAL database. Only a
+  // checkpointed file can be read as immutable. Keep live, committed WAL rows visible.
+  const uri = pathToFileURL(file);
+  if (!existsSync(file + '-wal')) uri.searchParams.set('immutable', '1');
+  else if (!existsSync(file + '-shm')) throw new Error('Queue history needs WAL recovery. Open Lynceus first.');
+  const db = new DatabaseSync(uri.href, { readOnly: true });
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='queue_runs'").get()) return [];
+    return db.prepare('SELECT * FROM queue_runs ORDER BY started_at').all();
+  } finally {
+    db.close();
+  }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const repo = process.argv[2] || '';
-  if (!repo) { process.stderr.write('Usage: node src/evidence.mjs <repo>\n', () => process.exit(1)); }
-  else {
-    const store = await import('./store.mjs');
-    const text = evidenceText(workflowEvidence({ repo, store }));
-    // model.mjs (reached through repoOfScope) starts unref'd timers on import; exit after stdout is flushed.
-    process.stdout.write(text + '\n', () => process.exit(0));
+  if (!repo) {
+    console.error('Usage: node src/evidence.mjs <repo>');
+    process.exitCode = 1;
+  } else {
+    try {
+      const rows = await readQueueRuns();
+      console.log(evidenceText(workflowEvidence({ repo, store: { allQueueRuns: () => rows } })));
+    } catch {
+      console.error('Cannot read queue history. Open Lynceus to check the database and retry.');
+      process.exitCode = 1;
+    }
   }
 }
