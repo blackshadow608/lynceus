@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
-import { config, workflow, today as todayNow } from './config.mjs';
+import { config, today as todayNow } from './config.mjs';
+import { FACTS, factProse, workflowFor } from './workflow-config.mjs';
 import { worktreesOf } from './links.mjs';
 import { branchName } from './profile.mjs';
 import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, verifiedRelease, prFacts, prApproved, prMerged } from './stagegit.mjs';
@@ -282,7 +283,13 @@ export function prStepOf(f) {
   return { built, clean, remote, urls };
 }
 
-// The rules a stage can name in `workflow.json` (`done`). Each reads the notes and git; none reads a `deploy.md`.
+// workflowFor includes these two notices even when no override exists.
+function invalidWorkflow(errors) {
+  return errors.some((error) => error !== 'the repo profile is still being read'
+    && !error.startsWith('the repository "default" cannot have its own workflow:'));
+}
+
+// Each stage's done fact reads the notes and git.
 function stagesOf(f) {
   const { items, built, clean } = reviewFacts(f);
   const local = f.docs.map((d) => (f.folder ? d.rel.slice(f.folder.length + 1) : path.basename(d.rel)));
@@ -292,13 +299,20 @@ function stagesOf(f) {
   const monitoredOk = /^\d{4}-\d{2}-\d{2}\s+ok\b/i.test(kvAll(f, 'monitored').at(-1) || '');
   const evidence = kvAll(f, 'delivery');
   const direct = isFeature && !kvAll(f, 'pr').length && evidence.some((line) => /^direct\b/i.test(line));
-  const defs = workflow().stages;
-  const said = f.kv.find((k) => /^stage$/i.test(k.key))?.value.toLowerCase();
-  // A stage can also be named by an old word (`aliases`): `**Stage:** Review` is Build and review.
-  const explicit = said ? defs.findIndex((s) => [s.id, s.label.toLowerCase(), ...(s.aliases || [])].some((w) => said.startsWith(w))) : -1;
+  const { stages: defs, source: workflowSource, errors: workflowErrors } = workflowFor(f.repo);
+  const pin = kvAll(f, 'stage')[0];
+  const said = pin?.toLowerCase();
+  // Prefer a whole name over a shorter prefix. Older pins can have text after the stage name.
+  const names = (s) => [s.id, s.label, ...(Array.isArray(s.aliases) ? s.aliases : [])]
+    .filter((w) => typeof w === 'string' && w).map((w) => w.toLowerCase());
+  let explicit = said ? defs.findIndex((s) => names(s).includes(said)) : -1;
+  if (said && explicit < 0) explicit = defs.findIndex((s) => names(s).some((w) => said.startsWith(w + ' ')));
+  const stalePin = pin && explicit < 0 ? { word: pin, labels: defs.map((s) => s.label) } : null;
+  const pinned = defs[explicit];
+  const pinnedFinal = pinned?.final && pinned.done === 'closed';
   const policies = direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [];
   const checkDirect = direct && built && clean && ((explicit < 0 && !closedNote) ||
-    (policies.length && (closedNote || ['monitor','done'].includes(defs[explicit]?.id))));
+    (policies.length && (closedNote || pinned?.done === 'monitored' || pinnedFinal)));
   const release = checkDirect && evidence.length === 1 && singleRepo(f)
     ? verifiedRelease(mainOf(f.repo), evidence[0], f.worktrees.map((w) => w.branch).filter(Boolean)) : null;
   const monitoring = stableMonitor(config.dataDir, f.key, policies, release, closedNote);
@@ -359,11 +373,14 @@ function stagesOf(f) {
     // The Stage line sets the stage. A stage marked `auto` moves on by itself once its rule holds:
     // monitoring that went well ends the feature without a click.
     let at = explicit;
-    if (monitoring && monitoring.status !== 'passed' && defs[at]?.id === 'done') {
-      const monitor = defs.findIndex(s => s.id === 'monitor');
+    if (monitoring && monitoring.status !== 'passed' && pinnedFinal) {
+      const monitor = defs.findIndex(s => s.done === 'monitored');
       if (monitor >= 0) at = monitor;
     }
-    while (at < defs.length - 1 && defs[at].auto && test(defs[at].done)) at++;
+    // A fallback keeps the feature readable, but must never advance a pin for an invalid override.
+    if (!invalidWorkflow(workflowErrors)) {
+      while (at < defs.length - 1 && defs[at].auto && test(defs[at].done)) at++;
+    }
     if (at > explicit) moved = { from: defs[explicit].label, to: defs[at].label };
     stages = defs.map((s, i) => ({ id: s.id, label: s.label, state: i < at ? 'done' : i === at ? 'current' : 'todo' }));
   } else {
@@ -373,17 +390,7 @@ function stagesOf(f) {
     // Plant and Deliver can hold with nothing to show (no git folder): they do not count as "files for a later stage".
     ahead = defs.filter((s, i) => first >= 0 && i > first && done[i] && !['planted', 'delivered'].includes(s.done)).map((s) => s.label);
   }
-  const RULES = {
-    planted: 'the home note lists a worktree under ## Worktrees, or the repo has no git folder, or the feature is monitored or closed, or it already has tickets, tasks, a spec or a plan file',
-    hasPlan: 'a plan or spec file exists; for a feature also an **Approach:** line or a decision in the home note',
-    hasTickets: 'tickets or tasks exist',
-    allTicketsDone: 'every ticket and task is done',
-    reviewed: 'every ticket and task is done and the last review round has no open comment; a repo with a remote also needs a **PR:** line and an approved PR',
-    delivered: 'the feature branch is in the branch of the main checkout; a repo with a remote: the PR is merged',
-    monitored: 'the home note has a **Monitored:** line with a date and ok',
-    closed: 'the home note has a **Closed:** line',
-    end: 'this is the last stage',
-  };
+  const RULES = { ...FACTS };
   if (monitoring) RULES.monitored = monitoring.reason;
   if (release) {
     RULES.reviewed = 'work is complete and the last code review has no open comments';
@@ -392,7 +399,10 @@ function stagesOf(f) {
   stages.forEach((s, i) => {
     const rule = defs[i].done;
     const globs = /^(file|checks):/.test(rule) ? rule.slice(rule.indexOf(':') + 1).split('|') : [];
-    s.rule = RULES[rule] || (rule.startsWith('checks:') ? `every check in ${globs.join(' or ')} is ticked` : `a file exists: ${globs.join(' or ')}`);
+    s.done = rule;
+    s.rule = RULES[rule] || factProse(rule);
+    if (defs[i].next) s.next = defs[i].next;
+    if (Array.isArray(defs[i].aliases)) s.aliases = defs[i].aliases;
     s.final = !!defs[i].final;
     s.auto = !!defs[i].auto;
     // Build and review: while a ticket is open the work is the open work (Work tab); when every ticket is done the
@@ -403,12 +413,13 @@ function stagesOf(f) {
     s.start = inBuild ? null : defs[i].start || null;
     s.startLabel = inBuild ? null : defs[i].startLabel || null;
     // Tickets shows the whole list; Build shows what is still open.
-    s.view = rule === 'hasTickets' ? 'all' : rule === 'allTicketsDone' || inBuild ? 'open' : null;
+    s.view = defs[i].view || (rule === 'hasTickets' ? 'all' : rule === 'allTicketsDone' || inBuild ? 'open' : null);
     s.files = rule === 'reviewed' ? f.rounds.map((r) => r.rel).reverse() : f.docs.filter((d, j) => globs.some((g) => globRe(g).test(local[j]))).map((d) => d.rel);
   });
   const now = stages.find((s) => s.state === 'current');
-  const unverified = checkDirect && !release && (now?.id === 'build' || now?.id === 'deliver');
-  return { stages, ahead, moved, release, monitoring, unverified, source: explicit >= 0 ? 'note' : 'files', current: now?.label || 'Done', finished: !now || now.final };
+  const unverified = checkDirect && !release && (now?.done === 'reviewed' || now?.done === 'delivered');
+  return { stages, ahead, moved, release, monitoring, unverified, workflowSource, workflowErrors, stalePin,
+    source: explicit >= 0 ? 'note' : 'files', current: now?.label || defs.at(-1).label, finished: !now || now.final };
 }
 
 // ---- review rounds -----------------------------------------------------------

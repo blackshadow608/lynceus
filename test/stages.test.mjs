@@ -17,7 +17,11 @@ process.env.LYNCEUS_PROJECTS = projects;
 process.env.LYNCEUS_GH = path.resolve('test/stub-gh.mjs');
 process.env.STUB_GH_STATE = ghState;
 process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
+process.env.LYNCEUS_PROFILE_CMD = path.resolve('test/stub-profile.mjs');
+process.env.LYNCEUS_PROFILES = path.join(root, 'profiles');
 const { scanVault, prStepOf } = await import('../src/vault.mjs');
+const { settleProfiles } = await import('../src/profile.mjs');
+const { FACTS } = await import('../src/workflow-config.mjs');
 const { settle, forget } = await import('../src/stagegit.mjs');
 const { workflow, config } = await import('../src/config.mjs');
 config.branchPrefix = 'feat';
@@ -57,7 +61,11 @@ const stageOf = (repo, slug) => {
 const askedAndAnswered = async (repo, slug) => { stageOf(repo, slug); await settle(); return stageOf(repo, slug); };
 
 beforeEach(async () => { await settle(); forget(); fs.rmSync(projects, { recursive: true, force: true }); fs.mkdirSync(projects); fs.rmSync(ghState, { force: true }); fs.rmSync(`${ghState}.calls`, { force: true }); fs.rmSync(path.join(vault, 'Plans'), { recursive: true, force: true }); delete process.env.LYNCEUS_PR_TTL_MS; });
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+beforeEach(() => fs.rmSync(process.env.LYNCEUS_CONFIG_LOCAL, { force: true }));
+after(async () => {
+  await settleProfiles();
+  fs.rmSync(root, { recursive: true, force: true });
+});
 
 const CLEAN = ['- [x] fixed ✅ 2026-12-01'];
 
@@ -395,4 +403,108 @@ test('a tickets round is no code review: Build and review needs a code round; no
   ticketsRound(3, '- [ ] open tickets comment');
   assert.equal(stageOf('nogit', 'tr').state.build, 'done', 'a later tickets round, even open, does not undo the code review');
   assert.equal(prStepOf(stageOf('nogit', 'tr').f).clean, true);
+});
+
+const five = [
+  { id: 'scope', label: 'Outline', done: 'hasTickets', next: ['ship'] },
+  { id: 'audit', label: 'Code check', done: 'reviewed', aliases: ['Inspect'], view: 'all' },
+  { id: 'ship', label: 'Publish', done: 'delivered' },
+  { id: 'soak', label: 'Observe', done: 'monitored', auto: true },
+  { id: 'archive', label: 'Complete', done: 'closed', final: true },
+];
+const workflows = (entries) => fs.writeFileSync(process.env.LYNCEUS_CONFIG_LOCAL, JSON.stringify({ workflows: entries }));
+
+test('one scan resolves five custom stages and the unchanged seven built-in stages independently', () => {
+  workflows({ custom: five });
+  for (const repo of ['custom', 'plain']) feature(repo, 'x', { tickets: ['todo'] });
+  const [custom, plain] = scanVault().features;
+  assert.equal(custom.workflowSource, 'repo');
+  assert.equal(custom.source, 'files');
+  assert.equal(custom.current, 'Code check');
+  assert.deepEqual(custom.stages.map(({ id, label, done }) => ({ id, label, done })),
+    five.map(({ id, label, done }) => ({ id, label, done })));
+  assert.equal(custom.stages[1].view, 'all');
+  assert.deepEqual(custom.stages[0].next, ['ship']);
+  assert.equal(plain.workflowSource, 'builtin');
+  assert.equal(plain.source, 'files');
+  assert.equal(plain.current, 'Build and review');
+  assert.equal(plain.stages[3].view, 'open');
+  assert.deepEqual(plain.stages.map(s => [s.id, s.done, s.rule]), workflow().stages.map(s => [s.id, s.done, FACTS[s.done]]));
+});
+
+test('a stale pin reports the original word and accepted labels, while ids, labels and aliases pin the stage', () => {
+  workflows({ custom: five });
+  const pin = (word) => {
+    feature('custom', 'x', { head: `**Stage:** ${word}\n` });
+    return stageOf('custom', 'x').f;
+  };
+  const stale = pin('Build and review');
+  assert.equal(stale.current, 'Outline');
+  assert.equal(stale.source, 'files');
+  assert.deepEqual(stale.stalePin, { word: 'Build and review', labels: five.map(s => s.label) });
+  assert.equal(stale.moved, null);
+  for (const word of ['audit', 'Code check', 'INSPECT']) {
+    const f = pin(word);
+    assert.equal(f.current, 'Code check');
+    assert.equal(f.source, 'note');
+    assert.equal(f.stalePin, null);
+  }
+});
+
+test('an invalid entry retains errors on the default workflow and cannot auto-advance a pin', () => {
+  workflows({ broken: [], default: five });
+  feature('broken', 'x');
+  const fallback = stageOf('broken', 'x').f;
+  assert.equal(fallback.workflowSource, 'default');
+  assert.equal(fallback.current, 'Outline');
+  assert.ok(fallback.workflowErrors.includes('the workflow has no stages'));
+  feature('broken', 'x', { head: '**Stage:** Observe\n**Monitored:** 2026-12-26 ok tested\n' });
+  assert.equal(stageOf('broken', 'x').f.moved, null);
+  workflows({ default: five });
+  assert.deepEqual(stageOf('broken', 'x').f.moved, { from: 'Observe', to: 'Complete' });
+});
+
+test('cold profile and reserved name notices alone do not block built-in auto moves', () => {
+  feature('default', 'x', { head: '**Stage:** Monitor\n**Monitored:** 2026-12-26 ok tested\n' });
+  const f = stageOf('default', 'x').f;
+  assert.equal(f.workflowSource, 'builtin');
+  assert.equal(f.workflowErrors.length, 2);
+  assert.deepEqual(f.moved, { from: 'Monitor', to: 'Done' });
+});
+
+test('direct release proof and monitoring follow renamed pins and their rule text stays local to the feature', () => {
+  workflows({ custom: five });
+  makeRepo('custom');
+  fs.writeFileSync(path.join(projects, 'custom/package.json'), '{"version":"1.2.3"}');
+  git('custom', 'add', 'package.json');
+  git('custom', 'commit', '-qm', 'version');
+  git('custom', 'tag', 'v1.2.3');
+  const sha = git('custom', 'rev-parse', 'HEAD');
+  const facts = { ...FACTS };
+  const base = { tickets: ['done'], rounds: [CLEAN] };
+  const head = `**Delivery:** direct v1.2.3 ${sha}\n**Monitoring:** github-stable x/y\n`;
+  feature('custom', 'a', { ...base, head: head + '**Stage:** Complete\n' });
+  feature('custom', 'b', { ...base, head: head + '**Stage:** Observe\n' });
+  feature('plain', 'c', base);
+  const [final, monitor, plain] = scanVault().features;
+  for (const f of [final, monitor]) {
+    assert.equal(f.current, 'Observe');
+    assert.equal(f.release.commit, sha);
+    assert.equal(f.stages[1].rule, 'work is complete and the last code review has no open comments');
+    assert.equal(f.stages[2].rule, `Git confirms direct release v1.2.3 at ${sha} on main`);
+    assert.equal(f.stages[3].rule, 'Start stable at v1.2.3');
+  }
+  assert.deepEqual(FACTS, facts);
+  for (const s of plain.stages) assert.equal(s.rule, facts[s.done]);
+
+  feature('custom', 'a', { ...base, head: '**Delivery:** direct invalid\n' });
+  const unverified = stageOf('custom', 'a').f;
+  assert.equal(unverified.current, 'Publish');
+  assert.equal(unverified.unverified, true);
+  makeRepo('remote', { remote: true });
+  workflows({ remote: five });
+  feature('remote', 'x', { ...base, head: '**Delivery:** direct invalid\n' });
+  const review = stageOf('remote', 'x').f;
+  assert.equal(review.current, 'Code check');
+  assert.equal(review.unverified, true);
 });
