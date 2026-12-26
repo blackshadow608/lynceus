@@ -381,3 +381,14 @@ pre.screen { background: var(--page); border: 1px solid var(--line); border-radi
 .plugin-library .bar { padding: 0 16px 16px; }
 .plugin-library label:has(input[type=checkbox]) { min-width: 0; }
 .plugin-library input[type=checkbox] { flex: none; }
+
+/* A provider and model must remain readable next to long ticket names. */
+.queue-item { flex-wrap: wrap; gap: 8px; }
+.queue-item .txt { flex: 1 1 220px; }
+.queue-item .b-run { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .queue-item .txt { flex-basis: calc(100% - 44px); white-space: normal; overflow-wrap: anywhere; }
+  .queue-item .meta.one { white-space: normal; }
+  .queue-item::after { margin-left: auto; }
+}
+.queue-status :is(.mono, .badge, .btn, p) { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }

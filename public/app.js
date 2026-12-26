@@ -1,5 +1,6 @@
 import { pluginTasks } from './plugin-tasks.js';
 import { buildArgs, codexChoice, promptFor, startRun } from './provider.js';
+import { queuePlan, runLabel } from './queue-plan.js';
 import { matchNotes } from './notepick.js';
 import { launchPrompt, swapFolder } from './swapbase.js';
 const app = document.getElementById('app');
@@ -1381,19 +1382,12 @@ function aiClick(el) {
 
 // ---- queue -------------------------------------------------------------------
 
-// The model and effort an item starts with; hover says where they come from.
-const runBadge = (r) => !r ? '' : r.source === 'picking'
-  ? `<span class="badge b-run" title="${esc(r.how)}">picking model…</span>`
-  : `<span class="badge b-run${r.source === 'default' ? ' dim' : ''}" title="${esc(r.how)}">${esc(r.model)} · ${esc(r.effort)}</span>`;
+const runBadge = (run, sessionId) => !run && !sessionId ? '' :
+  `<span class="badge b-run${run?.source === 'default' ? ' dim' : ''}" title="${esc(run?.how)}">${esc(runLabel(run, sessionId))}</span>`;
 
 function queueView(q) {
   const run = q.run;
-  const ready = q.items.filter((i) => i.ready), waiting = q.items.filter((i) => !i.ready);
-  const manual = waiting.filter((i) => i.manualStart);
-  // The run order from the server: the ready items, and the tickets that wait only for items before them.
-  const inRun = (q.order || []).map((id) => q.items.find((i) => i.id === id)).filter(Boolean);
-  const notReady = waiting.filter((i) => !i.manualStart && !inRun.includes(i));
-  const num = (id) => (q.items.find((i) => i.id === id)?.label || '').split(' ')[0];
+  const { ready, manual, inRun, notReady, num } = queuePlan(q);
   const fix = /^fix(all)?:/.test(q.scope), whole = q.scope.startsWith('fixall:');
   const scopeLink = fix ? `<a class="btn small" href="#/f/${enc(q.scope.replace(/^fix(all)?:/, ''))}?tab=review">‹ Review</a>` : `<a class="btn small" href="#/tasks">‹ Queue</a>${q.scope.startsWith('repo:') ? '' : `<a class="btn small" href="#/f/${enc(q.scope)}?tab=work">Feature page ›</a>`}`;
   const startBtn = (n, label) => `<button type="button" class="btn${n === 1 ? ' primary' : ''}" data-queue="start" data-count="${n}">▶ ${label}</button>`;
@@ -1410,7 +1404,7 @@ function queueView(q) {
     status = `<div class="card pad blue"><div class="bar"><span class="badge b-live">running</span><b>${esc(run.title)}</b><span class="meta mono">${esc(homeDir(run.dir))}</span><span class="meta">${q.plan ? planLine(q.plan) : `${plural(run.left, 'item')} left to do`}</span><span class="spacer"></span>
         <button type="button" class="btn" data-queue="stop">Stop the queue</button></div>
       ${run.waiting ? `<p style="margin-top:10px">${esc(run.waiting)}</p><div class="bar"><button type="button" class="btn small" data-queue="force">Ignore it for this run</button><span class="meta">Use this only when you know that session will not change files in this folder, for example a chat that is only watching. Other sessions still make the queue wait.</span></div>` : ''}
-      ${cur ? `<p class="big" style="margin-top:10px">Now: ${esc(plain(cur.label))}</p>${cur.run ? `<p class="meta">Runs on <b>${esc(cur.run.model)}</b>, effort <b>${esc(cur.run.effort)}</b>: ${esc(cur.run.how)}</p>` : ''}<div class="bar"><a class="btn small" href="#/s/${cur.sessionId}">Open its session ›</a>${herdrButton(cur.sessionId)}${isClaude(cur.sessionId) ? `<span class="meta">or in a terminal: <code>claude attach ${esc(cur.sessionId)}</code></span>` : ''}</div>` : '<p>Starting the next item…</p>'}
+      ${cur ? `<p class="big" style="margin-top:10px">Now: ${esc(plain(cur.label))}</p><p>${runBadge(cur.run, cur.sessionId)}</p><div class="bar"><a class="btn small" href="#/s/${cur.sessionId}">Open its session ›</a>${herdrButton(cur.sessionId)}${isClaude(cur.sessionId) ? `<span class="meta">or in a terminal: <code>claude attach ${esc(cur.sessionId)}</code></span>` : ''}</div>` : '<p>Starting the next item…</p>'}
       <p class="meta">Checked every ${q.pollSeconds} seconds. "Stop the queue" does not stop the running session; it only starts no new one.</p></div>`;
   } else if (run.status === 'paused') {
     status = `<div class="card pad amber"><div class="bar"><span class="badge b-needs-me">Paused</span><b>${esc(run.title)}</b><span class="meta mono">${esc(homeDir(run.dir))}</span>${run.pausedAt ? `<span class="meta">since ${clock(run.pausedAt)} (${ago(run.pausedAt)})</span>` : ''}<span class="spacer"></span>
@@ -1418,13 +1412,13 @@ function queueView(q) {
       <p style="margin-top:10px">${esc(run.reason)}</p>
       ${run.mergeNote ? `<p class="meta" style="margin-top:8px"><span class="badge b-blocked">conflict</span> ${esc(run.mergeNote)}</p>` : ''}
       ${cur?.mergeable?.length ? `<div class="bar" style="margin-top:8px">${cur.mergeable.map((m) => `<button type="button" class="btn primary" data-merge="${esc(m.branch)}" title="Runs git merge in ${esc(cur.dir)}. On a conflict the merge is undone. Then the repo check runs and the queue goes on.">Merge ${esc(m.branch)} into ${esc(m.into)} and continue</button>`).join('')}</div>` : ''}
-      ${cur ? `<div class="bar" style="margin-top:8px"><a class="btn small" href="#/s/${cur.sessionId}">Open its session ›</a></div>` : ''}</div>`;
+      ${cur ? `<div class="bar" style="margin-top:8px">${runBadge(cur.run, cur.sessionId)}<a class="btn small" href="#/s/${cur.sessionId}">Open its session ›</a></div>` : ''}</div>`;
   } else {
     status = `<div class="card pad"><div class="bar"><b>Nothing is running.</b><span class="spacer"></span>
-      ${q.clash ? `<span class="meta">The queue of <b>${esc(q.clash.title)}</b> works in this folder.</span><a class="btn" href="#/queue?scope=${enc(q.clash.scope)}">Show it ›</a>` : ready.length ? `${startBtn(1, 'Run the next item')}${s?.git && inRun.length > 2 ? startBtn(3, 'Run 3') : ''}${s?.git && inRun.length > 1 ? startBtn(inRun.length, inRun.length > ready.length ? `Run all ${inRun.length}, in order` : `Run all ${inRun.length} ready`) : ''}` : '<span class="meta">No item is ready for the queue.</span>'}</div>
+      ${q.clash ? `<span class="meta">The queue of <b>${esc(q.clash.title)}</b> works in this folder.</span><a class="btn" href="#/queue?scope=${enc(q.clash.scope)}">Show it ›</a>` : ready.length ? `${startBtn(1, 'Run the next item')}${s?.git && inRun.length > 3 ? startBtn(3, 'Run 3') : ''}${s?.git && inRun.length > 1 ? startBtn(inRun.length, inRun.length > ready.length ? `Run all ${inRun.length}, in order` : `Run all ${inRun.length} ready`) : ''}` : '<span class="meta">No item is ready for the queue.</span>'}</div>
       ${safety}${run.reason ? `<p class="meta" style="margin-top:8px">Last run: ${esc(run.reason)}</p>` : ''}</div>`;
   }
-  const row = (i, n) => `<a href="#" class="row" data-doc="${esc(i.doc)}" title="Open the note">
+  const row = (i, n) => `<a href="#" class="row queue-item" data-doc="${esc(i.doc)}" title="Open the note">
     <span class="count">${n}</span><span class="txt one"><b>${inline(i.label)}</b> ${i.repo ? `<span class="tag">${esc(i.repo)}</span>` : ''}${i.round ? `<span class="tag">round ${i.round}</span>` : ''}${i.week ? `<span class="badge b-new">#${i.week}</span>` : ''}
       ${!i.ready && i.after?.length ? `<div class="meta one">Starts when ${esc(i.after.map(num).join(', '))} ${i.after.length > 1 ? 'are' : 'is'} done</div>` : i.why ? `<div class="meta one">Not ready: ${esc(i.why)}</div>` : i.doneWhen ? `<div class="meta one">Done when: ${esc(plain(i.doneWhen))}</div>` : ''}</span>
     ${i.kind === 'task' && n !== '–' ? (i.first ? '<button type="button" class="btn small on" data-first="none" data-i="' + q.items.indexOf(i) + '" title="This task is marked to go first. Click to remove the mark.">⏫ first</button>' : '<button type="button" class="btn small" data-first="high" data-i="' + q.items.indexOf(i) + '" title="Run this task before the others. It writes the high-priority mark on the task line.">Do first</button>') : ''}
@@ -1434,7 +1428,7 @@ function queueView(q) {
   <div class="bar" style="margin-top:14px"><h1>Queue: ${esc(q.title)}</h1></div>
   <p class="meta">${whole ? 'One session fixes all open comments of a round, one after another. It ticks each comment as it goes.' : fix ? 'The open comments of your review rounds, run one after another. Each comment gets its own new session.' : 'The work of this one project, run one item after another. Each item gets its own new session.'}</p>
   ${q.others.length ? `<section>${head('Other queues running', q.others.length)}<div class="card">${q.others.map((o) => `<a class="row" href="#/queue?scope=${enc(o.scope)}"><span class="badge ${o.status === 'paused' ? 'b-needs-me' : 'b-live'}">${o.status === 'paused' ? 'Paused' : 'running'}</span><span class="txt one"><b>${esc(o.title)}</b> <span class="meta mono">${esc(homeDir(o.dir))}</span></span><span class="meta">Show it ›</span></a>`).join('')}</div></section>` : ''}
-  <section>${status}
+  <section class="queue-status">${status}
     ${more('q-rules', 'How the queue keeps it safe', `<div class="card pad md"><ul>
       <li><b>One at a time, in this order.</b> Each item runs in a new session in the repo folder, on top of the finished work of the items before it.</li>
       <li><b>Tickets wait for their tickets.</b> A ticket that is blocked only by other tickets of this queue is in the line after them and starts when they are done. If one of them stops, the tickets that wait for it do not start.</li>
@@ -1445,9 +1439,9 @@ function queueView(q) {
       <li><b>Blocked is skipped.</b> If the agent finds the task needs something that is not built, it writes <code>blocked:</code> and the queue goes on. The task waits for you.</li>
       <li><b>Any other stop pauses the queue.</b> It never stops or deletes a session.</li>
       <li><b>No git, no chain.</b> Without git a run does one item only.</li>
-      <li><b>Model and effort per item</b> (the box on each row). A <code>model:</code> or <code>effort:</code> sub-line under the task (in a ticket: <code>**Model:**</code>, <code>**Effort:**</code>) wins. Otherwise a cheap model reads the task once and picks. Hover the box to see why.</li></ul></div>`)}</section>
+      <li><b>Provider per item.</b> Use <code>**Provider:** codex</code> in a ticket to queue it with Codex. The default is Claude. Check the provider, model and effort on each row before starting. Manual items stay outside the run.</li></ul></div>`)}</section>
   <section>${head('In this order', inRun.length)}<div class="card">${inRun.map((i, n) => row(i, n + 1)).join('') || '<p class="empty">No item is ready.</p>'}</div></section>
-  ${manual.length ? `<section>${head('Ready to start manually', manual.length)}<div class="card">${manual.map((i) => `<a class="row" href="#/f/${enc(i.featureKey)}?tab=work&ticket=${enc(i.doc)}"><b class="txt one">${esc(i.label)}</b>${runBadge(i.run)}<span class="meta">Open ticket ›</span></a>`).join('')}</div></section>` : ''}
+  ${manual.length ? `<section>${head('Ready to start manually', manual.length)}<div class="card">${manual.map((i) => `<a class="row queue-item" href="#/f/${enc(i.featureKey)}?tab=work&ticket=${enc(i.doc)}"><b class="txt one">${esc(i.label)}</b>${runBadge(i.run)}<span class="meta">Open ticket ›</span></a>`).join('')}</div></section>` : ''}
   ${notReady.length ? `<section>${more('qw-' + q.scope, `Not ready ${count(notReady.length)}`, `<div class="card">${notReady.map((i) => row(i, '–')).join('')}</div>`)}</section>` : ''}
   ${run.log.length ? `<section>${head('Log', '')}<div class="card">${run.log.map((l) => `<div class="row"><span class="meta num">${when(l.ts)} ${clock(l.ts)}</span><span class="txt">${esc(l.text)}</span>${l.sessionId ? `<a class="btn small" href="#/s/${l.sessionId}">Session ›</a>` : ''}</div>`).join('')}</div></section>` : ''}`;
 }
