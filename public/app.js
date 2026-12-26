@@ -1,3 +1,5 @@
+import { filterList } from './list-filter.js';
+import { createHealthCheck } from './health-check.js';
 import { pluginTasks } from './plugin-tasks.js';
 import { buildArgs, codexChoice, promptFor, startRun } from './provider.js';
 import { queuePlan, runLabel } from './queue-plan.js';
@@ -1697,30 +1699,8 @@ function applyFilter() {
   const q = (document.getElementById('filter')?.value || '').toLowerCase();
   const only = document.getElementById('only-unlinked')?.checked;
   const empties = document.getElementById('show-empty')?.checked;
-  for (const el of app.querySelectorAll('[data-text]')) {
-    const chip = current.chip !== 'all' && el.dataset[current.chip] === '0';
-    el.hidden = (q && !el.dataset.text.includes(q)) || (only && el.dataset.linked === '1') || (el.dataset.empty === '1' && !empties) || chip;
-  }
-  // Search temporarily opens matching Board groups. Preserve their state across
-  // refreshes and restore it when the search is cleared.
-  for (const [k, wasOpen] of searchOpened) {
-    const group = [...app.querySelectorAll('details[data-k]')].find((d) => d.dataset.k === k);
-    if (group) group.open = wasOpen;
-  }
-  if (!q || current.render !== boardViewPage) searchOpened.clear();
-  else for (const group of app.querySelectorAll('details[data-k]')) {
-    if (!group.querySelector('[data-text]:not([hidden])')) continue;
-    const k = group.dataset.k;
-    if (!searchOpened.has(k)) searchOpened.set(k, opened.has(k));
-    group.open = true;
-  }
-  const empty = document.getElementById('no-matches');
-  if (empty) empty.hidden = !app.querySelectorAll('[data-text]').length || !!app.querySelectorAll('[data-text]:not([hidden])').length;
-  // A group with no visible row is noise.
-  for (const w of app.querySelectorAll('[data-wrap]')) {
-    const rows = [...w.querySelectorAll('[data-text]')];
-    w.hidden = rows.length > 0 && rows.every((r) => r.hidden);
-  }
+  filterList(app, { q, only, empties, chip: current.chip, board: current.render === boardViewPage,
+    opened, searchOpened, empty: document.getElementById('no-matches') });
 }
 
 function paint(keepScroll) {
@@ -2743,13 +2723,12 @@ async function navigate() {
 window.addEventListener('hashchange', navigate);
 navigate();
 // ---- Claude usage limits -----------------------------------------------------
-// Rendering lives in usage-drawer.js: pure HTML from `usage`/`healthReport`/`healthRunning`,
+// Rendering lives in usage-drawer.js: pure HTML from `usage`/`health.report`/`health.running`,
 // which stay here as the page's own live state, next to the DOM writes and the fetches.
 
 let usage = null;
 let usageError = '', usageRefreshing = false;
-let healthReport = null;
-let healthRunning = false;
+const health = createHealthCheck(() => post('/api/health', {}), renderUsageDrawer);
 
 function showUsage() {
   const box = document.getElementById('usage');
@@ -2788,25 +2767,20 @@ async function loadUsage() {
   }
 }
 
-async function checkDependencies() {
-  if (healthRunning) return;
-  healthRunning = true;
+function checkDependencies() {
   document.getElementById('drawer-body').scrollTop = 0;
-  renderUsageDrawer();
-  try { healthReport = await post('/api/health', {}); }
-  catch { healthReport = { error: true }; }
-  finally { healthRunning = false; renderUsageDrawer(); }
+  return health.run();
 }
 
 function renderUsageDrawer() {
   if (drawer.hidden || document.getElementById('drawer-title').textContent !== 'Provider usage limits') return;
   const refreshing = usageRefreshing || usage?.refreshing || usage?.index?.refreshing;
   const check = document.getElementById('usage-health');
-  if (check) check.disabled = healthRunning;
+  if (check) check.disabled = health.running;
   const button = document.getElementById('usage-refresh');
   button.disabled = !!refreshing;
   button.textContent = refreshing ? 'Refreshing…' : 'Refresh';
-  document.getElementById('drawer-body').innerHTML = usageDrawerBodyHtml(usage, usageError, healthReport, healthRunning, { esc, clock });
+  document.getElementById('drawer-body').innerHTML = usageDrawerBodyHtml(usage, usageError, health.report, health.running, { esc, clock });
 }
 
 async function refreshUsagePanel() {
@@ -2819,7 +2793,7 @@ async function refreshUsagePanel() {
 }
 
 function usagePanel() {
-  healthReport = null;
+  health.clear();
   showDrawer('Provider usage limits', '<span>Account usage remaining</span><button type="button" class="btn small" id="usage-refresh">Refresh</button><button type="button" class="btn small" id="usage-health">Check dependencies</button>', '');
   document.getElementById('usage-health').addEventListener('click', checkDependencies);
   document.getElementById('usage-refresh').addEventListener('click', refreshUsagePanel);

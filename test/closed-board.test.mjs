@@ -1,3 +1,4 @@
+import { filterList } from '../public/list-filter.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,19 +11,14 @@ const context = {
   searchOpened: new Map(), current: {}, agentsPill: () => '', failedPill: () => '',
   stepLine: () => 'working', ago: () => '', app: {}, document: {},
 };
-function load(code) { return runInNewContext(code, context); }
-
 test('Board search opens matching groups and restores their previous state', () => {
   const row = { dataset: { text: 'quiet feature' }, hidden: false };
   const group = { dataset: { k: 'closed' }, open: false, querySelector: () => row.hidden ? null : row };
   let query = 'quiet';
-  context.current = {};
-  load('function boardViewPage() {}');
-  context.current.render = load('boardViewPage');
-  context.document.getElementById = () => ({ value: query });
-  context.app.querySelectorAll = (selector) => selector === '[data-text]' ? [row]
-    : selector === 'details[data-k]' ? [group] : [];
-  const filter = load('(' + section('function applyFilter()', '\nfunction paint(') + ')');
+  const app = { querySelectorAll: selector => selector === '[data-text]' ? [row]
+    : selector === 'details[data-k]' ? [group] : [] };
+  const opened = new Set(), searchOpened = new Map();
+  const filter = () => filterList(app, { q: query, board: true, chip: 'all', opened, searchOpened });
   filter();
   assert.equal(group.open, true);
   query = 'other';
@@ -31,7 +27,7 @@ test('Board search opens matching groups and restores their previous state', () 
   query = '';
   filter();
   assert.equal(group.open, false);
-  context.opened.add('closed');
+  opened.add('closed');
   group.open = true;
   query = 'quiet';
   filter();

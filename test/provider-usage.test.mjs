@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import vm from 'node:vm';
+import { createHealthCheck } from '../public/health-check.js';
 import { parseCodexRateLimits, readCodexRateLimits, observedSessionStats, createLocalUsageCache } from '../src/codex-usage.mjs';
 import { limitSpent, parseUsageText, readStatusFiles, usageView } from '../src/usage.mjs';
 
@@ -154,32 +154,21 @@ test('local cache coalesces requests, throttles refreshes and reuses unchanged l
   assert.equal(cache.view().refreshing, false);
 });
 
-// The drawer's HTML (meters, provider details, the dependency report) is rendered by
-// public/usage-drawer.js and is covered directly there (test/usage-drawer.test.mjs) by import,
-// not by slicing app.js. What's left here is the page's own orchestration around that module:
-// `checkDependencies` runs at most once at a time and keeps a failure's message private.
-test('checkDependencies runs once at a time, hides its error, and keeps the latest report', async () => {
-  const app = await fs.readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const section = app.slice(app.indexOf('let healthReport ='), app.indexOf('function renderUsageDrawer()'));
+test('dependency checks share one request, hide errors and allow retry', async () => {
   let calls = 0;
-  const ctx = vm.createContext({
-    document: { getElementById: () => ({}) }, renderUsageDrawer() {},
-    post: async (url) => {
-      assert.equal(url, '/api/health');
-      if (++calls === 1) throw Error('private');
-      return { at: Date.now(), checks: [{ name: 'Codex', status: 'warn', message: '<bad>', fix: 'Retry' }] };
-    },
-  });
-  // `var`, not `let`: only a `var` at the top of a vm script becomes a property of the context,
-  // so the test can read the state `checkDependencies` sets, same as the real page would.
-  vm.runInContext(section.replace('let healthReport', 'var healthReport').replace('let healthRunning', 'var healthRunning'), ctx);
-  assert.equal(ctx.healthReport, null);
-  await Promise.all([ctx.checkDependencies(), ctx.checkDependencies()]);
-  assert.equal(calls, 1); // the second call is dropped while the first still runs
-  assert.equal(ctx.healthReport.error, true);
-  assert.equal(ctx.healthRunning, false);
-  await ctx.checkDependencies();
+  const states = [];
+  const health = createHealthCheck(async () => {
+    if (++calls === 1) throw Error('private');
+    return { checks: [{ name: 'Codex', status: 'warn' }] };
+  }, () => states.push(health.running));
+  assert.equal(health.report, null);
+  await Promise.all([health.run(), health.run()]);
+  assert.equal(calls, 1);
+  assert.deepEqual(health.report, { error: true });
+  await health.run();
   assert.equal(calls, 2);
-  assert.equal(ctx.healthReport.checks[0].name, 'Codex');
-  assert.equal(ctx.healthReport.checks[0].status, 'warn');
+  assert.deepEqual(health.report.checks, [{ name: 'Codex', status: 'warn' }]);
+  assert.deepEqual(states, [true, false, true, false]);
+  health.clear();
+  assert.equal(health.report, null);
 });
