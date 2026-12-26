@@ -1321,7 +1321,7 @@ function queueView(q) {
   const cur = run.current;
   let status;
   if (run.status === 'running') {
-    status = `<div class="card pad blue"><div class="bar"><span class="badge b-live">running</span><b>${esc(run.title)}</b><span class="meta mono">${esc(homeDir(run.dir))}</span><span class="meta">${q.plan ? planLine(q.plan) : `${plural(run.left, 'item')} left to do`}</span><span class="spacer"></span>
+    status = `<div class="card pad blue"><div class="bar">${run.canReply ? '<span class="badge b-needs-me">Waiting for your answer</span>' : '<span class="badge b-live">running</span>'}<b>${esc(run.title)}</b><span class="meta mono">${esc(homeDir(run.dir))}</span><span class="meta">${q.plan ? planLine(q.plan) : `${plural(run.left, 'item')} left to do`}</span><span class="spacer"></span>
         <button type="button" class="btn" data-queue="stop">Stop the queue</button></div>
       ${run.waiting ? `<p style="margin-top:10px">${esc(run.waiting)}</p><div class="bar"><button type="button" class="btn small" data-queue="force">Ignore it for this run</button><span class="meta">Use this only when you know that session will not change files in this folder, for example a chat that is only watching. Other sessions still make the queue wait.</span></div>` : ''}
       ${cur ? `<p class="big" style="margin-top:10px">Now: ${esc(plain(cur.label))}</p><p>${runBadge(cur.run, cur.sessionId)}</p><div class="bar">${run.canReply ? `<button type="button" class="btn small primary" data-answer="${esc(cur.sessionId)}">Answer the agent ›</button>` : ''}<a class="btn small" href="#/s/${esc(cur.sessionId)}">Open its session ›</a>${herdrButton(cur.sessionId)}${isClaude(cur.sessionId) ? `<span class="meta">or in a terminal: <code>claude attach ${esc(cur.sessionId)}</code></span>` : ''}</div>` : '<p>Starting the next item…</p>'}
@@ -1363,7 +1363,7 @@ function queueView(q) {
   <section>${head('In this order', inRun.length)}<div class="card">${inRun.map((i, n) => row(i, n + 1)).join('') || '<p class="empty">No item is ready.</p>'}</div></section>
   ${manual.length ? `<section>${head('Ready to start manually', manual.length)}<div class="card">${manual.map((i) => `<a class="row queue-item" href="#/f/${enc(i.featureKey)}?tab=work&ticket=${enc(i.doc)}"><b class="txt one">${esc(i.label)}</b>${runBadge(i.run)}<span class="meta">Open ticket ›</span></a>`).join('')}</div></section>` : ''}
   ${notReady.length ? `<section>${more('qw-' + q.scope, `Not ready ${count(notReady.length)}`, `<div class="card">${notReady.map((i) => row(i, '–')).join('')}</div>`)}</section>` : ''}
-  ${run.log.length ? `<section>${head('Log', '')}<div class="card">${run.log.map((l) => `<div class="row"><span class="meta num">${when(l.ts)} ${clock(l.ts)}</span><span class="txt">${esc(l.text)}</span>${l.sessionId ? `<a class="btn small" href="#/s/${l.sessionId}">Session ›</a>` : ''}</div>`).join('')}</div></section>` : ''}`;
+  ${run.log.length ? `<section>${head('Log', '')}<div class="card">${run.log.map((l) => `<div class="row"><span class="meta num">${dayKey(l.ts) === dayKey(Date.now()) ? '' : dayShort(l.ts) + ' '}${clock(l.ts)}</span><span class="txt">${esc(l.text)}</span>${l.sessionId ? `<a class="btn small" href="#/s/${l.sessionId}">Session ›</a>` : ''}</div>`).join('')}</div></section>` : ''}`;
 }
 
 // ---- workflow rules (read-only) ---------------------------------------------
