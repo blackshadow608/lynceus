@@ -70,3 +70,12 @@ The [integrity matrix](board-integrity.md) covers request conflicts, simultaneou
 Use an open feature with completed tasks and a long failed validation message. Select **Failed checks** and search for the project. Confirm the row shows the blocker alongside progress. Open the feature at 320, 360, 768 and 1280 pixels. Read the full reason without hover. The current stage should be visible before horizontal scrolling. Open **More** with Enter, dismiss with Escape and check that focus returns to its summary. Verify that planning remains available alongside review and that selecting Set stage dismisses the menu before the panel opens. Repeat in light and dark themes.
 
 Open failures appear above recent and quiet work. Combine a status filter with a search that matches nothing. Clear filters should restore all rows and return focus to search. Check that long setup paths wrap inside their card.
+
+## Repository stage controls
+
+Use scratch features with the seven built-in stages and a custom sequence that allows one extra jump. Include an unconfigured repository named `default` and check a cold profile. At 320, 390 and 800 CSS pixels in both themes, compare the strip, **More → Set stage** and **Move to … ›** with `stages` from the feature response.
+
+- Tab through every enabled control. Check that the strip scrolls in one line and focus stays visible. Open **More** with Enter and dismiss with Escape. Focus returns to its summary. Open **Set stage** by keyboard and verify the current stage cannot be set again.
+- Compare each disabled destination’s title with `why`. A disabled click sends no request. Try a forward move, a back move and the extra jump, then reload and check the home note. Profile and reserved-name notices alone must leave valid moves available.
+- Break several workflow rules. Check for one amber box above the strip listing all errors. No stage can be selected. Clear a pin with **Compute it ›** and confirm the errors and refusals remain.
+- Give another feature a pin its workflow no longer recognizes. Check the computed stage, **Stage set by hand** and the missing name. Use **Compute it ›** and verify normal moves return after reload. Check the console and page width throughout.
