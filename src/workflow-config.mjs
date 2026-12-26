@@ -1,0 +1,125 @@
+// The workflow contract: the closed vocabulary a stage's `done` may name,
+// the stage key table, and the two checks every caller shares — whether a
+// workflow is well formed, and whether one stage may move to another.
+// `src/vault.mjs` reads `FACTS` for its own `RULES` prose instead of holding
+// a second copy. Docs: `docs/stages.md`.
+
+// The prose `stagesOf` in `src/vault.mjs` shows for each named fact.
+export const FACTS = {
+  planted: 'the home note lists a worktree under ## Worktrees, or the repo has no git folder, or the feature is monitored or closed, or it already has tickets, tasks, a spec or a plan file',
+  hasPlan: 'a plan or spec file exists; for a feature also an **Approach:** line or a decision in the home note',
+  hasTickets: 'tickets or tasks exist',
+  allTicketsDone: 'every ticket and task is done',
+  reviewed: 'every ticket and task is done and the last review round has no open comment; a repo with a remote also needs a **PR:** line and an approved PR',
+  delivered: 'the feature branch is in the branch of the main checkout; a repo with a remote: the PR is merged',
+  monitored: 'the home note has a **Monitored:** line with a date and ok',
+  closed: 'the home note has a **Closed:** line',
+  end: 'this is the last stage',
+};
+
+// `file:<glob>[|<glob>…]` and `checks:<glob>[|<glob>…]` are also facts, with
+// their globs taking the place of fixed prose: a `file:` fact holds when a
+// doc of the feature matches one of its globs, a `checks:` fact holds when
+// every checkbox of such a doc is ticked. A glob list with an empty entry
+// (including none at all) is outside the vocabulary.
+const GLOB_FACT_RE = /^(file|checks):(.*)$/;
+
+function globsOf(fact) {
+  const m = typeof fact === 'string' ? GLOB_FACT_RE.exec(fact) : null;
+  if (!m) return null;
+  const parts = m[2].split('|');
+  return parts.length > 0 && parts.every(Boolean) ? parts : null;
+}
+
+// Whether `fact` is in the published vocabulary: a key of `FACTS`, or a
+// `file:`/`checks:` fact with at least one non-empty glob.
+export function isFact(fact) {
+  return typeof fact === 'string' && (Object.hasOwn(FACTS, fact) || globsOf(fact) !== null);
+}
+
+// The one-sentence prose of a fact, or null when it is outside the vocabulary.
+export function factProse(fact) {
+  if (Object.hasOwn(FACTS, fact)) return FACTS[fact];
+  const globs = globsOf(fact);
+  if (!globs) return null;
+  return fact.startsWith('checks:') ? `every check in ${globs.join(' or ')} is ticked` : `a file exists: ${globs.join(' or ')}`;
+}
+
+// The keys a stage of the spec may hold (table of `docs/stages.md`). Any
+// other key makes the workflow invalid: a typo is an error, never silence.
+export const STAGE_KEYS = ['id', 'label', 'done', 'aliases', 'auto', 'final', 'next', 'start', 'startLabel', 'tab', 'view'];
+
+const ID_RE = /^[a-z][a-z0-9_-]*$/;
+
+// Names a stage in an error sentence: by its id when it has a usable one, else by its position (1-based).
+function nameOf(stage, i) {
+  return stage && typeof stage.id === 'string' && stage.id ? `stage "${stage.id}"` : `stage ${i + 1}`;
+}
+
+// Validates a workflow (a plain list of stage objects, the shape of `stages`
+// in `workflow.json`). Returns `{ stages, errors }`: `errors` is a list of
+// plain sentences, each naming the stage id or its position; `stages` is the
+// list itself when it is valid, else `[]`. `pr` is the repo's own
+// `[review] pr` setting: a workflow for such a repo must also bind a stage
+// to `reviewed`.
+export function validateWorkflow(def, { pr = false } = {}) {
+  const errors = [];
+  if (!Array.isArray(def) || def.length === 0) return { stages: [], errors: ['the workflow has no stages'] };
+
+  const seenIds = new Set();
+  const ids = new Set();
+  def.forEach((stage) => { if (stage && typeof stage === 'object' && typeof stage.id === 'string' && stage.id) ids.add(stage.id); });
+
+  def.forEach((stage, i) => {
+    if (!stage || typeof stage !== 'object' || Array.isArray(stage)) { errors.push(`stage ${i + 1} is not an object`); return; }
+    const n = nameOf(stage, i);
+    if (typeof stage.id !== 'string' || !stage.id) errors.push(`${n} has no id`);
+    else if (!ID_RE.test(stage.id)) errors.push(`${n} has an id that is not lowercase letters, digits, "-" or "_" starting with a letter`);
+    else if (seenIds.has(stage.id)) errors.push(`${n} has an id used by another stage`);
+    if (typeof stage.id === 'string') seenIds.add(stage.id);
+
+    if (typeof stage.label !== 'string' || !stage.label) errors.push(`${n} has no label`);
+    else if (stage.label.length > 24) errors.push(`${n} has a label longer than 24 characters`);
+
+    if (!isFact(stage.done)) errors.push(`${n} has a "done" fact outside the vocabulary`);
+
+    if ('next' in stage) {
+      if (!Array.isArray(stage.next)) errors.push(`${n} has a "next" that is not a list`);
+      else for (const to of stage.next) {
+        if (to === stage.id) errors.push(`${n} has "next" naming itself`);
+        else if (!ids.has(to)) errors.push(`${n} has "next" naming an id this workflow does not have`);
+      }
+    }
+
+    for (const key of Object.keys(stage)) {
+      if (!STAGE_KEYS.includes(key)) errors.push(`${n} has a key "${key}" the contract does not name`);
+    }
+  });
+
+  const finals = def.map((s, i) => (s && typeof s === 'object' && s.final ? i : -1)).filter((i) => i >= 0);
+  if (finals.length === 0) errors.push('no stage is marked final');
+  else if (finals.length > 1) errors.push('more than one stage is marked final');
+  else if (finals[0] !== def.length - 1) errors.push('the final stage is not the last entry');
+  else if (def[finals[0]].done !== 'closed') errors.push('the final stage is not bound to the fact "closed"');
+
+  if (!def.some((s) => s && typeof s === 'object' && s.done === 'delivered')) errors.push('no stage is bound to the fact "delivered"');
+  if (pr && !def.some((s) => s && typeof s === 'object' && s.done === 'reviewed')) {
+    errors.push('no stage is bound to the fact "reviewed", required because this repo reviews by pull request');
+  }
+
+  return { stages: errors.length ? [] : def, errors };
+}
+
+// Whether a stage `from` may move to a stage `to`, both named by id, in a
+// validated `stages` list: the stage after it, back to any earlier stage, or
+// an id of its own `next`. An unknown `from` or `to` is refused by name.
+export function canMove(stages, from, to) {
+  if (!Array.isArray(stages)) return { ok: false, why: 'the workflow has no stages' };
+  const i = stages.findIndex((s) => s && s.id === from);
+  if (i < 0) return { ok: false, why: `"${from}" is not a stage of this workflow` };
+  const j = stages.findIndex((s) => s && s.id === to);
+  if (j < 0) return { ok: false, why: `"${to}" is not a stage of this workflow` };
+  if (j < i || j === i + 1) return { ok: true };
+  if (Array.isArray(stages[i].next) && stages[i].next.includes(to)) return { ok: true };
+  return { ok: false, why: `"${from}" may not move to "${to}"` };
+}

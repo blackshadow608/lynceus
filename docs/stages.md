@@ -2,6 +2,17 @@
 
 The stage rules of a feature, from Plant to Done, and their steps and cost. Describes `workflow.json` `stages`, `src/vault.mjs` (`stagesOf`), `src/stagegit.mjs`, `src/model.mjs`, `src/worktree.mjs`.
 
+## The workflow contract
+
+`src/workflow-config.mjs` holds the contract every workflow (today only the one of `workflow.json`; a repository's own workflow is ticket 02 and after) must meet, so stages and transitions can one day differ per repository with one shared answer to "is this valid" and "may this move happen".
+
+- **`FACTS`:** the closed, published vocabulary a stage's `done` may name — `planted`, `hasPlan`, `hasTickets`, `allTicketsDone`, `reviewed`, `delivered`, `monitored`, `closed`, `end` — each with the one-sentence prose that explains it. `file:<glob>[|<glob>…]` and `checks:<glob>[|<glob>…]` are facts too, outside this fixed table: a `file:` fact holds when a doc of the feature matches one of its globs, a `checks:` fact holds when every checkbox of such a doc is ticked. `isFact(fact)` answers whether a string is in the vocabulary (a `file:`/`checks:` fact with an empty glob, or none, is not); `factProse(fact)` gives its one-sentence prose, built from the globs for those two.
+- **`STAGE_KEYS`:** the keys a stage object may hold — `id`, `label`, `done`, `aliases`, `auto`, `final`, `next`, `start`, `startLabel`, `tab`, `view` (the table above). Any other key makes the workflow invalid.
+- **`validateWorkflow(def, { pr })`:** `def` is a plain list of stage objects, the shape of `stages` in `workflow.json`. Returns `{ stages, errors }`: `errors` is a list of plain sentences, each naming the stage id (or its position when it has none usable) or the workflow as a whole; `stages` is `def` itself when every check passes, else `[]`. Invalid when: the list is empty or not a list; a stage is not an object; `id` is missing, not `[a-z][a-z0-9_-]*`, or used twice; `label` is missing or longer than 24 characters; `done` is missing or outside `FACTS`; a `next` entry is not an id of the list, or is the stage itself; `final` is missing, on more than one stage, or not on the last entry; the final stage's `done` is not `closed`; no stage is bound to `delivered`; no stage is bound to `reviewed` while `pr` is true (the repo's `[review] pr`); or a stage holds a key `STAGE_KEYS` does not name. `stages` of `workflow.json` validates with `pr` both true and false.
+- **`canMove(stages, from, to)`:** the one shared transition check, on an already-validated `stages` list. Returns `{ ok: true }` or `{ ok: false, why }`. The default path: a stage may move to the stage right after it, or back to any earlier stage. A stage's own `next` list adds ids it may also reach. An unknown `from` or `to` is refused by name.
+
+`src/vault.mjs` reads `FACTS` for its own `RULES` prose (ticket 03) instead of holding a second copy; nothing else is wired to this module yet. `test/workflow-config.test.mjs` covers it, offline.
+
 ## Stages
 
 Whether a step button of the feature page shows, and what its start form holds (folder, prompt, item, claim, model, effort), comes from the step list (`stepsOf` in `src/steps.mjs`, the `steps` of `GET /api/feature`; `docs/mcp.md`). The `…Of` functions below compute each step; the page only draws it.
