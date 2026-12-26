@@ -865,22 +865,41 @@ for (const [hold, forbidden] of [['model/list', 'account/read'], ['account/read'
   });
 }
 
+async function trustPython() {
+  const { PYTHON_CANDIDATES } = await import('../src/profile.mjs');
+  for (const name of PYTHON_CANDIDATES) {
+    try {
+      const file = execFileSync(name, ['-I', '-S', '-c', 'import tomllib, sys; print(sys.executable)'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+      return file.trim();
+    } catch { /* try the next installed interpreter */ }
+  }
+  assert.fail('Codex trust tests need Python with tomllib');
+}
+
+test('the only eligible Python gets the remaining trust budget on both routes', async () => {
+  const { dir, invocations } = localCodex('python-only');
+  const shims = path.join(root, 'only-python');
+  fs.mkdirSync(shims);
+  fs.symlinkSync(process.execPath, path.join(shims, 'node'));
+  fs.writeFileSync(path.join(shims, 'python3.13'), `#!/bin/sh
+/bin/sleep 0.62
+exec "${await trustPython()}" "$@"
+`, { mode: 0o755 });
+  trustCodex(codexHomeDir, dir, 'untrusted');
+  const s = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli', PATH: shims,
+    LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles') });
+  await refusedCodex(s, dir);
+  assert.deepEqual(invocations(), []);
+});
+
 test('automatic Codex trust skips a failing Python shim on both routes', async () => {
   const { dir, invocations } = localCodex('python-fallback');
   const shims = path.join(root, 'python-shims');
   fs.mkdirSync(shims);
   const failed = path.join(shims, 'python3.14');
   fs.writeFileSync(failed, '#!/bin/sh\necho "$1 $2" >> "$0.log"\nexit 1\n', { mode: 0o755 });
-  const { PYTHON_CANDIDATES } = await import('../src/profile.mjs');
-  for (const name of PYTHON_CANDIDATES) {
-    try {
-      const file = execFileSync(name, ['-I', '-S', '-c', 'import tomllib, sys; print(sys.executable)'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
-      fs.symlinkSync(file.trim(), path.join(shims, 'python3.13'));
-      break;
-    } catch { /* try the next installed interpreter */ }
-  }
-  assert.ok(fs.existsSync(path.join(shims, 'python3.13')));
+  fs.symlinkSync(await trustPython(), path.join(shims, 'python3.13'));
   trustCodex(codexHomeDir, dir, 'untrusted');
   const env = { LYNCEUS_CODEX: './fixture-cli', PATH: shims + ':' + process.env.PATH,
     LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles') };

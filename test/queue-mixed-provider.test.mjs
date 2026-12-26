@@ -104,6 +104,36 @@ test('a writer arriving during Codex thread setup prevents turn dispatch', (t) =
   assert.deepEqual(fs.readdirSync(env.LYNCEUS_CODEX_SESSIONS), []);
 });
 
+test('a writer arriving during the final Codex trust read keeps the queue waiting without a turn', (t) => {
+  const { root, vault, app, env } = scratch('trust-writer');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(vault, 'Plans/app/trust-writer/issues/01.md');
+  const ready = ticket(1, 'First', '**Status:** ready\n**Provider:** codex');
+  fs.writeFileSync(file, ready);
+  const trace = path.join(root, 'requests');
+  const python = path.join(root, 'trust-reader');
+  // Use the protocol trace to introduce the writer inside the post-thread read, without a timer.
+  fs.writeFileSync(path.join(env.CODEX_HOME, 'config.toml'), `[projects."${app}"]\ntrust_level = "trusted"\n`);
+  fs.writeFileSync(env.LYNCEUS_CONFIG_LOCAL, JSON.stringify({ profile: { python } }));
+  fs.writeFileSync(python, `#!/bin/sh
+if [ -f "$STUB_CODEX_TRACE" ] && grep -qx thread/start "$STUB_CODEX_TRACE"; then
+  "$LYNCEUS_CLAUDE" stub-session --name "trust writer" --cwd "$5" >/dev/null
+fi
+echo trusted
+`, { mode: 0o700 });
+  const run = action(env, 'app/trust-writer', 'start', { wait: true,
+    extraEnv: { STUB_CODEX_TRACE: trace, STUB_CODEX_MODE: 'fail-start' } });
+  const methods = fs.readFileSync(trace, 'utf8').split('\n');
+  assert.ok(methods.includes('thread/start'));
+  assert.ok(!methods.includes('turn/start'));
+  assert.equal(run.status, 'running', run.reason);
+  assert.match(run.waiting, /another session.*trust writer/);
+  assert.equal(run.left, 1);
+  assert.equal(run.current, null);
+  assert.equal(fs.readFileSync(file, 'utf8'), ready);
+  assert.deepEqual(fs.readdirSync(env.LYNCEUS_CODEX_SESSIONS), []);
+});
+
 test('a provider start failure pauses the queue instead of continuing or starting a second session', (t) => {
   const { root, vault, env } = scratch('codex-fail');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

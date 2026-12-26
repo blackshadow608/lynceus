@@ -27,7 +27,7 @@ import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
-import { folderTrust, launchExecutable, launchFolder, preflightFor } from './preflight.mjs';
+import { codexTrustRevision, folderTrust, launchExecutable, launchFolder, preflightFor } from './preflight.mjs';
 
 const ACTIVE_MS = 120_000;
 const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
@@ -710,9 +710,20 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     const { checks } = await preflightFor({ provider, dir, target, executable });
     requireReady(checks.find(c => c.status === 'fail'));
   }
-  const validateDispatch = async () => {
-    if (executable) requireReady(await folderTrust(provider, dir, target));
-    // The trust reader can itself yield. Keep the synchronous guards last.
+  const checkTrust = async () => requireReady(await folderTrust(provider, dir, target));
+  const validateDispatch = async (threadId) => {
+    // A writer can arrive during the trust read. If trust changes during the
+    // writer refresh, repeat the pair once so neither check uses stale data.
+    if (threadId && callbacks.checkWriters) {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const revision = codexTrustRevision();
+        await checkTrust();
+        await callbacks.checkWriters(threadId);
+        if (revision === codexTrustRevision()) break;
+        if (attempt === 2) throw new Error('Codex folder trust keeps changing. Check config.toml and try again.');
+      }
+    } else if (executable) await checkTrust();
+    // Keep the synchronous guards last.
     validateLaunch();
   };
   if (String(prompt || '').includes(READING_REF)) { await profileNow(dir); prompt = String(prompt).split(READING_REF).join(profileRef(dir)); }

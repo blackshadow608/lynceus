@@ -27,7 +27,7 @@ Header percentages show remaining capacity. Click a provider to inspect window r
 ## How it talks to Codex
 
 - `startCodex` in `src/codex-runtime.mjs` runs `<codexBin> app-server --listen stdio://` in the project folder, one process per started turn, JSON lines on stdio (`connect`). Calls: `initialize`, `account/read`, `thread/start`, `turn/start`; each call has a 30 s time limit.
-- After `account/read` the server checks trust before `thread/start`. After thread setup and any queue writer check, it repeats the check before sending `turn/start`. A refusal closes the connection without sending the prompt. After restoring trust you can retry the same item.
+- After `account/read` the server checks trust before `thread/start`. After thread setup it reads trust again. For a queued turn it then refreshes the writer list, excluding the new thread, before the final launch checks and `turn/start`. A refusal closes the connection without sending the prompt. After restoring trust you can retry the same item.
 - No login (`requiresOpenaiAuth` and no account): "Sign in with codex login before starting a Codex session."
 - The project folder must be an absolute path and the prompt not empty.
 - **Only the process that started the turn is listened to.** Another app-server may read the same rollout and report an active turn as interrupted; its events do not count. When the connection closes before the turn ended, the session is `lost` (agent state `unknown`).

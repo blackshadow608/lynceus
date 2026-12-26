@@ -138,13 +138,12 @@ async function startCodexTurn({ key, item, dir, executable, text, model, effort,
       onThread: async (thread) => {
         // Thread setup awaits the provider. Recheck just before it dispatches the turn.
         // Check before addRun marks this ticket in progress in the queue's own view.
-        if (callbacks.checkWriters) await callbacks.checkWriters(thread.id);
-        await validateDispatch();
+        await validateDispatch(thread.id);
         addRun({ sessionId: thread.id, featureKey: key, item, prompt: text, cwd: dir, model, effort });
         savedId = thread.id;
         if (callbacks.onThread) {
           await callbacks.onThread(thread);
-          await validateDispatch();
+          await validateDispatch(thread.id);
         }
       },
       onTurn: async (turn) => {

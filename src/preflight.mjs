@@ -57,6 +57,15 @@ async function signInRow(label, file, cliOk, timeout) {
 // The home Codex itself reads for its config, resolved the same way `src/config.mjs:54` resolves it for
 // everything else (`config` exposes no `codexHome` of its own): `CODEX_HOME`, else `~/.codex`.
 const codexHome = () => expand(process.env.CODEX_HOME || '~/.codex');
+const codexConfig = () => path.resolve(codexHome(), 'config.toml');
+
+// A queued turn can spend time refreshing writers after reading this file.
+export function codexTrustRevision() {
+  try {
+    const stat = fs.statSync(codexConfig(), { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.ctimeNs}`;
+  } catch { return null; }
+}
 
 const real = (dir) => {
   try { return fs.realpathSync.native(dir); } catch { return null; }
@@ -111,18 +120,21 @@ const unreadableTrust = () => warn('Codex folder trust', 'Could not read Codex f
 async function codexTrustRow(dirs, target) {
   const name = 'Codex folder trust';
   const fix = 'Run `codex` in this folder once and trust it.';
-  const file = path.resolve(codexHome(), 'config.toml');
+  const file = codexConfig();
   if (!fs.existsSync(file)) return warn(name, 'No trust record for this folder.', fix);
   const candidates = config.profile.python ? [config.profile.python] : PYTHON_CANDIDATES;
+  const eligible = candidate => resolveExecutable(candidate, target, { allowLocal: false });
   const deadline = performance.now() + 1000;
   const args = ['-I', '-S', path.join(import.meta.dirname, 'codex-trust.py'), file, ...dirs];
   for (const [i, candidate] of candidates.entries()) {
-    const python = resolveExecutable(candidate, target, { allowLocal: false });
+    const python = eligible(candidate);
     if (!python) continue;
-    // Reserve time for another interpreter if a shim hangs or lacks tomllib.
+    // Reserve time only for a usable path. Resolve it again before invoking it
+    // since an earlier shim may have run in the meantime.
+    const hasFallback = candidates.slice(i + 1).some(eligible);
     const remaining = Math.floor(deadline - performance.now());
     if (remaining <= 0) break;
-    const timeout = i + 1 < candidates.length ? Math.ceil(remaining / 2) : remaining;
+    const timeout = hasFallback ? Math.ceil(remaining / 2) : remaining;
     const r = await command(python.file, args, timeout);
     if (r.code !== 0) continue;
     switch (r.out.trim()) {
