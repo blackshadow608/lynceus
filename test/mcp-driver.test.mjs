@@ -67,6 +67,28 @@ const next = async (key) => {
   return { text, lines, tool: m?.[1], args: m && JSON.parse(m[2]) };
 };
 const stubSessions = () => (fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : []);
+
+function assertBuildHandoff(seen, log, sessions, tree) {
+  // wait can sample the gap after finish clears current and before startNext has a session.
+  // A launch alone need not wake the next wait, so require the two queue changes in order.
+  const changes = seen.flatMap((reply) => reply.split('\n')).filter((line) => line.startsWith('- The queue app/drive-me '));
+  assert.equal(changes.length, 2, seen.join('\n---\n'));
+  assert.match(changes[0], /^- The queue app\/drive-me ended the item "01 Ticket 01"(?: and started "02 Ticket 02")?; 1 left\.$/);
+  assert.match(changes[1], /^- The queue app\/drive-me ended: Queue finished: the number of items you asked for is done\.{1,2}$/);
+
+  // The stub appends actual launches. The queue logs newest first, with the short id
+  // returned by the stub, and writes Done only after the item's gate passes.
+  assert.deepEqual(sessions.map(({ name, cwd, worked }) => [name, cwd, worked]), [
+    ['01 Ticket 01', tree, true], ['02 Ticket 02', tree, true],
+  ]);
+  const [first, second] = sessions.map((s) => s.id.slice(0, 8));
+  assert.notEqual(first, second);
+  assert.deepEqual(log.toReversed().filter((e) => e.sessionId).map((e) => [e.text.split(' · ')[0], e.sessionId]), [
+    ['Started: 01 Ticket 01', first], ['Done: 01 Ticket 01', first],
+    ['Started: 02 Ticket 02', second], ['Done: 02 Ticket 02', second],
+  ]);
+}
+
 // The driver after a `do`: `next` must name `wait`; it waits and asks `next` again while `next` names `wait`. Returns the
 // `wait` answers and the first `next` that names another call. At most `max` waits.
 async function waitWhileNextSaysWait(key, max = 10) {
@@ -87,6 +109,8 @@ before(async () => {
     cwd: path.resolve(here, '..'),
     env: {
       ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects,
+      LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_PLUGIN_STAGING: path.join(root, 'staging'), LYNCEUS_PLUGIN_MANAGED: path.join(root, 'managed'),
+      CODEX_HOME: path.join(root, 'codex'), LYNCEUS_CODEX: path.join(here, 'stub-codex.mjs'),
       LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(root, 'codex-archived'),
       LYNCEUS_TODAY: '2026-12-10', LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: state, LYNCEUS_USAGE_DIR: path.join(root, 'usage'),
       LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'),
@@ -111,6 +135,35 @@ test('initialize and tools/list over POST /mcp: 23 tools', async () => {
   assert.equal(init.serverInfo.name, 'lynceus');
   const { tools } = (await call({ jsonrpc: '2.0', id: nextId++, method: 'tools/list' })).result;
   assert.equal(tools.length, 23, tools.map((t) => t.name).join(', '));
+});
+
+test('build handoff requires ordered launches and successful gates with either wait timing', () => {
+  const ended = '- The queue app/drive-me ended the item "01 Ticket 01"';
+  const finished = '- The queue app/drive-me ended: Queue finished: the number of items you asked for is done..';
+  const combined = [`${ended} and started "02 Ticket 02"; 1 left.`, finished];
+  const split = [`${ended}; 1 left.\nNow: stage Build and review; queue app/drive-me running; 0 agents working, 0 waiting.`, finished];
+  const sessions = [
+    { id: 'aaaaaaaa-1', name: '01 Ticket 01', cwd: 'tree', worked: true },
+    { id: 'bbbbbbbb-2', name: '02 Ticket 02', cwd: 'tree', worked: true },
+  ];
+  const log = [
+    { text: 'Done: 02 Ticket 02 · commits b..c', sessionId: 'bbbbbbbb' },
+    { text: 'Started: 02 Ticket 02 · from commit b', sessionId: 'bbbbbbbb' },
+    { text: 'Done: 01 Ticket 01 · commits a..b', sessionId: 'aaaaaaaa' },
+    { text: 'Started: 01 Ticket 01 · from commit a', sessionId: 'aaaaaaaa' },
+  ];
+  for (const seen of [combined, split]) {
+    assertBuildHandoff(seen, log, sessions, 'tree');
+    const reject = (events, launches = sessions) => assert.throws(() => assertBuildHandoff(seen, events, launches, 'tree'), assert.AssertionError);
+    reject(log, sessions.slice(0, 1));
+    reject(log, sessions.toReversed());
+    reject([{ ...log[0], sessionId: 'aaaaaaaa' }, ...log.slice(1)]);
+    reject([log[0], log[2], log[1], log[3]]); // Ticket 02 started before 01 passed.
+    for (let i = 0; i < log.length; i++) reject(log.toSpliced(i, 1));
+  }
+  for (const seen of [[finished], combined.toReversed(), [split[0], '- The queue app/drive-me ended: Queue stopped.']]) {
+    assert.throws(() => assertBuildHandoff(seen, log, sessions, 'tree'), assert.AssertionError);
+  }
 });
 
 test('a driver takes a feature from feature_new to "deliver is next" with next, do and wait only', async () => {
@@ -143,11 +196,14 @@ test('a driver takes a feature from feature_new to "deliver is next" with next, 
   // Build: the queue of the feature, every ready ticket.
   n = w.n;
   assert.deepEqual([n.tool, n.args], ['do', { key, step: 'build', count: 2 }], n.lines.join('\n'));
+  const beforeBuild = stubSessions().length;
   text = await ok('do', n.args);
   assert.match(text, /^Started the queue app\/drive-me .*\n(?:.*\n)*- first item: 01 Ticket 01/);
   w = await waitWhileNextSaysWait(key);
-  assert.match(w.seen.join('\n'), /The queue app\/drive-me ended the item "01 Ticket 01" and started "02 Ticket 02"/);
-  assert.match(w.seen.join('\n'), /- The queue app\/drive-me ended:/);
+  const { runs } = JSON.parse(fs.readFileSync(path.join(root, 'data', 'queue.json'), 'utf8'));
+  const run = runs.find((r) => r.scope === key);
+  assert.equal(run.status, 'idle');
+  assertBuildHandoff(w.seen, run.log, stubSessions().slice(beforeBuild), tree);
   for (const t of ['01-first', '02-second']) assert.match(read(`Plans/app/drive-me/issues/${t}.md`), /^\*\*Status:\*\* done$/m);
   assert.equal(git(tree, 'status', '--porcelain'), '');
   assert.equal(git(tree, 'rev-list', '--count', 'main..HEAD'), '2');
