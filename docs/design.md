@@ -17,6 +17,7 @@ The application uses local CSS and native controls. Load shared tokens and compo
 | `public/health-check.js` | Dependency report and single-flight request state | `createHealthCheck(request, repaint)` takes the transport and redraw callbacks. Only the drawer decides when to render. |
 | `public/queue-plan.js` | Ordered preview, manual and blocked groups, provider labels | `queuePlan(snapshot)` preserves server admission and order. `runLabel(run, sessionId)` prefers the running session's provider. |
 | `public/provider.js` | Per-provider start args, the model/approach pick and the run step | see `docs/sessions.md`, `docs/codex.md` |
+| `public/preflight-box.js` | The start form’s [readiness box](sessions.md#provider-readiness-before-a-session-starts) | `preflightBoxHtml(state, { esc })` takes `'loading'`, `'error'`, `null`, or the preflight answer with `provider`. `app.js` owns the request and Start button. |
 
 Each has a direct test importing it (`test/<name>.test.mjs`), so its behaviour is checked without slicing `app.js`'s source. A test that still needs a slice of `app.js` (something not pulled into its own module, such as `applyFilter` or `checkDependencies`) stays a slice: do not pass it fixtures that belong to an extracted module instead.
 

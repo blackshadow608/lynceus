@@ -7,6 +7,7 @@ import { matchNotes } from './notepick.js';
 import { launchPrompt, swapFolder } from './swapbase.js';
 import { boardView, newFeatureWarnings, newFeatureWorktreeLine } from './board.js';
 import { usageHeaderHtml, usageWarnHtml, usageDrawerBodyHtml } from './usage-drawer.js';
+import { preflightBoxHtml } from './preflight-box.js';
 const app = document.getElementById('app');
 const drawer = document.getElementById('drawer');
 // The route is the URL hash: a plain href="#app" would reroute to the Board. Focus main instead.
@@ -2160,6 +2161,7 @@ async function openBoardStart(row, btn) {
     const claim = taskContext.state === 'todo' && !research ? { file: taskContext.file, line: taskContext.line } : null;
     startForm({ key: out.key, title: out.title, startDirs: out.startDirs, runDefault: out.runDefault, home_: out.home_ },
       { kind: 'task', item: `${research ? 'Research: ' : ''}${i.label}`, claim, taskContext, run: i.run, prompt: i.prompt, estimateId: i.estimateId, estimateRevision: i.estimateRevision, estimate: i.estimate });
+    drawerOpener = btn; // Disabling the button while reading the task removed focus from it.
   } catch (e) { toast(e.message, true); }
   btn.disabled = false;
   btn.textContent = 'Start ›';
@@ -2224,7 +2226,7 @@ async function batchEstimate(btn) {
 
 // The start form itself. `f` needs key, title, startDirs, runDefault, home_; the feature page and the Tasks page both give them.
 // `note`: HTML shown above the buttons (the profile's warnings of the monitor step).
-function startForm(f, options, drafts = new Map(), selected = null) {
+function startForm(f, options, drafts = new Map(), selected = null, inherited = null) {
   const { kind, item, claim, taskContext, prompt, deliver, note = '', bases = null, rules = null, items = null } = options;
   const run = options.run;
   // An empty model or effort inherits the provider's settings (`startRun`: one rule with the server's step list).
@@ -2249,11 +2251,12 @@ function startForm(f, options, drafts = new Map(), selected = null) {
   // The model and effort lists: Claude's own, or the lists the executor's own entry names (empty = "your setting").
   const models = claude ? rd.models || [] : agent?.models || [];
   const efforts = claude ? rd.efforts || [] : agent?.efforts || [];
-  showDrawer(claude ? 'Start a session' : `Start a ${agent?.label || provider} session`, `<span>${esc(f.title)} · ${esc(item)}</span>`, `${claude ? usageWarn() : ''}<div class="form">
+  const readiness = codex || claude;
+  showDrawer(claude ? 'Start a session' : `Start a ${agent?.label || provider} session`, `<span>${esc(f.title)} · ${esc(item)}</span>`, `${claude ? usageWarn() : ''}${readiness ? '<div id="preflight-box" role="status"></div>' : ''}<div class="form start-form">
     ${agent && agents.length > 1 ? `<div><label class="label" for="start-provider">Agent for this session</label>
       <select id="start-provider">${agents.map((a) => `<option value="${esc(a.id)}"${a.id === provider ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select>
       <p class="meta">Switching keeps separate drafts for each agent.</p></div>` : ''}
-    <div><div class="label">Folder it runs in</div><select id="start-dir">${f.startDirs.map((p) => `<option value="${esc(p)}">${esc(homeShort(p, f.home_))}</option>`).join('')}</select></div>
+    <div><label class="label" for="start-dir">Folder it runs in</label><select id="start-dir">${f.startDirs.map((p) => `<option value="${esc(p)}">${esc(homeShort(p, f.home_))}</option>`).join('')}</select></div>
     <div><div class="label">Name</div><input type="text" id="start-name" value="${esc(`${f.title}: ${item}`.slice(0, 70))}" autocomplete="off"></div>
     <div class="bar"><div><div class="label">Model</div><select id="start-model">${opts(models, model)}</select></div>
       <div><div class="label">Effort</div><select id="start-effort">${opts(efforts, effort)}</select></div></div>
@@ -2284,22 +2287,48 @@ function startForm(f, options, drafts = new Map(), selected = null) {
       current.start.base = bases?.[draft.dir] || null;
       if (items?.[draft.dir]) current.start.item = items[draft.dir];
       if (field('merge') && !field('merge').disabled) field('merge').checked = draft.merge;
+    } else if (inherited) {
+      field('name').value = inherited.name;
+      field('dir').value = inherited.dir;
+      field('dir').dispatchEvent(new Event('change', { bubbles: true }));
     }
     chooser.onchange = () => {
       const next = chooser.value;
       drafts.set(provider, { ...Object.fromEntries(['dir', 'name', 'model', 'effort', 'prompt', 'extra'].map((id) => [id, field(id).value])), merge: field('merge')?.checked });
-      const dir = field('dir').value, name = field('name').value;
-      startForm(f, options, drafts, next);
-      if (!drafts.has(next)) {
-        field('name').value = name;
-        field('dir').value = dir;
-        field('dir').dispatchEvent(new Event('change', { bubbles: true }));
-      }
+      startForm(f, options, drafts, next, drafts.get(provider));
       field('provider').focus();
     };
   }
   if (codex) loadCodexChoices(f, options, opts);
-  else if (claude) loadSkills();
+  else if (claude) {
+    field('dir').addEventListener('change', loadSkills);
+    loadSkills();
+  }
+  if (readiness) watchPreflight(provider, field('dir'));
+}
+
+// Each form owns its requests. Even a quick A → B → A must discard the first A.
+function watchPreflight(provider, folder) {
+  const box = document.getElementById('preflight-box');
+  const launch = drawer.querySelector('[data-go=start]');
+  let latest = 0;
+  async function check() {
+    const request = ++latest, dir = folder.value;
+    box.innerHTML = preflightBoxHtml('loading', { esc });
+    lockStart(launch, 'blocked', false);
+    const answer = await post('/api/preflight', { provider, dir }).catch(() => null);
+    if (!box.isConnected || drawer.hidden || request !== latest || folder.value !== dir) return;
+    box.innerHTML = preflightBoxHtml(answer?.checks?.length ? { provider, ...answer } : 'error', { esc });
+    lockStart(launch, 'blocked', !!answer?.blocked);
+  }
+  folder.addEventListener('change', check);
+  check();
+}
+
+// Model loading, readiness and a pending start must not unlock each other.
+function lockStart(button, reason, on) {
+  button.toggleAttribute('data-' + reason, on);
+  button.disabled = button.matches('[data-models], [data-blocked], [data-starting]');
 }
 
 function estimateReason(estimate) {
@@ -2311,7 +2340,10 @@ async function loadCodexChoices(f, options, opts) {
   const model = field('model'), effort = field('effort'), status = field('model-status');
   const save = field('estimate-save'), reset = field('estimate-reset');
   const launch = document.querySelector('[data-go=start]'), copy = document.querySelector('[data-copy="1"]');
-  const lock = (on) => { for (const el of [model, effort, launch, copy, save, reset].filter(Boolean)) el.disabled = on; };
+  const lock = (on) => {
+    lockStart(launch, 'models', on);
+    for (const el of [model, effort, copy, save, reset].filter(Boolean)) el.disabled = on;
+  };
   lock(true);
   let models;
   try {
@@ -2428,7 +2460,7 @@ async function goStart() {
   const btn = document.querySelector('[data-go=start]');
   if (!btn || btn.disabled) return;
   // `claude --bg` needs a few seconds: without this a second click started a second session.
-  btn.disabled = true;
+  lockStart(btn, 'starting', true);
   btn.textContent = 'Starting… (a few seconds)';
   keepExtra(current.start.key, current.start.kind, current.start.provider, (document.getElementById('start-extra')?.value || '').trim());
   // `agent` is the chosen agent's own entry, for the form and the command preview only: the server reads the
@@ -2436,7 +2468,7 @@ async function goStart() {
   const { deliver: _deliver, agent: _agent, ...started } = current.start;
   const body = { ...started, cwd: val('start-dir'), name: val('start-name'), prompt: fullPrompt(), model: val('start-model'), effort: val('start-effort') };
   let out;
-  try { out = await post('/api/start', body); } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '▶ Start in the background'; return; }
+  try { out = await post('/api/start', body); } catch (e) { toast(e.message, true); lockStart(btn, 'starting', false); btn.textContent = '▶ Start in the background'; return; }
   document.getElementById('drawer-body').innerHTML = `<div class="card pad blue"><div class="label">Started</div>
     <p>The session runs in the background in <code>${esc(out.cwd)}</code>, on ${out.model ? `<b>${esc(out.model)}</b>` : 'your model setting'}, effort ${out.effort ? `<b>${esc(out.effort)}</b>` : 'from your setting'}.</p>
     ${isClaude(out.sessionId) ? `<p>To talk to it, in a terminal: <code>claude attach ${esc(out.sessionId)}</code> or <code>claude agents</code>.</p>`
@@ -2667,7 +2699,6 @@ document.addEventListener('change', (e) => {
   if (e.target.matches('[data-pm-trust]')) { pm.trustAck = e.target.checked; paint(true); }
   if (e.target.id === 'nf-repo') { document.getElementById('nf-repo-other').hidden = e.target.value !== ''; nfRefresh(); }
   if (e.target.id === 'start-dir') {
-    loadSkills();
     const st = current.start, box = document.getElementById('start-prompt');
     if (st && box) {
       const next = swapFolder({ prompt: box.value, base: st.base, rule: st.rule, item: st.item }, e.target.value, st);
