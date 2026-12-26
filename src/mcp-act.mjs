@@ -145,6 +145,16 @@ export async function doStep(args) {
   const f = featureWithSteps(key, { visit: false });
   const st = entryOf(f, step, args);
   if (!st?.offered) throw new Refusal(`${step} is not offered now for ${key}: ${st?.why || 'not offered'}. Read "next ${key}".`);
+  // The installer checked the previous board snapshot. Refuse a stale target
+  // before either write, even though manual Close can keep unfinished items.
+  if (args.cleanupBranch !== undefined) {
+    if (!['close', 'worktree_remove'].includes(step) || key !== args.key ||
+        !f.cleanupEligible || !f.allDone || f.needsMe || f.active || f.failedChecks ||
+        !f.cleanupTree || f.cleanupTree.branch !== args.cleanupBranch || f.cleanupTree.dir !== args.folder ||
+        (step === 'close' ? args.tasks !== 'keep' : !f.closed || args.repo !== f.repo)) {
+      throw new Refusal('Release cleanup target changed or has unfinished work.');
+    }
+  }
   // The MCP-only usage rule: a driver cannot see the page's warning, so it never starts a session on paid credits.
   // The meters are Claude meters, so only a Claude session is refused (a step with no form of its own is the queue's,
   // which is Claude too). Codex and an external executor have their own accounts and are not counted here.

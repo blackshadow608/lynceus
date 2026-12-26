@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
-import { tasksOf, scanVault, scanQueue, scanTaskLines, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf } from './vault.mjs';
+import { tasksOf, scanVault, scanQueue, scanTaskLines, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
 import { profileOf, profileNow, profileLabel, branchName } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
@@ -418,8 +418,11 @@ const checksOf = (f) => checkStatus(
 
 const brief = (f) => {
   const checks = checksOf(f);
+  const [tree] = f.worktrees;
   const agents = { working: linkedAgents(f, 'working'), waiting: linkedAgents(f, 'waiting') };
   return {
+    cleanupEligible: cleanupEligible(f),
+    cleanupTree: tree ? { branch: tree.branch, dir: tree.dir } : null,
     workState: workState(f, agents),
     key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: f.stages, stageSource: f.source, stageAhead: f.ahead,
     progress: f.progress, needsMe: f.needsMe, lastActivity: f.lastActivity, unseen: f.unseen,

@@ -596,6 +596,7 @@ export const TOOLS = [
       item: { type: 'string', description: 'start_item: the ticket file or task id that "next" or "tickets" shows (a ticket number like 01 is enough).' },
       count: { type: 'integer', description: 'build: how many items the queue runs (default: every ready item, as "Run all").' },
       round: { type: 'integer', description: 'fix_all: the review round (default: the first one the fix queue takes).' },
+      cleanupBranch: { type: 'string', description: 'Verified release cleanup only: require this branch and the exact folder on close or worktree_remove.' },
       tasks: { type: 'string', description: 'close: what happens to the open tasks and tickets: cancel, delete or keep. Ask the user.' },
       repo: { type: 'string', description: 'worktree_make, worktree_remove: the repo (default: the feature\'s own repo).' },
       folder: { type: 'string', description: 'A step that starts a session: another folder of its start form (default: the first one).' },

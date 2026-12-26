@@ -48,3 +48,5 @@ This records a release that already happened. Lynceus never publishes, fetches o
 A recorded worktree branch must resolve locally and its tip must be an ancestor of the tagged commit. A newer branch tip invalidates older release evidence immediately. The check uses committed code only. A heading inside a fenced example does not terminate the note header, so PR lines below examples still apply.
 
 The Board's **Failed checks** filter includes open features with unresolved checks. Their next line points to the failure even at 100% task completion. On small screens the stage strip centers its current step and the active tab stays visible. The failure row wraps its full message. Escape closes **More** and returns focus to its summary. A planning session remains available there when a different session owns the main button.
+
+[Verified release cleanup](releases.md#finish-a-verified-release) closes explicitly listed direct-release features through the same Close action. Task-only work without a review folder can finish this way. It never pins the stage, manufactures a review or overrides an explicit delivery or monitoring policy.

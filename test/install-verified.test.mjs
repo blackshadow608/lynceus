@@ -502,3 +502,23 @@ test('a second installer cannot take or remove an existing lock', async t => {
   assert.ok(fs.existsSync(lock));
   assert.deepEqual(f.actions, []);
 });
+
+test('cleanup is explicitly scoped, post-smoke and outside rollback', async t => {
+  const batch = [...args, '--cleanup', 'lynceus/feature=ec-feature'];
+  const f = fixture(t);
+  for (const bad of ['other/feature=ec-feature', 'lynceus/feature=main', 'lynceus/../feature=ec-feature']) {
+    assert.equal((await f.install([...args, '--cleanup', bad])).status, 'failed');
+  }
+  assert.equal((await f.install([...batch, '--cleanup', batch.at(-1)])).status, 'failed');
+  const dry = await f.install([...batch, '--dry-run']);
+  assert.equal(dry.status, 'dry-run');
+  assert.equal(dry.cleanup, undefined);
+  const failed = fixture(t);
+  failed.ci = 'failed';
+  assert.equal((await failed.install(batch)).cleanup, undefined);
+  const installed = await f.install(batch);
+  assert.equal(installed.status, 'cleanup-blocked');
+  assert.equal(installed.cleanup[0].status, 'blocked');
+  assert.equal(installed.installed, sha);
+  assert.equal(installed.rollback, undefined);
+});

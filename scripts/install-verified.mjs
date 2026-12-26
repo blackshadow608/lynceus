@@ -1,6 +1,7 @@
 // From the detached stable clone, using the same environment as its server:
-// node scripts/install-verified.mjs owner/repo vX.Y.Z <full-sha> <port> [feature-key] [--dry-run]
+// node scripts/install-verified.mjs owner/repo vX.Y.Z <full-sha> <port> [feature-key] [--cleanup project/slug=branch] [--dry-run]
 // The script itself can live outside that clone, e.g. for the first upgrade.
+import { cleanupTargets, finishFeature } from './release-cleanup.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -23,13 +24,14 @@ const system = {
 };
 
 function argumentsOf(argv) {
-  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { 'dry-run': { type: 'boolean' } } });
+  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { cleanup: { type: 'string', multiple: true }, 'dry-run': { type: 'boolean' } } });
   const [repo, tag, sha, port, key, ...extra] = positionals;
   check(!extra.length && /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(repo || '') && !/\/\.{1,2}$/.test(repo) &&
     stable.test(tag) && full.test(sha) && /^[1-9]\d{0,4}$/.test(port) && +port <= 65535 &&
     (key === undefined || (key.trim() && !/[\r\n]/.test(key))),
-  'Expected owner/repo vX.Y.Z full-sha port [feature-key] [--dry-run]');
-  return { repo, tag, sha, port: +port, key, dryRun: !!values['dry-run'] };
+  'Expected owner/repo vX.Y.Z full-sha port [feature-key] [--cleanup project/slug=branch] [--dry-run]');
+  const targets = cleanupTargets(values.cleanup || [], repo);
+  return { repo, tag, sha, port: +port, key, ...(targets.length && { targets }), dryRun: !!values['dry-run'] };
 }
 
 // Keep subprocess output (possibly local paths or credentials) out of the receipt.
@@ -136,7 +138,7 @@ function settings({ root, env }, port) {
   check((local.port ?? defaults.port) === port && (!env.LYNCEUS_PORT || +env.LYNCEUS_PORT === port) &&
     (!env.LYNCEUS_VAULT || expand(env.LYNCEUS_VAULT) === vault) &&
     (!env.LYNCEUS_CONFIG_LOCAL || env.LYNCEUS_CONFIG_LOCAL === file), 'Stable configuration or port mismatch');
-  return { vault, configSha256: digest(bytes), data: env.LYNCEUS_DATA || path.join(root, 'data') };
+  return { vault, projects: expand(env.LYNCEUS_PROJECTS || local.projectsDir || defaults.projectsDir), configSha256: digest(bytes), data: env.LYNCEUS_DATA || path.join(root, 'data') };
 }
 
 function snapshot({ configSha256, vault }) {
@@ -209,7 +211,7 @@ function boardClient(io, port) {
       brief.split('\n')[2]?.includes('Home note: `' + path.join(config.vault, 'Plans') + '/'), 'Wrong feature or vault');
     return { board: true, key: feature.key, mcp: true, version: serverInfo.version, runtime: runtime?.commit ?? null };
   }
-  return { idle, drain, smoke };
+  return { idle, drain, smoke, get, read };
 }
 
 function service(io, port) {
@@ -447,7 +449,29 @@ export async function installVerified(argv, io = system) {
       lock = dir;
     }
     await install(io, report);
-    if (!report.dryRun) Object.assign(report, { status: 'passed', installed: report.sha, smoke: true });
+    if (!report.dryRun) {
+      Object.assign(report, { status: 'passed', installed: report.sha, smoke: true });
+      // Cleanup runs only after the rollback boundary and after the snapshot
+      // comparison. Intentional MCP note writes must not roll back a good boot.
+      if (report.targets) {
+        report.cleanup = [];
+        const api = boardClient(io, report.port);
+        for (const target of report.targets) {
+          try {
+            const config = settings(io, report.port);
+            check(config.configSha256 === report.before.configSha256, 'Local settings changed');
+            const runtime = await api.get('/api/runtime');
+            check(runtime.commit === report.sha && runtime.root === io.root && runtime.vault === config.vault &&
+              runtime.data === config.data, 'Stable runtime changed');
+            const status = await finishFeature(target, report, api, config.projects);
+            report.cleanup.push({ key: target.key, status });
+          } catch (error) {
+            report.cleanup.push({ key: target.key, status: 'blocked', reason: error.message });
+            report.status = 'cleanup-blocked';
+          }
+        }
+      }
+    }
   } catch (error) {
     report.reason = error.message;
   } finally {
@@ -459,5 +483,5 @@ export async function installVerified(argv, io = system) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const report = await installVerified(process.argv.slice(2));
   console.log(JSON.stringify(report));
-  if (report.status === 'failed') process.exitCode = 1;
+  if (['failed', 'cleanup-blocked'].includes(report.status)) process.exitCode = 1;
 }

@@ -260,6 +260,17 @@ function singleRepo(f) {
     && f.tickets.every((t) => own(t.repo)) && f.tasks.map(taskRepo).every((repo) => own(repo) || repo === 'none');
 }
 
+// Direct, single-repo installations only. A task-only feature may have no
+// review folder. Never bypass an existing review, PR or monitoring policy.
+export function cleanupEligible(f) {
+  if (f.kind !== 'feature' || !singleRepo(f) || f.worktrees.length > 1 ||
+      ['pr', 'delivery', 'monitoring'].some(key => kvAll(f, key).length)) return false;
+  const { built, clean } = reviewFacts(f);
+  return built && (clean || (!f.tickets.length && !f.rounds.length)) &&
+    f.tasks.every(t => ['done', 'cancelled'].includes(t.state)) &&
+    f.rounds.every(r => r.comments.every(c => c.state === 'done'));
+}
+
 // The PR step of the Review tab, from the notes and git only (no `gh`):
 // `remote` = the feature's repo (or one of its worktrees) has a remote, or the note has a `**PR:**` line,
 // `urls` = the PR links of the `**PR:**` lines.
