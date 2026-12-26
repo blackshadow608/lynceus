@@ -1,3 +1,4 @@
+import { stageStartButton, TABS } from '../public/stage-controls.js';
 import { filterList } from '../public/list-filter.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,7 +40,7 @@ test('Board search opens matching groups and restores their previous state', () 
 function featurePage(overrides, stageOpen = null) {
   const local = {
     ...context, current: { stageOpen }, TABS: [],
-    offered: (_, name) => name === 'worktree_remove', stageStartButton: () => '', deliverButton: () => '',
+    offered: (_, name) => name === 'worktree_remove', stageStartButton, deliverButton: () => '',
     monitorButton: () => '', cleanupCard: () => '', driverBox: () => '',
     agentsPill: () => '', failedPill: () => '', me: () => '', featureTab: () => '',
     count: () => '', more: (key, label, body) => body,
@@ -112,4 +113,15 @@ test('a pin beyond missing evidence has an explanation and a keyboard-accessible
   const html = featurePage({ stages, stageSource: 'files', blockedPin: 'Cannot use <Archive>. Complete Check first.' });
   assert.match(html, /Cannot use &lt;Archive&gt;\. Complete Check first\. .*data-value=""[^>]*>Compute it/);
   assert.doesNotMatch(html, /This feature is done/);
+});
+
+test('the stage button opens only the offered form and escapes the selected label', () => {
+  assert.ok(TABS.some(([id]) => id === 'decisions'));
+  const step = { stage: true, offered: false, kind: 'plan', label: 'Write <outline>' };
+  const button = () => stageStartButton({ steps: [step] }, s => s.replace('<', '&lt;'));
+  assert.equal(button(), '');
+  step.offered = true;
+  assert.match(button(), /data-start="plan">▶ Write &lt;outline>/);
+  step.kind = 'stage';
+  assert.match(button(), /data-start="stage"/);
 });

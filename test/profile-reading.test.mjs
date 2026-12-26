@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 
 // A profile that is still being read (after a restart, a slow loader) must not reach a session as "none: defaults".
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-reading-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault'), projects = path.join(root, 'projects'), profiles = path.join(root, 'profiles');
 for (const d of [path.join(vault, 'Workflow'), path.join(root, 'sessions'), profiles]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(path.join(vault, 'Workflow/README.md'), '# Workflow\n');

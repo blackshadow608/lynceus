@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 // Every prompt points to Workflow/README.md; the prompts that work in a repo fill `{profile}` (the profile file, or
 // "none: defaults") and, inside a feature worktree, `{worktree}`.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-prompts-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 const profiles = path.join(root, 'profiles');

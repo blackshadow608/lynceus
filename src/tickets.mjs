@@ -2,7 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { feature, featureItems } from './model.mjs';
 import { scanVault } from './vault.mjs';
 import { ingest } from './store.mjs';
-import { prCacheOnly } from './stagegit.mjs';
+import { mainOf, prCacheOnly } from './stagegit.mjs';
+import { profileNow } from './profile.mjs';
 
 // `npm run -s tickets -- <repo>/<slug>`: the queue items of a feature as the queue and the Queue page read them
 // (`featureItems`, build: false: no model pick, no `claude -p`, no `gh`). Read-only: writes nothing to the vault.
@@ -53,7 +54,10 @@ export function resolveKey(arg, keys = scanVault().features.map((f) => f.key)) {
 
 // Returns { text, code }: code 1 for no key or an unknown key (the text lists the feature keys).
 export function ticketsText(arg) {
-  const r = resolveKey(arg);
+  return renderTickets(resolveKey(arg));
+}
+
+function renderTickets(r) {
   if (!r.key) return { code: 1, text: `${r.why} Usage: npm run -s tickets -- <repo>/<slug>\nKeys:\n  ${r.keys.join('\n  ')}` };
   // `feature` and `featureItems` read the vault with its sessions (`load`), as the pages do.
   const f = feature(r.key, { visit: false });
@@ -82,7 +86,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Only the command line stays off `gh`: the running server imports this module and must keep its PR polling.
   prCacheOnly();
   await ingest();
-  const { text, code } = ticketsText(process.argv[2] || '');
+  const arg = process.argv[2] || '';
+  const resolved = resolveKey(arg);
+  if (resolved.key) await profileNow(mainOf(resolved.key.split('/')[0]));
+  const { text, code } = renderTickets(resolved);
   // model.mjs starts timers on import; exit after stdout is flushed.
   (code ? process.stderr : process.stdout).write(text + '\n', () => process.exit(code));
 }

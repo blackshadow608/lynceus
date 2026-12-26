@@ -10,6 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 // with `**Kind:** tickets` is read as kind `tickets`; its fix prompts say the fix is a change to notes, not code.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-ticket-review-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 const profiles = path.join(root, 'profiles');

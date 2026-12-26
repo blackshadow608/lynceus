@@ -940,8 +940,8 @@ function deliverOf(f) {
   const doc = String(cfg.doc || '').trim() || null;
   const byProfile = cfg.merge === 'agent';
   const closed = !!kvOf(f, /^closed/i);
-  const open = here && !closed && !f.workflowBlock && !!place.dir;
-  const why = !here || closed ? null : f.workflowBlock || place.why;
+  const why = !here || closed ? null : f.workflowBlock || f.deliveryBlock || place.why;
+  const open = here && !closed && !why && !!place.dir;
   const tpl = workflow().prompts || {};
   const rules = {
     // The session runs in the feature's own repo (`placeOf(f)`): only that repo's remote says whether it can push. A PR or a

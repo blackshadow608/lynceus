@@ -43,6 +43,17 @@ put('Workflow/01 Places.md', '# Places\n\n| ID | Place | Holds |\n| --- | --- | 
 put('Workflow/04 Flows.md', '# Flows\n\n## W1 Daily\n\nread the inbox\n\n## W8 Feature work\n\nplan, tickets, build\n\n### step\n\nmore of W8\n\n## W9 Weekly\n\nother\n');
 put('Workflow/07 Gaps.md', '# Gaps\n\n- [ ] G5 the gap line\n  - detail of G5\n- [ ] G6 another\n');
 
+// The startup scan runs before the first profile answer. No note change should be needed to retry it.
+const coldFile = 'Plans/cold/soak.md';
+put(coldFile, '# Cold\n**Stage:** Soak\n**Monitored:** 2026-12-26 ok\n\n## Tasks\n- [x] Built\n');
+put('Plans/cold/soak/reviews/round-1.md', '# Review\n');
+const local = path.join(root, 'none.json');
+fs.writeFileSync(local, JSON.stringify({ workflows: { cold: [
+  { id: 'ship', label: 'Ship', done: 'delivered' },
+  { id: 'soak', label: 'Soak', done: 'monitored', auto: true },
+  { id: 'archive', label: 'Archive', done: 'closed', final: true },
+] } }));
+
 let port, child, log = '';
 const call = (body, { headers = {}, method = 'POST', pathname = '/mcp' } = {}) => new Promise((resolve, reject) => {
   const data = body === undefined ? null : typeof body === 'string' ? body : JSON.stringify(body);
@@ -85,6 +96,11 @@ after(async () => {
   // Wait for the server to end, so no file is written into the folder while it is removed.
   if (child && child.exitCode === null) await new Promise((r) => { child.once('exit', r); child.kill(); });
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('profile completion retries a cold automatic move without another note event', async (t) => {
+  t.after(() => fs.unlinkSync(local));
+  assert.ok(await until(() => note(coldFile).includes('**Stage:** Archive')), note(coldFile));
 });
 
 test('initialize answers the protocol version, tools capability, server info and instructions', async () => {
@@ -893,4 +909,33 @@ test('both session routes carry only the linked workflow names needed for signal
     assert.deepEqual(link.stages.find((stage) => stage.id === 'ship'), { id: 'ship', label: 'Ship', aliases: ['Deliver'] });
   }
   assert.equal(detail.signals[0].to, 'Deliver', 'the original signal stays in the log');
+});
+
+test('incomplete local JSON keeps Board and next readable and blocks writes until repair', async (t) => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/app/ship.md';
+  const before = note(file);
+  const post = () => call({ action: 'close', tasks: 'keep', file },
+    { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  fs.writeFileSync(local, '{"workflows":{');
+  const board = await page('/api/board');
+  assert.ok(board.features.some(f => f.key === 'app/ship'));
+  assert.match(await okText('next', { key: 'app/ship' }), /Workflow: .*settings/i);
+  assert.match(await okText('next', { key: 'cold/soak' }), /Workflow: .*settings/i);
+  assert.equal((await post()).status, 400);
+  assert.equal(note(file), before);
+  fs.writeFileSync(local, '{}');
+  assert.equal((await page('/api/feature?key=app/ship')).deliver.open, true);
+});
+
+test('a stale Close for the sibling of a spec cannot replace the home note', async (t) => {
+  withStages(t, []);
+  const file = 'Plans/app/legacy.md';
+  const spec = 'Plans/app/legacy/spec.md';
+  put(spec, '# Legacy\n');
+  const r = await call({ action: 'close', tasks: 'keep', file },
+    { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  assert.equal(r.status, 409);
+  assert.equal(fs.existsSync(path.join(vault, file)), false);
+  assert.equal(note(spec), '# Legacy\n');
 });

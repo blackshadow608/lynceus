@@ -4,6 +4,7 @@ import { fillPrompt } from '../public/swapbase.js';
 import { startRun } from '../public/provider.js';
 import { runOrder } from './runs.mjs';
 import { feature, fixRounds } from './model.mjs';
+import { STAGE_STEPS } from './workflow-config.mjs';
 import { stageFact } from './work-state.mjs';
 import { runInfo } from './queue.mjs';
 import { attachEstimates } from './estimate-steps.mjs';
@@ -120,7 +121,7 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
   const dir = dirs[0];
   const reviewOk = !!tpl && r.canWrite;
   out.push(step('review', reviewOk, !tpl ? 'workflow.json has no review prompt' : 'this feature has no folder for review rounds', {
-    label: 'Start an agent review', stage: f.stages?.find((s) => s.state === 'current')?.start === 'review',
+    label: 'Start an agent review', stage: false,
     ...form('stage', {
       item: r.items?.[dir] || r.item,
       prompt: reviewOk ? fillPrompt(tpl, {
@@ -169,6 +170,13 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
   out.push(step('close', !!f.home && !closed && !f.closeBlock, closed ? 'the feature is closed already' : f.closeBlock || 'this feature has no home note', {
     label: 'Close feature', open, choices: left ? CLOSE_CHOICES : ['keep'],
   }));
+  const current = f.stages?.find(s => s.state === 'current');
+  const selected = STAGE_STEPS.get(current?.start);
+  const action = out.find(s => s.step === selected);
+  if (action) {
+    action.stage = true;
+    if (current.startLabel) action.label = current.startLabel;
+  }
   return out;
 }
 

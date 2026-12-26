@@ -8,6 +8,7 @@ import path from 'node:path';
 // `wait` holds an in-process listener of src/events.mjs. A client that closes the connection, or the time limit, must
 // leave none. In process (the listener count is not visible over HTTP): `serveMcp` on a server of this test, stub `claude`.
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-wait-')));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 fs.mkdirSync(path.join(root, 'sessions'), { recursive: true });
 fs.mkdirSync(path.join(vault, 'Plans/app'), { recursive: true });

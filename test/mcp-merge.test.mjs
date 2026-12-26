@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 // work branch moves on (STUB_WORKTREE, STUB_DIVERGE), so the queue pauses with a merge button.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-mcp-merge-')));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 const app = path.join(projects, 'app');

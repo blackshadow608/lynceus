@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 // so two folders review at the same time, and the same folder twice is refused. Against the stub Claude.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-review-items-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 const state = path.join(root, 'state.json');

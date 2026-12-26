@@ -27,7 +27,7 @@ const { featureWithSteps } = await import('../src/steps.mjs');
 const { TOOLS } = await import('../src/mcp-tools.mjs');
 const { act } = await import('../src/write.mjs');
 const { canMove, validateWorkflow } = await import('../src/workflow-config.mjs');
-const { settleProfiles } = await import('../src/profile.mjs');
+const { profileNow, settleProfiles } = await import('../src/profile.mjs');
 const { settle } = await import('../src/stagegit.mjs');
 
 const configure = (entries) => fs.writeFileSync(settings, JSON.stringify({ workflows: entries }));
@@ -305,10 +305,11 @@ for (const [invalid, error] of [
   });
 }
 
-test('one scan crosses two satisfied auto stages and persists the final label in one write', () => {
+test('one scan crosses two satisfied auto stages and persists the final label in one write', async () => {
   const key = 'adjacent/work';
   configure({ adjacent });
   feature(key, { header: '**Stage:** Soak', reviewed: true, delivered: true });
+  await profileNow(at('projects/adjacent'));
   const audit = `Plans/${key}/audit.md`;
   put(audit, '- [ ] Check the release\n');
   const before = read(key);
@@ -335,7 +336,9 @@ test('one scan crosses two satisfied auto stages and persists the final label in
 test('constructor gets the ordinary Board and MCP workflow and can still move', async () => {
   const key = 'constructor/work';
   configure({ custom });
+  put('Plans/constructor/project.md', '# Project\n');
   feature(key, { reviewed: true });
+  assert.match(mcp('features'), /^- constructor · /m);
   const row = board().features.find(f => f.key === key);
   checkStages(row, builtin.stages, 'Deliver');
   await settleProfiles();
@@ -348,6 +351,7 @@ test('bad flags leave pins alone, boolean false holds a pin, true advances with 
   const key = 'flags/work';
   feature(key, { reviewed: true, delivered: true, header: '**Stage:** Monitor\n' + monitored });
   const before = read(key);
+  await profileNow(at('projects/flags'));
   for (const auto of ['false', false, true]) {
     configure({ flags: custom.map(s => s.auto ? { ...s, auto } : s) });
     const f = page(key);
@@ -444,4 +448,148 @@ test('each outstanding fact stops a configured jump, including a default overrid
   put('Plans/' + other + '/audit.md', '- [ ] Recheck\n');
   assert.equal(page(other).finished, false);
   assert.equal(page(other).stage, 'Audit');
+});
+
+const short = custom.filter(s => ['delivered', 'monitored', 'closed'].includes(s.done));
+const profile = (repo, config) => fs.writeFileSync(at('profiles', repo + '.json'), JSON.stringify({ config }));
+
+test('short workflows cannot deliver or finish with open tickets, tasks or review comments', async () => {
+  const key = 'short/work';
+  configure({ short: short.filter(s => !s.auto) });
+  feature(key, { reviewed: true });
+  page(key);
+  await settleProfiles();
+  const ticket = 'Plans/short/work/issues/01-change.md';
+  put(ticket, '# Change\n**Status:** ready\n');
+  const blocked = async () => {
+    const f = page(key);
+    checkStages(f, [short[0], short[2]], 'Ship');
+    assert.equal(f.finished, false);
+    assert.equal(f.deliver.prompt, null);
+    assert.equal(f.deliver.open, false);
+    assert.equal(f.steps.find(s => s.step === 'close').offered, false);
+    assert.match(mcp('features'), /short\/work · Ship/);
+    assert.doesNotMatch(await mcp('next', key), /^Do now: .*"step":"deliver"/m);
+    assert.throws(() => pin(key, 'Archive'), /ticket|task|review/i);
+    assert.throws(() => act({ action: 'close', file: home(key), tasks: 'keep' }), /ticket|task|review/i);
+  };
+  await blocked();
+  feature(key, { delivered: true, header: '**Stage:** Archive' });
+  put(ticket, '# Change\n**Status:** ready\n');
+  await blocked();
+  put(ticket, '# Change\n**Status:** done\n');
+  const before = read(key);
+  put(home(key), before + '\n## Tasks\n- [ ] Finish it\n');
+  await blocked();
+  put(home(key), before);
+  put('Plans/short/work/reviews/round-2.md', '# Review\n- [/] Fix this\n');
+  await blocked();
+  put('Plans/short/work/reviews/round-2.md', '# Review\n- [x] Fixed\n');
+  assert.equal(page(key).finished, true);
+});
+
+test('Close cannot use a cached non-PR profile during refresh', async () => {
+  const key = 'refresh/work';
+  configure({ refresh: short });
+  profile('refresh', {});
+  feature(key, { reviewed: true, delivered: true, header: monitored });
+  page(key);
+  await settleProfiles();
+  assert.equal(page(key).finished, true);
+  const before = read(key);
+  profile('refresh', { review: { pr: 'open' } });
+  assert.throws(() => act({ action: 'close', file: home(key), tasks: 'keep' }), /reviewed/);
+  assert.match(page(key).workflowErrors.join(), /still being read/);
+  await settleProfiles();
+  assert.match(page(key).workflowErrors.join(), /reviewed/);
+  assert.equal(page(key).finished, false);
+  assert.equal(read(key), before);
+});
+
+test('a configured pin must match the entire name before an automatic move', async () => {
+  const key = 'whole/work';
+  configure({ whole: custom });
+  for (const word of ['Soak test', 'monitor later', 'ship it']) {
+    feature(key, { reviewed: true, delivered: true, header: '**Stage:** ' + word + '\n' + monitored });
+    await profileNow(at('projects/whole'));
+    const before = read(key);
+    writeMovedStages();
+    assert.equal(read(key), before);
+    assert.equal(page(key).stalePin.word, word);
+    assert.throws(() => pin(key, 'Inspect'), /Remove the unknown stage/);
+    pin(key, '');
+    assert.equal(page(key).stalePin, null);
+  }
+});
+
+test('a removed worktree keeps the merged branch from the profile', async () => {
+  const key = 'prefix/work';
+  configure({ prefix: custom });
+  profile('prefix', { git: { branch_prefix: 'local' } });
+  feature(key, { reviewed: true, delivered: true, header: monitored });
+  const dir = at('projects/prefix');
+  execFileSync('git', ['-C', dir, 'branch', '-m', 'work', 'local-work']);
+  const before = read(key);
+  put(home(key), before + '\n## Worktrees\n- prefix: ' + dir + '-work — branch local-work\n');
+  page(key);
+  await settleProfiles();
+  assert.equal(page(key).finished, true);
+  put(home(key), before);
+  assert.equal(page(key).finished, true);
+  act({ action: 'close', file: home(key), tasks: 'keep' });
+  assert.match(read(key), /\*\*Closed:\*\*/);
+});
+
+test('tickets CLI waits for the selected profile just like warm MCP tickets', async () => {
+  const key = 'opt/work';
+  configure({ opt: short });
+  feature(key, { reviewed: true });
+  page(key);
+  await settleProfiles();
+  const cli = execFileSync(process.execPath, ['src/tickets.mjs', 'work'], {
+    env: { ...process.env, STUB_PROFILE_DELAY: '100' }, encoding: 'utf8', timeout: 15000,
+  });
+  assert.match(cli, /stage: Ship\nStages: Ship → Soak → Archive/);
+  assert.deepEqual(lines(cli, 'stage'), lines(mcp('tickets', key), 'stage'));
+});
+
+test('the current stage selects an offered planning step and its label', async () => {
+  const key = 'outline/work';
+  configure({ outline: [{ ...custom[0], start: 'plan', startLabel: 'Write outline', tab: 'decisions' }, ...custom.slice(1)] });
+  feature(key, { header: '**Stage:** Outline' });
+  const f = page(key);
+  const plan = f.steps.find(s => s.step === 'plan');
+  assert.equal(plan.offered, true);
+  assert.equal(plan.label, 'Write outline');
+  assert.equal(plan.stage, true);
+  assert.equal(f.stages[0].tab, 'decisions');
+  assert.match(await mcp('next', key), /"Write outline"/);
+});
+
+test('settings reload errors block automatic and manual changes without leaking file contents', async () => {
+  const key = 'reload/work';
+  feature(key, { header: '**Stage:** Monitor\n' + monitored, reviewed: true, delivered: true });
+  await profileNow(at('projects/reload'));
+  const before = read(key);
+  for (const broken of ['{"workflows":{"private text":', null]) {
+    if (broken) fs.writeFileSync(settings, broken);
+    else {
+      fs.unlinkSync(settings);
+      fs.mkdirSync(settings);
+    }
+    try {
+      const row = page(key);
+      assert.match(row.workflowErrors.join(), /reload workflow settings/);
+      assert.doesNotMatch(row.workflowErrors.join(), /private text/);
+      assert.equal(row.finished, false);
+      assert.throws(() => pin(key, 'Done'), /settings/);
+      writeMovedStages();
+      assert.equal(read(key), before);
+    } finally {
+      if (!broken) fs.rmdirSync(settings);
+    }
+  }
+  configure();
+  writeMovedStages();
+  assert.equal(read(key), before.replace('**Stage:** Monitor', '**Stage:** Done'));
 });

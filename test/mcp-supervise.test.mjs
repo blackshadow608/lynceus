@@ -14,6 +14,7 @@ import { parseSession } from '../src/sessions.mjs';
 // queue runs and stub sessions). Only stubs: no real `claude --bg`, no key press to a real session.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-mcp-sup-')));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 const app = path.join(projects, 'app');

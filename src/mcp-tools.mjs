@@ -68,7 +68,7 @@ function real(p) {
 const inside = (child, dir) => child === dir || child.startsWith(dir + path.sep);
 
 function featureLines(list, needs) {
-  const by = Object.fromEntries(needs.map((n) => [n.key, n.items]));
+  const by = new Map(needs.map((n) => [n.key, n.items]));
   const lines = [];
   for (const f of list) {
     const a = f.agents;
@@ -78,7 +78,7 @@ function featureLines(list, needs) {
     if (a.working || a.waiting) bits.push(`agents: ${a.working} working, ${a.waiting} waiting`);
     bits.push(sequence(f));
     lines.push(`- ${bits.join(' · ')}`);
-    const w = (by[f.key] || []).slice(0, 3).map((i) => `${i.text}${i.why ? ` (${i.why})` : ''}`);
+    const w = (by.get(f.key) || []).slice(0, 3).map((i) => `${i.text}${i.why ? ` (${i.why})` : ''}`);
     if (w.length) lines.push(`  waits for me (${f.needsMe}): ${w.join(' · ')}`);
   }
   return lines;

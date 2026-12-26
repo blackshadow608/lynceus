@@ -11,6 +11,8 @@ The profile of a repo: its own rules as settings (base branch, worktree, checks,
 - **Unknown key:** the loader raises `ConfigError` naming it (`git.bogus`); the page shows "profile failed" and the defaults hold.
 - **Stages are local-only.** A repo's own stage sequence is the `workflows` key of `config.local.json` (`workflowFor` in `src/workflow-config.mjs`, `docs/stages.md`, `docs/settings.md`), never a profile key: a profile is read from inside the repo (or a worktree of it) and travels with the checkout, while stages are a local choice of this install.
 
+During a refresh, `profileOf` marks the cached fields as `reading`. The workflow validator requires `reviewed` until the new answer confirms that `review.pr` is absent. The one-shot tickets command waits for the selected repository's profile before it prints the sequence.
+
 ## Keys the tool reads
 
 The loader knows more sections (`ticket`, `adr`, `notes`, `prune`, `pr`: inputs of other tools); a key it does not know is an error. A missing key has a default.

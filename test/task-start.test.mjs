@@ -6,6 +6,7 @@ import path from 'node:path';
 
 // Start data of agent rows on the Tasks page: built like the queue items, no model pick until the form opens.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-start-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const state = path.join(root, 'state.json');
 Object.assign(process.env, {

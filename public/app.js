@@ -1,3 +1,4 @@
+import { TABS, stageStartButton } from './stage-controls.js';
 import { filterList } from './list-filter.js';
 import { createHealthCheck } from './health-check.js';
 import { pluginTasks } from './plugin-tasks.js';
@@ -313,8 +314,6 @@ function summaryBlock(f, where) {
     ${where === 'plan' && s.builtAt ? `<p class="meta">Written by Claude (${esc(s.model)}) from <code>${esc(file)}</code>, ${when(s.builtAt)}. It is built again when the file changes. Click a line to read its part.</p>` : ''}`;
 }
 
-const TABS = [['overview', 'Overview'], ['plan', 'Plan'], ['work', 'Work'], ['review', 'Review'], ['decisions', 'Decisions'], ['questions', 'Questions'], ['sessions', 'Sessions'], ['activity', 'Activity'], ['files', 'Files']];
-
 function planReader(f) {
   if (!f.planDocs.length) return '<section><p class="empty">This feature has no plan or spec file.</p></section>';
   const rel = f.planDocs.includes(current.planDoc) ? current.planDoc : f.planDocs[0];
@@ -563,15 +562,6 @@ function nextStageButton(f) {
 const stepOf = (f, name, match = () => true) => (f.steps || []).find((s) => s.step === name && match(s)) || null;
 const offered = (f, name, match) => !!stepOf(f, name, match)?.offered;
 
-// The session that does the work of the stage now, when the stage names one (`stage` of the review step; planning has
-// its own button).
-function stageStartButton(f) {
-  const s = f.stages[stageNow(f)];
-  const st = stepOf(f, 'review');
-  if (!s || !st?.stage || !st.offered) return '';
-  return `<button type="button" class="btn small primary" data-start="stage" data-prompt="review">▶ ${esc(s.startLabel || s.label + ' session')}</button>`;
-}
-
 // "Deliver ›" in stage Deliver: the start form runs the repo's deliver rules (profile `[deliver]`). The tool never merges.
 function deliverButton(f) {
   const d = f.deliver;
@@ -709,7 +699,11 @@ function stageStrip(f) {
     ? `<span>This repository’s workflow has no stage named “${esc(f.stalePin.word)}”.</span>` : ''}${computeStage}` : '';
   const guess = f.stageSource === 'files' && !f.stalePin
     ? `<span class="meta" title="The stage comes from the repository’s workflow and files.${f.stageAhead?.length ? ' Files for a later stage also exist: ' + esc(f.stageAhead.join(', ')) + '.' : ''}">Inferred${f.stageAhead?.length ? ' ⚠' : ''}</span>` : '';
-  const stageTip = (s) => (s.tab ? `Open ${s.tab === 'plan' ? 'the plan' : s.tab === 'review' ? 'the review rounds' : s.view === 'all' ? 'all tickets and tasks' : 'the open work and its sessions'}` : s.files.length === 1 ? 'Open ' + docName(s.files[0], f.folder) : 'Show what this stage needs');
+  const stageTip = (s) => {
+    if (s.tab === 'work') return s.view === 'map' ? 'Open the dependency map' : `Open ${s.view} work`;
+    if (s.tab) return `Open ${s.tab}`;
+    return s.files.length === 1 ? 'Open ' + docName(s.files[0], f.folder) : 'Show what this stage needs';
+  };
   const stages = f.stages.map((s) => {
     const active = s.state === 'current';
     const done = s.state === 'done' || (active && s.final && f.finished);
@@ -736,11 +730,11 @@ function featureView(f) {
   // One prominent action (the stage's own session, deliver, monitor, or a fresh plan) stands alone in the bar;
   // everything rarer (estimate, Obsidian, worktree, set stage, close) groups behind "⋯ More" so it never wraps
   // into an orphaned "Close feature" on a narrow screen.
-  const suggested = f.closed ? '' : stageStartButton(f) || deliverButton(f) || monitorButton(f);
+  const suggested = f.closed ? '' : stageStartButton(f, esc) || deliverButton(f) || monitorButton(f);
   const nextAction = f.closed ? '' : (suggested
     || (offered(f, 'plan') ? '<button type="button" class="btn small primary" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>' : ''));
   const secondary = [
-    suggested && offered(f, 'plan') ? '<button type="button" class="btn small" data-start="plan">New planning session</button>' : '',
+    suggested && !f.steps?.some(s => s.stage && s.step === 'plan') && offered(f, 'plan') ? '<button type="button" class="btn small" data-start="plan">New planning session</button>' : '',
     !f.closed ? '<button type="button" class="btn small" data-estimate="preview">Estimate with Codex</button>' : '',
     obsidian ? `<a class="btn small" href="${obsidian}">Open in Obsidian</a>` : '',
     (f.worktree && (!f.closed || offered(f, 'worktree_remove'))) ? `<button type="button" class="btn small" data-stage="_worktree" title="${f.worktree.list.length ? 'Where this feature works: its own git worktree' : 'Give this feature its own git worktree, so its sessions do not mix with other work'}">${f.worktree.list.length ? 'Worktree' : 'Make worktree'}</button>` : '',

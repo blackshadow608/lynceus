@@ -353,3 +353,15 @@ test('Board word and step refusals follow facts even when a built-in id is reuse
   assert.equal(monitor.offered, false);
   assert.match(monitor.why, /no stage for "monitored"/);
 });
+
+test('a configured stage selects an existing prompt without overriding its admission', () => {
+  const f = feat('plan');
+  const stage = f.stages.find(s => s.state === 'current');
+  for (const [start, step, kind] of [['review', 'review', 'stage'], ['openPr', 'open_pr', 'pr'],
+    ['ticketReview', 'ticket_review', 'ticketReview'], ['deliver', 'deliver', 'deliver'], ['monitor', 'monitor', 'monitor']]) {
+    Object.assign(stage, { start, startLabel: 'Custom label' });
+    const selected = stepsOf(f).filter(s => s.stage);
+    assert.deepEqual(selected.map(s => [s.step, s.kind, s.label]), [[step, kind, 'Custom label']]);
+    assert.equal(selected[0].offered, start === 'review');
+  }
+});

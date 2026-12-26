@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(here, 'fixtures', 'plugins', 'stub');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-plugin-alerts-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault'), plugins = path.join(root, 'plugins'), data = path.join(root, 'data');
 fs.mkdirSync(path.join(vault, 'Tasks'), { recursive: true });
 Object.assign(process.env, { LYNCEUS_VAULT: vault, LYNCEUS_DATA: data, LYNCEUS_PLUGINS: plugins, LYNCEUS_PROJECTS: path.join(root, 'projects'), LYNCEUS_TODAY: '2026-12-03' });

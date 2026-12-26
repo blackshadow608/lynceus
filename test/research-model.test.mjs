@@ -6,6 +6,7 @@ import path from 'node:path';
 
 // A research item takes the `model:` / `effort:` lines of its note like the build does, with no pick call.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-research-model-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const state = path.join(root, 'state.json');
 Object.assign(process.env, {

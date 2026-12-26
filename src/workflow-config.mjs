@@ -5,6 +5,7 @@
 // `src/vault.mjs` reads `FACTS` for its own `RULES` prose instead of holding
 // a second copy. Docs: `docs/stages.md`.
 import path from 'node:path';
+import { TABS } from '../public/stage-controls.js';
 import { config, readSettings, workflow, ROOT } from './config.mjs';
 import { profileOf } from './profile.mjs';
 
@@ -53,10 +54,15 @@ export function factProse(fact) {
 // other key makes the workflow invalid: a typo is an error, never silence.
 export const STAGE_KEYS = ['id', 'label', 'done', 'aliases', 'auto', 'final', 'next', 'start', 'startLabel', 'tab', 'view'];
 
+// Only complete, feature-level session forms can be selected without an item or round.
+export const STAGE_STEPS = new Map([
+  ['plan', 'plan'], ['review', 'review'], ['ticketReview', 'ticket_review'], ['openPr', 'open_pr'],
+  ['deliver', 'deliver'], ['monitor', 'monitor'], ['cleanup', 'cleanup'],
+]);
 const ID_RE = /^[a-z][a-z0-9_-]*$/;
 const plain = (value) => value !== null && typeof value === 'object'
   && [Object.prototype, null].includes(Object.getPrototypeOf(value));
-const word = (value) => typeof value === 'string' && !!value && value === value.trim() && !/[\r\n]/.test(value);
+const word = (value) => typeof value === 'string' && !!value && value === value.trim().replace(/\s+/g, ' ');
 
 // Names a stage in an error sentence: by its id when it has a usable one, else by its position (1-based).
 function nameOf(stage, i) {
@@ -90,7 +96,7 @@ export function validateWorkflow(def, { pr = false, monitor = false } = {}) {
     else if (seenIds.has(stage.id)) errors.push(`${n} has an id used by another stage`);
     if (typeof stage.id === 'string') seenIds.add(stage.id);
 
-    if (!word(stage.label)) errors.push(`${n} has no label or an invalid single-line label`);
+    if (!word(stage.label)) errors.push(`${n} has no label or an invalid single-line label (use single spaces between words)`);
     else if (stage.label.length > 24) errors.push(`${n} has a label longer than 24 characters`);
 
     if (!isFact(stage.done)) errors.push(`${n} has a "done" fact outside the vocabulary`);
@@ -101,8 +107,14 @@ export function validateWorkflow(def, { pr = false, monitor = false } = {}) {
     for (const key of ['start', 'startLabel', 'tab', 'view']) {
       if (Object.hasOwn(stage, key) && !word(stage[key])) errors.push(`${n} needs a nonempty single line of text for "${key}"`);
     }
+    if (stage.start && !STAGE_STEPS.has(stage.start)) errors.push(`${n} has an unsupported start prompt`);
+    if (stage.startLabel && !stage.start) errors.push(`${n} needs a start prompt for startLabel`);
+    if (stage.tab && !TABS.some(([id]) => stage.tab === id)) errors.push(`${n} has an unknown tab`);
+    if (stage.view && (!['open', 'all', 'map'].includes(stage.view) || (stage.tab && stage.tab !== 'work'))) {
+      errors.push(`${n} needs a work view of open, all or map on the work tab`);
+    }
     if (Object.hasOwn(stage, 'aliases') && (!Array.isArray(stage.aliases) || !stage.aliases.every(word))) {
-      errors.push(`${n} needs a list of nonempty single-line names for "aliases"`);
+      errors.push(`${n} needs a list of nonempty single-line names with single spaces for "aliases"`);
     }
     // Buttons write labels, and old notes may contain an id or alias. Each must round-trip.
     for (const name of [stage.id, stage.label, ...(Array.isArray(stage.aliases) ? stage.aliases : [])].filter(word)) {
@@ -173,11 +185,17 @@ export const workflowError = (errors) => errors.find(e => e !== reserved && e !=
 // `repo` is the repository folder name directly under the projects folder (a feature key `<repo>/<slug>` gives it).
 // Reads the settings fresh on every call, like `workflow()` does for `workflow.json`. Resolution order:
 // `workflows[<repo>]`, `workflows.default`, then `stages` of `workflow.json` — the next one is tried whenever an
-// entry is missing or does not validate, and an invalid entry's errors are kept. A missing, non-object or
-// unreadable `workflows` key goes straight to `workflow.json` with no error of its own. Never an empty `stages`
-// list and never a throw.
+// entry is missing or does not validate, and an invalid entry's errors are kept. An unreadable settings
+// file also falls back to the built-in list with a blocking error until the next successful read.
 export function workflowFor(repo, { monitor = false } = {}) {
-  const raw = readSettings(ROOT, process.env);
+  let raw;
+  try {
+    raw = readSettings(ROOT, process.env);
+  } catch (error) {
+    // JSON parser messages can include fragments of private settings.
+    const why = error instanceof SyntaxError ? 'invalid JSON' : error.code || 'read error';
+    return { stages: workflow().stages, source: 'builtin', errors: [`Cannot reload workflow settings (${why})`] };
+  }
   const workflows = Object.hasOwn(raw, 'workflows') && raw.workflows;
   const hasWorkflows = !!workflows && typeof workflows === 'object' && !Array.isArray(workflows);
 

@@ -6,6 +6,7 @@ import path from 'node:path';
 
 // The Tasks page, "by week" view, on a vault written here: what shows where, in which order.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-board-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 process.env.LYNCEUS_VAULT = vault;
 process.env.LYNCEUS_DATA = path.join(root, 'data');

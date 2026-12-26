@@ -321,3 +321,13 @@ test('reject malformed optional fields, ambiguous pin names and out-of-order evi
   assert.ok(override({ done: 'monitored' }).length);
   assert.deepEqual(override({ auto: false, final: false }), []);
 });
+
+test('names round-trip through one-line writes and signals, and controls need real destinations', () => {
+  const errors = patch => validateWorkflow([{ ...fiveStage[0], ...patch }, ...fiveStage.slice(1)]).errors.join();
+  for (const [field, value] of [['label', 'Code  check'], ['aliases', ['Code\tcheck']], ['tab', 'invalid'],
+    ['view', 'closed'], ['start', 'unknown'], ['start', 'ticket'], ['startLabel', 'Unused']]) {
+    assert.match(errors({ [field]: value }), new RegExp(field));
+  }
+  assert.match(errors({ tab: 'plan', view: 'map' }), /view/);
+  assert.equal(errors({ start: 'plan', startLabel: 'Write outline', tab: 'work', view: 'map' }), '');
+});

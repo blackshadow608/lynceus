@@ -233,7 +233,14 @@ async function handle(req, res, url, json) {
 }
 
 onFacts(notify);
-onProfile(notify);
+// Several profile reads may finish together. Re-scan once with current notes
+// and evidence, including pins that the cold scan could not safely advance.
+let profileRetry;
+onProfile(() => {
+  notify();
+  clearTimeout(profileRetry);
+  profileRetry = setTimeout(writeMovedStages, 100);
+});
 onNotesChanged(writeMovedStages);
 writeMovedStages();
 

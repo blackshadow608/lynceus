@@ -5,7 +5,7 @@ import path from 'node:path';
 import { config, today as todayNow } from './config.mjs';
 import { FACTS, factProse, workflowError, workflowFor } from './workflow-config.mjs';
 import { worktreesOf } from './links.mjs';
-import { branchName } from './profile.mjs';
+import { branchName, treeSettings } from './profile.mjs';
 import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, verifiedRelease, prFacts, prApproved, prMerged } from './stagegit.mjs';
 import { TASK, fenced, subLines, wordsOf, ownerOf, weekOf, priorityOf, dateOf, leadingKey, isTicketKey } from './markers.mjs';
 
@@ -39,6 +39,12 @@ function headOf(md) {
   return (i < 0 ? lines : lines.slice(0, i)).join('\n');
 }
 
+// Both the reader and the writer must distinguish Stage from Stage history.
+export function headerField(line) {
+  const m = line.match(/^\*\*([^*]+?):?\*\*:?(?:\s+(.+))?$/);
+  return m && { key: m[1].trim(), value: m[2]?.trim() };
+}
+
 // `**Key:** value` lines above the first section: Goal, Status, Stage, ...
 function keyValues(md) {
   const out = [];
@@ -46,8 +52,8 @@ function keyValues(md) {
   const code = fenced(lines);
   for (const [i, line] of lines.entries()) {
     if (code[i]) continue;
-    const m = line.match(/^\*\*([^*]+?):?\*\*:?\s+(.+)$/);
-    if (m) out.push({ key: m[1].trim(), value: m[2].trim() });
+    const field = headerField(line);
+    if (field?.value !== undefined) out.push(field);
   }
   return out;
 }
@@ -228,13 +234,19 @@ const kvAll = (f, key) => f.kv.filter((k) => k.key.toLowerCase() === key).map((k
 
 // What the git and PR rules read, built once per feature and only when a rule asks.
 // `trees`: one entry per `## Worktrees` line (repo, main checkout, branch, remote). With no such line the feature's own
-// repo is the one tree (branch `<branchPrefix>-<slug>`): an old feature planted in the main checkout, or one whose worktree was
-// removed, still needs its PR and its merge. A repo with no git folder has no tree; a feature already monitored ok or
-// closed was delivered, so a removed worktree line does not send it back. `prs`: the `**PR:**` lines.
-function deliveryOf(f, { delivered = false } = {}) {
+// repo is the one tree. Configured workflows recover the branch from the worktree settings.
+// The built-in path keeps its global prefix and its exception for an earlier successful monitor.
+// A repo with no git folder has no tree. `prs`: the `**PR:**` lines.
+function deliveryOf(f, { delivered = false, guarded = false } = {}) {
   const one = (repo, branch) => {
     const main = mainOf(repo);
-    return { repo, main, branch: branch || (f.slug ? branchName(config.branchPrefix, f.slug) : null), remote: hasRemote(main) };
+    if (!branch && f.slug) {
+      if (guarded) {
+        const tree = treeSettings({ repo, slug: f.slug });
+        branch = tree.profile.reading ? null : tree.branch;
+      } else branch = branchName(config.branchPrefix, f.slug);
+    }
+    return { repo, main, branch, remote: hasRemote(main) };
   };
   const trees = f.worktrees.length
     ? f.worktrees.map((w) => one(w.repo, w.branch))
@@ -303,11 +315,11 @@ function stagesOf(f) {
   const guarded = workflowSource !== 'builtin' || !!invalid;
   const pin = kvAll(f, 'stage')[0];
   const said = pin?.toLowerCase();
-  // Prefer a whole name over a shorter prefix. Older pins can have text after the stage name.
+  // Only legacy built-in pins can have text after the stage name.
   const names = (s) => [s.id, s.label, ...(Array.isArray(s.aliases) ? s.aliases : [])]
     .filter((w) => typeof w === 'string' && w).map((w) => w.toLowerCase());
   let explicit = said ? defs.findIndex((s) => names(s).includes(said)) : -1;
-  if (said && explicit < 0) explicit = defs.findIndex((s) => names(s).some((w) => said.startsWith(w + ' ')));
+  if (!guarded && said && explicit < 0) explicit = defs.findIndex((s) => names(s).some((w) => said.startsWith(w + ' ')));
   const stalePin = pin && explicit < 0 ? { word: pin, labels: defs.map((s) => s.label) } : null;
   const pinned = defs[explicit];
   const pinnedFinal = pinned?.final && pinned.done === 'closed';
@@ -318,7 +330,17 @@ function stagesOf(f) {
   const monitoring = stableMonitor(config.dataDir, f.key, policies, release, closedNote);
   let delivery = null;
   // An old monitor result must not hide a withdrawn release when the worktree is gone.
-  const dl = () => (delivery ||= deliveryOf(f, { delivered: (!guarded && monitoredOk && !direct) || closedNote }));
+  const dl = () => (delivery ||= deliveryOf(f, { guarded, delivered: (!guarded && monitoredOk && !direct) || closedNote }));
+  // A short sequence may have no build or review stage. Its delivery action
+  // and its delivery fact still need all outstanding work resolved.
+  let deliveryBlock = null;
+  if (guarded && isFeature && !closedNote) {
+    if (!built || f.tasks.some(t => !['done', 'cancelled'].includes(t.state))) {
+      deliveryBlock = 'Finish the tickets and tasks before delivery.';
+    } else if (f.rounds.some(r => r.done < r.total)) {
+      deliveryBlock = 'Resolve the open review comments before delivery.';
+    }
+  }
   const test = (rule) => {
     // A closed feature asks no PR and no git: what it needed is held, so its stage can reach Done.
     if (closedNote && isFeature && (rule === 'reviewed' || rule === 'delivered')) return true;
@@ -348,6 +370,7 @@ function stagesOf(f) {
     }
     // Deliver: a local repo, the feature branch is in the branch of the main checkout; a repo with a remote, every PR is merged.
     if (rule === 'delivered') {
+      if (deliveryBlock) return false;
       if (!isFeature || release) return true;
       const d = dl();
       if (direct && !d.trees.length) return false;
@@ -370,7 +393,7 @@ function stagesOf(f) {
   // progress, manual jumps, auto moves and pins already present on disk.
   const done = guarded || explicit < 0 ? defs.map(s => test(s.done)) : null;
   const gate = guarded ? defs.findIndex((s, i) => requiresProof(s.done) && !done[i]) : -1;
-  const missing = gate < 0 ? null : `Complete ${defs[gate].label} first (${defs[gate].done}).`;
+  const missing = gate < 0 ? null : (defs[gate].done === 'delivered' && deliveryBlock) || `Complete ${defs[gate].label} first (${defs[gate].done}).`;
   const blockedPin = gate >= 0 && explicit > gate ? `Cannot use the stage "${pin}". ${missing}` : null;
   const workflowBlock = invalid || (stalePin && `Remove the unknown stage "${stalePin.word}" first.`);
   const closeBlock = workflowBlock || missing;
@@ -415,18 +438,19 @@ function stagesOf(f) {
     // Build and review: while a ticket is open the work is the open work (Work tab); when every ticket is done the
     // work is the review (Review tab, where the round files are), and only then is a review session offered.
     const inBuild = rule === 'reviewed' && !built;
-    s.tab = defs[i].tab || (rule === 'hasPlan' ? 'plan' : rule === 'reviewed' && built ? 'review' : ['hasTickets', 'allTicketsDone', 'reviewed'].includes(rule) ? 'work' : null);
+    const work = inBuild || rule === 'hasTickets' || rule === 'allTicketsDone';
+    s.tab = defs[i].tab || (defs[i].view || work ? 'work' : rule === 'hasPlan' ? 'plan' : rule === 'reviewed' ? 'review' : null);
     // A stage can name the session that does its work: a prompt in workflow.json and a button label.
-    s.start = inBuild ? null : defs[i].start || null;
-    s.startLabel = inBuild ? null : defs[i].startLabel || null;
+    s.start = inBuild && defs[i].start === 'review' ? null : defs[i].start || null;
+    s.startLabel = s.start ? defs[i].startLabel || null : null;
     // Tickets shows the whole list; Build shows what is still open.
-    s.view = defs[i].view || (rule === 'hasTickets' ? 'all' : rule === 'allTicketsDone' || inBuild ? 'open' : null);
+    s.view = s.tab === 'work' ? defs[i].view || (rule === 'hasTickets' ? 'all' : 'open') : null;
     s.files = rule === 'reviewed' ? f.rounds.map((r) => r.rel).reverse() : f.docs.filter((d, j) => globs.some((g) => globRe(g).test(local[j]))).map((d) => d.rel);
   });
   const now = stages.find((s) => s.state === 'current');
   const unverified = checkDirect && !release && (now?.done === 'reviewed' || now?.done === 'delivered');
   return { stages, ahead, moved, release, monitoring, unverified, workflowSource, workflowErrors, stalePin,
-    workflowBlock, closeBlock, blockedPin, source: explicit >= 0 && !blockedPin ? 'note' : 'files',
+    workflowBlock, deliveryBlock, closeBlock, blockedPin, source: explicit >= 0 && !blockedPin ? 'note' : 'files',
     current: now?.label || defs.at(-1).label, finished: !closeBlock && (!now || now.final) };
 }
 

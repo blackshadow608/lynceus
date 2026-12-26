@@ -31,9 +31,9 @@ One list, `TOOLS` in `src/mcp-tools.mjs`: name, description (when to use it, wha
 
 ### Repository stages
 
-`features` appends the ordered stage labels to each open feature. The resume brief (`feature`), `next` and `tickets` also include the sequence. Finished and closed features stay out of the open list. Use their key to read them individually.
+`features` appends the ordered stage labels to each open feature. The resume brief (`feature`), `next` and `tickets` also include the sequence. Finished and closed features stay out of the open list. A project named `constructor` and its features have independent waiting lists. The standalone tickets command waits for the target profile to show the same sequence as a warm server. Use their key to read them individually.
 
-`feature` and `next` report each workflow diagnostic. A stale pin gets a separate line with the original word and all accepted labels. A recognized pin that skips required evidence names the missing check. The reported stage and step offers use the checked position. A jump or pin cannot unlock later actions. An invalid workflow or stale pin blocks Deliver, Monitor, cleanup and Close until corrected.
+`feature` and `next` report each workflow diagnostic. A stale pin gets a separate line with the original word and all accepted labels. A recognized pin that skips required evidence names the missing check. The reported stage and step offers use the checked position. An active `startLabel` names the corresponding step without changing its id or permissions. Even with no build or review stage, outstanding work or comments prevent Deliver and Close. A jump or pin cannot unlock later actions. An invalid workflow or stale pin blocks Deliver, Monitor, cleanup and Close until corrected.
 
 `next` chooses the “Do now” call by the current stage’s `done` fact. A repository can name its delivery stage Ship and its monitoring stage Soak. The suggested calls still use `deliver` and `monitor` and identify the page button and the repository stage. A stage with no corresponding action, such as a file requirement, gets an explanation and no suggested call. The step list uses the repository labels in refusals and identifies a missing stage by its fact. See [Stages](stages.md#stages).
 

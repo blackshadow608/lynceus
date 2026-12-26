@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 // A feature with worktrees in two repos (`app` and `svc`): the review base is per worktree folder, and the fix
 // sessions of a round run in the worktree of the repo named by its `**Repo:**` line.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-two-repos-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 fs.mkdirSync(vault, { recursive: true });

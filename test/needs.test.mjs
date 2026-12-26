@@ -7,6 +7,7 @@ import path from 'node:path';
 // The Tasks page: the "Needs you" strip, the agent marks from the run map, the R1 counter,
 // and "agent cannot start".
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-needs-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 process.env.LYNCEUS_VAULT = vault;
 process.env.LYNCEUS_DATA = path.join(root, 'data');

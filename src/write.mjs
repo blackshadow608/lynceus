@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config, today } from './config.mjs';
 import { canMove } from './workflow-config.mjs';
-import { ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo } from './vault.mjs';
+import { ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo, headerField } from './vault.mjs';
 import { pluginOfNote, runningNow } from './plugins.mjs';
 import { PR_URL } from './stagegit.mjs';
 import { TASK, fenced, subLines, checkPriority, setPriority, setDoneDate, setWeek, setDue, checkWeek, checkDue, setWords, checkWords, setKey, setOwner, checkKey, ownerOf } from './markers.mjs';
@@ -93,12 +93,13 @@ const LOOSE_NOTE = /^Plans\/[^/]+\/(?!project\.md$)[^/]+\.md$/i;
 // feature whose first home edit will create the note next to its folder.
 function homeFeature(file) {
   const key = noteKey(file);
-  return scanVault().features.find((item) =>
-    item.kind === 'feature' && noteKey(item.home || `${item.folder}.md`) === key);
+  const f = scanVault().features.find(item => item.kind === 'feature' &&
+    ((item.home && noteKey(item.home) === key) || (item.folder && noteKey(`${item.folder}.md`) === key)));
+  if (f?.home && noteKey(f.home) !== key) throw new Conflict('The feature has another home note. Reload and try again.');
+  return f;
 }
 
-function checkStage(file, text, { auto = false, feature } = {}) {
-  const f = feature ?? homeFeature(file);
+function checkStage(f, text, { auto = false } = {}) {
   if (!f) return;
 
   if (f.workflowBlock && f.workflowErrors.includes(f.workflowBlock)) throw new Error(`Cannot set the stage because ${f.workflowBlock}.`);
@@ -706,15 +707,14 @@ const actions = {
     if (key === 'Rechecked' && !recheck(text)) throw new Error('Provide the completed UTC timestamp, pass and a description of the successful feature recheck.');
     if (key === 'Closed' && text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('The Closed line holds a date: YYYY-MM-DD.');
     edit(file, (lines) => {
-      if (key === 'Stage' && text) checkStage(file, text, options);
-      if (key === 'Closed' && text) {
-        const why = homeFeature(file)?.closeBlock;
-        if (why) throw new Error(why);
+      if (key === 'Stage' || key === 'Closed') {
+        const f = options?.feature ?? homeFeature(file);
+        if (key === 'Stage' && text) checkStage(f, text, options);
+        if (key === 'Closed' && text && f?.closeBlock) throw new Error(f.closeBlock);
       }
-      const code = key === 'Stage' ? fenced(lines) : [];
+      const code = fenced(lines);
       const end = headEnd(lines, code);
-      const isKey = (l, k) => new RegExp(`^\\*\\*${k}\\b[^*]*\\*\\*`, 'i').test(l);
-      const i = lines.findIndex((l, n) => n < end && !code[n] && isKey(l, key));
+      const i = lines.findIndex((l, n) => n < end && !code[n] && headerField(l)?.key.toLowerCase() === key.toLowerCase());
       if (key === 'Rechecked' && i >= 0) {
         const old = lines[i].match(/^\*\*Rechecked:\*\* (.+)$/i);
         if (!old || !recheck(old[1]) || old[1].slice(0, 24) >= text.slice(0, 24)) throw new Conflict('Check the existing recheck before recording another result.');
@@ -723,7 +723,7 @@ const actions = {
       else if (i >= 0 && key === 'Stage' && LOOSE_NOTE.test(String(file)) && !lines.slice(0, end).some((l, n) => !code[n] && KIND_LINE.test(l))) {
         // A loose plan note is a feature by its Stage line or its Kind line: removing the first keeps it a feature.
         lines[i] = '**Kind:** feature';
-      } else if (i >= 0) lines.splice(i, lines[i + 1]?.trim() === '' ? 2 : 1);
+      } else if (i >= 0) lines.splice(i, i + 2 < lines.length && !lines[i + 1].trim() ? 2 : 1);
       else if (text) {
         let after = -1;
         for (let n = 0; n < end; n++) if (!code[n] && (/^\*\*[^*]+\*\*/.test(lines[n]) || /^# /.test(lines[n]))) after = n;

@@ -75,6 +75,10 @@ Set `workflows` in Lynceus’s `config.local.json`. Use the repository folder na
 
 `workflowFor(repo)` tries the repository entry, then `workflows.default`, then the built-in stages. The key `default` always selects the shared fallback, even for a folder named `default`. If an entry fails validation, the page and MCP show the errors and use the next valid sequence for reading. Fix the entry before setting or advancing a pin. **Compute it ›** can still clear the pin.
 
+During a live edit, a settings read error or incomplete JSON leaves the Board and MCP readable on the built-in stages. The error blocks advances and Close across repositories until the file is readable again. Reload after saving. Diagnostics omit the contents of the file.
+
+Use single spaces in labels and aliases. For a planning button, set `"start": "plan", "startLabel": "Write outline"`. See the [supported prompts and destinations](stages.md#the-workflow-contract) for the other choices.
+
 ```json
 {
   "workflows": {

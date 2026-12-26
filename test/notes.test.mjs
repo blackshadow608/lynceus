@@ -1393,3 +1393,29 @@ test('newFeature distinguishes a same-named external worktree from the requested
   assert.throws(() => create('app-other'), /worktree folder/);
   assert.equal(create('app').file, 'Plans/app/folder-identity.md');
 });
+
+test('a selected spec prevents a stale Stage or Closed edit from creating a sibling home', () => {
+  workflows({ app: [] });
+  const file = 'Plans/app/old.md';
+  fs.mkdirSync(path.join(vault, 'Plans/app/old'));
+  write('Plans/app/old/spec.md', '# Old\n');
+  for (const body of [stage('Plan'), stage(''), { action: 'close', tasks: 'keep' },
+    { action: 'key', key: 'Closed', value: '' }]) {
+    assert.throws(() => act({ file, ...body }), Conflict);
+    assert.equal(fs.existsSync(path.join(vault, file)), false);
+  }
+  refused('Plans/app/old/spec.md', stage('Plan'), /no stages/);
+});
+
+test('Stage history survives clearing, setting and auto-advancing Stage', () => {
+  const file = 'Plans/app/history.md';
+  const head = '# History\n\n**Kind:** feature\n**Stage history:** Plan\n';
+  write(file, head + '**Stage**: Lost\n');
+  unpin(file);
+  assert.equal(read(file), head);
+  pin(file, 'Tickets');
+  assert.ok(read(file).startsWith(head));
+  write(file, head + '**Stage:** Monitor\n**Monitored:** 2026-12-26 ok\n');
+  writeMovedStages();
+  assert.equal(read(file), head + '**Stage:** Done\n**Monitored:** 2026-12-26 ok\n');
+});
