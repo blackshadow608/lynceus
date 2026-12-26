@@ -43,6 +43,7 @@ Plain text, not an import: a docs file loads only when you read it.
 
 | Before you change | Read |
 | --- | --- |
+| `src/usage.mjs`, `src/usage-providers.mjs`, `src/usage-text.mjs`, `src/codex-usage.mjs`, `public/usage-drawer.js` | `docs/usage-providers.md` |
 | `data/` files, `src/queue.mjs`, `src/outcomes.mjs`, `src/store.mjs`, `src/picks.mjs` | `docs/data-and-queue-runs.md` |
 | `src/write.mjs`, `src/markers.mjs`, note parser in `src/vault.mjs` | `docs/writes.md` |
 | `src/plugins.mjs` (the run of a plugin script), `src/pty-keys.py` | `docs/external-scripts.md` |

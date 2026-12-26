@@ -1,3 +1,4 @@
+import { usageText } from './usage-text.mjs';
 import path from 'node:path';
 import { healthJob } from './health-job.mjs';
 import { estimateFeature, estimateItems, revisionOf } from './estimate-steps.mjs';
@@ -16,7 +17,7 @@ import { rebuild } from './summary.mjs';
 import { featureWithSteps, STEPS } from './steps.mjs';
 import { launchPrompt, swapFolder } from '../public/swapbase.js';
 import { startRun } from '../public/provider.js';
-import { Refusal, fit, asButton, keyOf, oneLine, usageText } from './mcp-tools.mjs';
+import { Refusal, fit, asButton, keyOf, oneLine } from './mcp-tools.mjs';
 
 // The MCP tools that act: `do`, `feature_new`, `job`. Each runs what the page button of the same step runs, with the
 // folder, prompt, item, claim, model and effort of the step list (`src/steps.mjs`) and the refusals of that button.

@@ -102,3 +102,6 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-26 Register usage separately from executors and share normalized readings with the sidebar and MCP — why: a new account window should require no renderer edits and cannot grant or deny execution.
 - 2026-12-26 Show one labeled remaining value per provider and open its details on activation — why: hiding the second slot on small screens lost the only reported Codex window. Preserve keyboard access and space for navigation.
 - 2026-12-26 Keep identity-scoped Codex readings separate from unidentified logs and validate the Claude probe in diagnostics and polling — why: provider changes must not silently substitute another account or a billed model response.
+
+- 2026-12-26 Keep a direct snapshot authoritative even when the CLI omits account identity, distinguish unsupported durations from failures and suppress old logs on sign-out — why: a fallback could invent a five-hour allowance.
+- 2026-12-26 Isolate usage formatting from storage and mark the provider dialog modal — why: a formatter test opened the development database and keyboard-only containment left background navigation visible to screen readers.

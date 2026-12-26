@@ -91,11 +91,12 @@ function detailMeter(m, state, esc) {
   </div>`;
 }
 
-export function usageProviderDetailsHtml(key, usage, { esc, clock }) {
+export function usageProviderDetailsHtml(key, usage, { esc }, offline = false) {
   const u = providerUsage(usage, key);
   const meters = u?.meters?.filter(m => !(m.none && m.key === 'model')) || [{ key: 'session', label: 'Session', none: true }, { key: 'week', label: 'Week', none: true }];
   return `<section class="usage-details"><h2>${esc(providerName(key, u))}</h2>
-    <div class="usage-detail-limits">${meters.map(m => detailMeter(m, u?.state, esc)).join('')}</div>
+    ${meters.length ? `<div class="usage-detail-limits">${meters.map(m => detailMeter(m, offline ? 'unavailable' : u?.state, esc)).join('')}</div>`
+      : `<p class="meta">${esc(stateNames[u?.state] || 'No data')}</p>`}
     ${u?.sources?.filter(x => x.error).map((x) => `<p class="meta"><b>${esc(x.name)}.</b> ${esc(x.note)} ${x.at ? `Last data ${esc(usageAge(x.at))}.` : 'No data yet.'}${x.error ? ` <span class="usage-error">${esc(x.error)}</span>` : ''}</p>`).join('') || ''}
     ${u?.stats ? usageStatsHtml(u.stats, key, { esc }) : ''}
     ${u?.stats?.sessions && u.estimateNote ? `<p class="meta">${esc(u.estimateNote)}</p>` : ''}
@@ -120,5 +121,11 @@ export function healthReportHtml(healthReport, healthRunning, { esc }) {
 
 // The full drawer body: an error line, the dependency report, the spent-limit warning, then each provider's detail.
 export function usageDrawerBodyHtml(usage, usageError, healthReport, healthRunning, fmt, selected) {
-  return `${usageError ? `<p class="usage-error" role="status">${fmt.esc(usageError)}</p>` : ''}${healthReportHtml(healthReport, healthRunning, fmt)}${!selected && usage?.full?.length ? usageWarnHtml(usage, fmt) : ''}${providerKeys(usage).filter(key => !selected || selected === key).map((key) => usageProviderDetailsHtml(key, usage, fmt)).join('')}`;
+  const warning = providerKeys(usage).filter(key => !selected || key === selected).map(key => {
+    const u = providerUsage(usage, key);
+    const spent = u?.meters?.filter(m => !m.none && !meterExpired(m) && m.pct === 100) || [];
+    if (!spent.length) return '';
+    return `<p class="usage-warn" role="status"><b>${fmt.esc(providerName(key, u))} limit used up</b> · ${fmt.esc(spent.map(m => m.label).join(', '))}</p>`;
+  }).join('');
+  return `${usageError ? `<p class="usage-error" role="status">${fmt.esc(usageError)}</p>` : ''}${healthReportHtml(healthReport, healthRunning, fmt)}${warning}${providerKeys(usage).filter(key => !selected || selected === key).map((key) => usageProviderDetailsHtml(key, usage, fmt, !!usageError)).join('')}`;
 }

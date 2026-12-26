@@ -1790,9 +1790,22 @@ async function load(fresh) {
 }
 
 let drawerOpener;
+function usageModal(active) {
+  document.querySelector('.shell').inert = active;
+  document.querySelector('.skip-link').inert = active;
+  if (active) {
+    drawer.setAttribute('role', 'dialog');
+    drawer.setAttribute('aria-modal', 'true');
+  } else {
+    drawer.removeAttribute('role');
+    drawer.removeAttribute('aria-modal');
+  }
+}
+
 function dismissDrawer() {
   if (drawer.hidden) return;
   drawer.hidden = true;
+  usageModal(false);
   if (drawerOpener?.isConnected) drawerOpener.focus({ preventScroll: true });
   drawerOpener = null;
 }
@@ -1800,8 +1813,7 @@ function dismissDrawer() {
 function showDrawer(title, metaHtml, bodyHtml) {
   const opening = drawer.hidden;
   if (opening) drawerOpener = document.activeElement;
-  if (title === 'Provider usage limits') drawer.setAttribute('role', 'dialog');
-  else drawer.removeAttribute('role');
+  usageModal(title === 'Provider usage limits');
   current.taskPanel = null;
   aiReset();
   document.getElementById('drawer-title').textContent = title;
@@ -2659,7 +2671,7 @@ document.addEventListener('click', (e) => {
   }
   else if ((el = hit('[data-doc]'))) openDoc(el.dataset.doc);
   else if (e.target.id === 'drawer-close' || e.target.id === 'drawer-close2') dismissDrawer();
-  else if (!drawer.hidden && !hit('#drawer') && document.contains(e.target)) drawer.hidden = true;
+  else if (!drawer.hidden && !hit('#drawer') && document.contains(e.target)) dismissDrawer();
 });
 document.addEventListener('toggle', (e) => {
   const k = e.target.dataset?.k;
@@ -2715,7 +2727,7 @@ document.addEventListener('keydown', (e) => {
 // A reload can interrupt a pending fetch. A failed navigation must never leave
 // controls from the previous route under the newly selected tab.
 async function navigate() {
-  drawer.hidden = true;
+  dismissDrawer();
   pm.confirm = null; pm.trustAck = false;
   const route = location.hash;
   app.setAttribute('aria-busy', 'true');

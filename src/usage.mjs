@@ -26,7 +26,7 @@ const windowOf = (w) => {
   return Number.isFinite(pct) && pct >= 0 && pct <= 100 && Number.isFinite(resetsAt) ? { pct, resetsAt } : null;
 };
 
-export function readStatusFiles(dir = DIR) {
+export function readStatusFiles(dir = DIR, now = Date.now()) {
   const best = {};
   let names = [];
   try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch { return null; }
@@ -37,7 +37,7 @@ export function readStatusFiles(dir = DIR) {
     const rl = j.rate_limits || j;
     const at = typeof j.captured_at === 'number' ? j.captured_at * 1000 : Date.parse(j.captured_at);
     const session = windowOf(rl.five_hour), week = windowOf(rl.seven_day);
-    if (!Number.isFinite(at) || (!session && !week)) continue;
+    if (!Number.isFinite(at) || at > now + 60_000 || (!session && !week)) continue;
     for (const [key, value] of Object.entries({ session, week })) {
       if (value && (!best[key] || at > best[key].at)) best[key] = { ...value, at };
     }
@@ -160,7 +160,7 @@ export function refreshUsage({ force = false } = {}) {
 const FILE_NOTE = 'Optional snapshots from a local status line collector.';
 const CMD_NOTE = 'The command claude -p "/usage" (runs locally, costs nothing).';
 const ACCOUNT_NOTE = 'Read directly from Codex every five minutes and when you refresh.';
-const LOG_NOTE = 'Local fallback only when no account identity is known. Check the observation time.';
+const LOG_NOTE = 'Local fallback only before the first account reading. Check the observation time.';
 const ESTIMATE_NOTE = 'Token quota estimates are unavailable: indexed token totals do not establish how the provider calculates its account limits.';
 function claudeView({ now, files }) {
   const state = lastError?.startsWith('Sign in') ? 'signed-out' : lastError?.startsWith('Cannot start') ? 'missing' : undefined;
@@ -171,7 +171,7 @@ function claudeView({ now, files }) {
   const meters = [
     meter('session', 'Session', [f(files?.session), c(last?.session)], now, '5h'),
     meter('week', 'Week', [f(files?.week), c(last?.week)], now, '7d'),
-    ...models.map((model, i) => meter(i ? 'model-' + i : 'model', model.name + ' week', [c(model)], now, model.name + ' 7d')),
+    ...models.map((model, i) => meter(i ? 'model-' + i : 'model', model.name + ' week', [c(model)], now, '7d')),
   ];
   if (!models.length) meters.push({ key: 'model', label: 'Model week', none: true });
   return {
@@ -184,7 +184,8 @@ function claudeView({ now, files }) {
 function codexView({ now, indexed }) {
   const { account } = indexed;
   // A weekly-only account must never inherit an old five-hour log observation.
-  const limits = account?.limits ?? indexed.limits;
+  const blocked = ['signed-out', 'missing'].includes(account?.state);
+  const limits = blocked ? null : account?.limits ?? indexed.limits;
   return {
     meters: [meter('session', 'Session', [limits?.session], now, '5h'),
       meter('week', 'Week', [limits?.week], now, '7d')],
@@ -202,7 +203,7 @@ const registry = createUsageRegistry([
   { id: 'codex', label: 'Codex', snapshot: codexView, refresh: local.refresh },
 ]);
 
-export function usageView(now = Date.now(), files = readStatusFiles(), indexed = local.view()) {
+export function usageView(now = Date.now(), files = readStatusFiles(DIR, now), indexed = local.view()) {
   const providers = registry.view({ now, files, indexed, estimateNote: ESTIMATE_NOTE });
   // Keep the legacy Claude credit guard independent of informational provider quotas.
   const { meters, full, sources, refreshing } = providers.claude;

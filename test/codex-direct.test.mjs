@@ -84,8 +84,8 @@ test('direct polls coalesce, run every five minutes and throttle explicit refres
   assert.equal(cache.view().stats.codex.sessions, 1);
 });
 
-test('failed and unusable reads fall back with the original age, recovery replaces the entire snapshot', async () => {
-  let now = start, response = weekly;
+test('only initial failures use logs, a recovered weekly account survives further failures without an ID', async () => {
+  let now = start, response = null;
   const old = start - 45 * minute;
   const cache = createLocalUsageCache({
     now: () => now,
@@ -97,7 +97,6 @@ test('failed and unusable reads fall back with the original age, recovery replac
     readLimits: () => ({ session: { pct: 12, at: old, resetsAt: reset, source: 'Codex rollout log' } }),
   });
   const view = () => usageView(now, null, cache.view()).providers.codex;
-  await cache.refresh();
   for (response of [null, {}]) {
     now += 5 * minute;
     await cache.refresh();
@@ -106,7 +105,7 @@ test('failed and unusable reads fall back with the original age, recovery replac
     assert.equal(meters[0].ageMs, now - old);
     assert.equal(meters[0].aged, true);
     assert.equal(meters[1].none, true);
-    assert.equal(sources[0].at, start);
+    assert.equal(sources[0].at, null);
     assert.ok(sources[0].error);
     assert.doesNotMatch(JSON.stringify(view()), /private/);
   }
@@ -117,6 +116,12 @@ test('failed and unusable reads fall back with the original age, recovery replac
   assert.equal(view().meters[1].source, 'Codex account');
   assert.equal(view().meters[1].remainingPct, 75);
   assert.equal(view().sources[0].error, null);
+  response = null;
+  now += 30_000;
+  await cache.refresh({ force: true });
+  assert.equal(view().meters[0].none, true);
+  assert.equal(view().meters[1].source, 'Codex account');
+  assert.equal(view().state, 'unavailable');
   now = reset;
   assert.equal(view().meters[1].remainingPct, null);
 });

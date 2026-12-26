@@ -225,7 +225,8 @@ function work(s, n) {
 if (args.includes('-p') && args[args.indexOf('-p') + 1] === '/usage') {
   const t = (h) => new Date(Date.now() + h * 3600_000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Europe/Madrid' }).replace(',', '').replace(/(\d+) (\d+:\d+)/, '$1 at $2').replace(/ (AM|PM)/, (m, x) => x.toLowerCase());
   const result = process.env.STUB_USAGE_FAIL ? 'Unknown command' : `Current session: ${process.env.STUB_USAGE || 36}% used · resets ${t(3)} (Europe/Madrid)\nCurrent week (all models): 62% used · resets ${t(50)} (Europe/Madrid)\nCurrent week (Fable): ${process.env.STUB_MODEL_WEEK_PCT || 40}% used · resets ${t(50)} (Europe/Madrid)`;
-  console.log(JSON.stringify({ type: 'result', is_error: !!process.env.STUB_USAGE_FAIL, num_turns: 0, total_cost_usd: 0, result }));
+  console.log(JSON.stringify({ type: 'result', is_error: !!process.env.STUB_USAGE_FAIL, num_turns: 0, total_cost_usd: 0,
+    usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, result }));
   process.exit(0);
 }
 

@@ -7,7 +7,7 @@ import { createUsageRegistry, meter, retryDelay } from '../src/usage-providers.m
 import { usageSummary, usageHeaderHtml, usageDrawerBodyHtml } from '../public/usage-drawer.js';
 import { parseClaudeProbe, parseUsageText, runUsage, readStatusFiles, usageView } from '../src/usage.mjs';
 import { createLocalUsageCache } from '../src/codex-usage.mjs';
-import { usageText } from '../src/mcp-tools.mjs';
+import { usageText } from '../src/usage-text.mjs';
 
 const now = Date.now();
 const fmt = { esc: s => String(s ?? '').replaceAll('<', '&lt;'), clock: String };
@@ -106,7 +106,7 @@ test('clean installs with neither, either or both CLIs are independent and never
   const root = scratch(t);
   const local = name => path.join(root, name);
   const fixture = (name, code) => fs.writeFileSync(local(name), '#!' + process.execPath + '\n' + code, { mode: 0o700 });
-  fixture('claude', `console.log(JSON.stringify({ result: 'Current session: 100% used', num_turns: 0, total_cost_usd: 0 }))`);
+  fixture('claude', `console.log(JSON.stringify({ result: 'Current session: 100% used\\nCurrent week (claude-opus-long-name-20260101): 87% used', num_turns: 0, total_cost_usd: 0 }))`);
   fixture('codex', `import { createInterface } from 'node:readline';
     for await (const line of createInterface({ input: process.stdin })) {
       const { id, method } = JSON.parse(line);
@@ -115,7 +115,7 @@ test('clean installs with neither, either or both CLIs are independent and never
     }`);
   const script = `import {usageOp} from '${new URL('../src/usage.mjs', import.meta.url).href}';
     const u = await usageOp({refresh:true});
-    console.log(JSON.stringify([u.providers.claude.state, u.providers.codex.state, u.full]));`;
+    console.log(JSON.stringify([u.providers.claude.state, u.providers.codex.state, u.full, u.meters[2].short]));`;
   for (const claude of [false, true]) for (const codex of [false, true]) {
     const env = { ...process.env, HOME: root, CODEX_HOME: local('home'), LYNCEUS_CLAUDE: local(claude ? 'claude' : 'absent'),
       LYNCEUS_CODEX: local(codex ? 'codex' : 'absent'), LYNCEUS_CONFIG_LOCAL: local('none.json'), LYNCEUS_DATA: local('data'),
@@ -124,6 +124,64 @@ test('clean installs with neither, either or both CLIs are independent and never
       LYNCEUS_CODEX_ARCHIVED_SESSIONS: local('archive'), LYNCEUS_PLUGINS: local('plugins'),
       LYNCEUS_PLUGIN_MANAGED: local('managed'), LYNCEUS_PLUGIN_STAGING: local('staging') };
     const result = execFileSync(process.execPath, ['--input-type=module', '-e', script], { env, timeout: 15_000 });
-    assert.deepEqual(JSON.parse(result), [claude ? 'ready' : 'missing', codex ? 'ready' : 'missing', claude ? ['Session'] : []]);
+    assert.deepEqual(JSON.parse(result), [claude ? 'ready' : 'missing', codex ? 'ready' : 'missing', claude ? ['Session'] : [], claude ? '7d' : null]);
   }
+});
+
+test('a sign-out suppresses cached Codex logs even when the session index fails', async () => {
+  let at = now, signedOut = false;
+  const cache = createLocalUsageCache({ now: () => at, readAccount() {
+    if (signedOut) throw Object.assign(new Error('private'), { state: 'signed-out' });
+    return null;
+  }, readSessions() {
+    if (signedOut) throw new Error('index unavailable');
+    return [{ provider: 'codex', file: 'log' }];
+  }, readLimits: () => ({ session: reading(20) }) });
+  await cache.refresh();
+  assert.equal(cache.view().limits.session.pct, 20);
+  at += 30_000;
+  signedOut = true;
+  await cache.refresh({ force: true });
+  const result = usageView(at, null, cache.view()).providers.codex;
+  assert.equal(usageSummary(result).value, 'Sign in');
+  assert.ok(result.meters.every(m => m.none));
+});
+
+test('a future status file cannot hide a valid observation, and transport errors dim details', t => {
+  const dir = scratch(t);
+  for (const [file, at] of [['valid', now], ['future', now + 120_000]]) {
+    fs.writeFileSync(path.join(dir, file + '.json'), JSON.stringify({ captured_at: at / 1000,
+      five_hour: { used_percentage: 20, resets_at: (now + 3600_000) / 1000 } }));
+  }
+  const u = usageView(now, readStatusFiles(dir, now), {});
+  assert.equal(u.meters[0].remainingPct, 80);
+  assert.match(usageDrawerBodyHtml(u, 'offline', null, false, fmt, 'claude'), /Last 80% remaining/);
+});
+
+test('valid unsupported account windows replace prior data without starting backoff or reading logs', async () => {
+  let at = now, calls = 0, logs = 0;
+  const cache = createLocalUsageCache({ now: () => at, readAccount() {
+    calls++;
+    return { rateLimits: { limitId: 'codex', primary: { windowDurationMins: calls === 1 ? 300 : 1440, usedPercent: 23 } } };
+  }, readSessions: () => [{ provider: 'codex', file: 'old' }], readLimits: () => { logs++; } });
+  for (let n = 1; n <= 4; n++) {
+    await cache.refresh();
+    const u = usageView(at, null, cache.view()).providers.codex;
+    assert.equal(u.state, 'ready');
+    assert.equal(usageSummary(u).value, n === 1 ? '77%' : 'Not reported');
+    assert.equal(u.sources[0].error, null);
+    at += 300_000;
+  }
+  assert.equal(calls, 4);
+  assert.equal(logs, 0);
+});
+
+test('failed snapshots have visible fallbacks and warnings are scoped to the open provider', () => {
+  const registry = createUsageRegistry([{ id: 'broken', label: 'Broken', refresh() {}, snapshot() { throw Error('private'); } }]);
+  const u = usageView(now, { at: now, week: reading(100) }, {});
+  Object.assign(u.providers, registry.view({ indexed: {} }));
+  assert.match(usageText(u), /Broken: no data \(unavailable\)/);
+  assert.match(usageDrawerBodyHtml(u, '', null, false, fmt, 'broken'), /Unavailable/);
+  assert.match(usageDrawerBodyHtml(u, '', null, false, fmt, 'claude'), /Claude limit used up/);
+  assert.doesNotMatch(usageDrawerBodyHtml(u, '', null, false, fmt, 'codex'), /limit used up/);
 });

@@ -1,3 +1,4 @@
+import { usageText } from './usage-text.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.mjs';
@@ -196,17 +197,6 @@ function taskLines(rows) {
 }
 
 // ---- next -------------------------------------------------------------------
-
-export function usageText(u) {
-  const values = Object.entries(u.providers).map(([id, p]) => {
-    const prefix = id === 'claude' ? '' : p.label + ': ';
-    const status = p.state === 'ready' ? '' : ' (' + p.state + ')';
-    return prefix + p.meters.map(meterText).join(' · ') + status;
-  });
-  return 'Usage: ' + values.join(' · ') + (u.full.length ? ' — FULL: ' + u.full.join(', ') : '');
-}
-
-export const meterText = (m) => (m.none ? `${m.label}: no data` : `${m.label} ${m.pct}%${m.stale || m.aged ? ' (old)' : ''}${m.resetsAt && !m.stale ? `, resets ${when(new Date(m.resetsAt).toISOString())}` : ''}`);
 
 // A sentence start; a tool name (queue_op …) keeps its spelling.
 const cap = (t) => (t.startsWith('queue_op') ? t : t[0].toUpperCase() + t.slice(1));

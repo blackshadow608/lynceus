@@ -82,14 +82,15 @@ try {
   await page.keyboard.press('Escape');
   if (!await usage.evaluate((el) => document.activeElement === el)) failures.push('Usage did not regain focus');
   // The account only reports a week. Keep this visible even on the smallest header.
-  await page.route('**/api/usage', async route => {
+  const weeklyOnly = async route => {
     const data = await (await page.request.get(new URL('/api/usage', board).href)).json();
     data.providers.codex = { label: 'Codex', state: 'ready', meters: [
       { key: 'session', label: 'Session', none: true },
       { key: 'week', label: 'Week', at: Date.now(), pct: 17, remainingPct: 83, source: 'fixture' },
     ] };
     await route.fulfill({ json: data });
-  });
+  };
+  await page.route('**/api/usage', weeklyOnly);
   const original = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 750 });
   await page.reload();
@@ -99,11 +100,16 @@ try {
   await codex.press('Space');
   await page.locator('.usage-details h2').filter({ hasText: /^Codex$/ }).waitFor();
   await page.locator('.usage-details').getByText('Not reported', { exact: true }).waitFor();
+  if (!await page.locator('#drawer[aria-modal="true"]').count() || !await page.locator('.shell').evaluate(el => el.inert))
+    failures.push('Usage dialog did not isolate the background');
   await page.keyboard.press('Shift+Tab');
   if (!await page.locator('#usage-health:focus').count()) failures.push('Usage focus left the panel');
   await activate(page.locator('#drawer-close'));
   if (!await codex.evaluate(el => document.activeElement === el)) failures.push('Wrong provider regained focus');
+  if (await page.locator('.shell').evaluate(el => el.inert)) failures.push('Usage left navigation inert');
+  await page.unroute('**/api/usage', weeklyOnly);
   await page.setViewportSize(original);
+  await page.reload();
   const nav = page.getByRole('link', { name: 'Queue', exact: true });
   await nav.focus();
   const queueResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/tasks');
