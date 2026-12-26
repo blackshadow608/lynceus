@@ -8,7 +8,7 @@
 // rather than copying them. `workflowEvidence` is pure: it writes nothing and makes no network or model
 // call, so tests run it offline against a synthetic store. The CLI opens its own read-only connection.
 
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { KINDS, PAUSES, CLASSES, classify } from './outcomes.mjs';
@@ -49,8 +49,8 @@ export function evidenceSinceTime(value) {
 }
 
 function recoveredCheck(failed, rows) {
-  const end = eventTime(failed.ended_at);
-  if (!(end > eventTime(failed.started_at))) return false;
+  const end = failed.ended_at;
+  if (!(end > failed.started_at)) return false;
 
   // apply() keeps the first pause and replaces the last event. Only finish() records
   // done, so on this row the queue itself establishes failure before success.
@@ -62,8 +62,7 @@ function recoveredCheck(failed, rows) {
   return rows.some((next) => {
     if (next.outcome !== 'done' || !next.session_id || next.session_id === failed.session_id) return false;
     if (next.scope !== failed.scope || next.phase !== failed.phase || next.item_id !== failed.item_id) return false;
-    const start = eventTime(next.started_at);
-    return start > end && eventTime(next.ended_at) > start;
+    return next.started_at > end && next.ended_at > next.started_at;
   });
 }
 
@@ -72,12 +71,12 @@ const GAP_BUCKETS = [['under_5m', 5 * 60_000], ['5m_to_1h', 60 * 60_000], ['1h_t
 const bucketOf = (ms) => GAP_BUCKETS.find(([, max]) => ms < max)[0];
 
 function restartDelay(pause, rows) {
-  const end = eventTime(pause.ended_at);
-  if (!(end > eventTime(pause.started_at))) return NaN;
+  const end = pause.ended_at;
+  if (!(end > pause.started_at)) return NaN;
   let next = Infinity;
   for (const row of rows) {
     if (!sameItem(pause, row)) continue;
-    const start = eventTime(row.started_at);
+    const start = row.started_at;
     if (start >= end && start < next) next = start;
   }
   return next - end;
@@ -85,9 +84,13 @@ function restartDelay(pause, rows) {
 
 // Counts only, for one repository. Both sides of a recovery must be in the inclusive window.
 export function workflowEvidence({ repo, since, store }) {
-  const all = store.allQueueRuns().filter((r) => repoOfScope(r.scope) === repo);
+  // classify compares started_at directly. Use one window of instants for every
+  // metric. Invalid times cannot establish order, even without a cutoff.
   const from = evidenceSinceTime(since);
-  const rows = since ? all.filter((r) => eventTime(r.started_at) >= from) : all;
+  const rows = store.allQueueRuns()
+    .filter((r) => repoOfScope(r.scope) === repo)
+    .map((r) => ({ ...r, started_at: eventTime(r.started_at), ended_at: eventTime(r.ended_at) }))
+    .filter((r) => !since || r.started_at >= from);
 
   const outcomes = zero(KINDS);
   const firstPause = zero(KINDS);
@@ -100,7 +103,7 @@ export function workflowEvidence({ repo, since, store }) {
     if (KINDS.includes(r.outcome)) outcomes[r.outcome]++;
     if (KINDS.includes(r.first_pause)) firstPause[r.first_pause]++;
     const known = KINDS.includes(r.outcome) || r.outcome === 'running';
-    classified[known ? classify(r, all) : 'unknown']++;
+    classified[known ? classify(r, rows) : 'unknown']++;
 
     const phase = picks[r.phase === 'research' ? 'research' : 'build'];
     countPick(phase, 'model', r.model);
@@ -137,6 +140,25 @@ export function evidenceText(e) {
   return lines.join('\n');
 }
 
+// SQLite can rebuild an interrupted writer's index even on a read-only connection.
+// Require whole index blocks, both initialized header copies and room for every
+// committed frame. Layout: https://www.sqlite.org/walformat.html
+function completeWalIndex(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    const blocks = size / 32768;
+    if (!Number.isInteger(blocks) || blocks < 1) return false;
+    const header = Buffer.alloc(96);
+    if (readSync(fd, header) !== header.length || header[12] !== 1
+        || !header.subarray(0, 48).equals(header.subarray(48))) return false;
+    const [frames] = new Uint32Array(header.buffer, header.byteOffset + 16, 1);
+    return frames <= 4062 + (blocks - 1) * 4096;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // Loading the application store would create directories, migrate tables and invalidate caches.
 async function readQueueRuns() {
   const { config } = await import('./config.mjs');
@@ -147,7 +169,7 @@ async function readQueueRuns() {
   // checkpointed file can be read as immutable. Keep live, committed WAL rows visible.
   const uri = pathToFileURL(file);
   if (!existsSync(file + '-wal')) uri.searchParams.set('immutable', '1');
-  else if (!existsSync(file + '-shm')) throw new Error('Queue history needs WAL recovery. Open Lynceus first.');
+  else if (!completeWalIndex(file + '-shm')) throw new Error('Queue history needs WAL recovery. Open Lynceus first.');
   const db = new DatabaseSync(uri.href, { readOnly: true });
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='queue_runs'").get()) return [];

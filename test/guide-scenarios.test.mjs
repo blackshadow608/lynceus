@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { buildScenario } from './fixtures/guide-scenarios/build.mjs';
+import { buildScenario, setupKeys } from './fixtures/guide-scenarios/build.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-corpus-'));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -19,7 +19,7 @@ Object.assign(process.env, {
 });
 delete process.env.LYNCEUS_PROFILE_CMD;
 const { config } = await import('../src/config.mjs');
-const { profileNow, treeSettings, checksOf, PYTHON_OLD } = await import('../src/profile.mjs');
+const { profileForGuide, treeSettings, checksOf, PYTHON_OLD } = await import('../src/profile.mjs');
 const { headBranch, hasRemote, isGitMain } = await import('../src/stagegit.mjs');
 const { workflowEvidence } = await import('../src/evidence.mjs');
 
@@ -75,7 +75,7 @@ test('scratch checkouts select one profile and expose the expected effective key
       assert.deepEqual(c.expected, { source: 'none', keys: {} });
       continue;
     }
-    const p = await profileNow(dir);
+    const p = await profileForGuide(dir);
     if (p.warnings.includes(PYTHON_OLD) || p.error?.includes('python3 not found')) return t.skip('requires Python 3.11+');
     assert.equal(p.error, null);
     assert.deepEqual(p.warnings, []);
@@ -83,11 +83,12 @@ test('scratch checkouts select one profile and expose the expected effective key
     assert.equal(p.source && fs.realpathSync(p.source), sources[c.expected.source] && fs.realpathSync(sources[c.expected.source]));
     const tree = treeSettings({ repo, slug: 'sample', profile: p });
     const effective = p.source ? p.config : {
+      ...p.config,
       git: { base: tree.base || headBranch(dir), branch_prefix: config.branchPrefix },
-      worktree: { setup: tree.setup }, checks: { run: checksOf(dir, repo, p).run },
+      worktree: { ...p.config.worktree, link: tree.link, setup: tree.setup }, checks: { run: checksOf(dir, repo, p).run },
     };
     assert.ok(Object.keys(c.expected.keys).length);
-    for (const [key, value] of Object.entries(c.expected.keys)) assert.deepEqual(at(effective, key), value, key);
+    for (const [key, value] of Object.entries(setupKeys(c))) assert.deepEqual(at(effective, key), value, key);
   }
 });
 

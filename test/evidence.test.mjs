@@ -75,6 +75,38 @@ test('CLI reads saved runs and refuses an orphan WAL without creating its missin
   assert.equal(fs.readFileSync(file + '-wal', 'utf8'), 'incomplete');
 });
 
+test('CLI refuses an incomplete WAL index without repairing any source file', () => {
+  const data = fs.mkdtempSync(path.join(root, 'interrupted-'));
+  const file = path.join(data, 'lynceus.db');
+  // Capture the committed WAL before close checkpoints it, as after a writer crash.
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE queue_runs (scope TEXT, started_at TEXT, outcome TEXT);
+    INSERT INTO queue_runs VALUES ('sample/feat', '2026-12-01T10:00:00Z', 'done')`);
+  const snapshot = () => ['', '-wal', '-shm'].map(suffix => fs.readFileSync(file + suffix));
+  const [main, wal, index] = snapshot();
+  db.close();
+  assert.ok(wal.length > 0);
+  fs.writeFileSync(file, main);
+  fs.writeFileSync(file + '-wal', wal);
+  const torn = Buffer.from(index);
+  torn[48] ^= 1;
+  const missingBlock = Buffer.from(index);
+  for (const offset of [16, 64]) new Uint32Array(missingBlock.buffer, missingBlock.byteOffset + offset, 1)[0] = 4063;
+  for (const incomplete of [Buffer.alloc(0), index.subarray(0, -1), Buffer.alloc(index.length), torn, missingBlock]) {
+    fs.writeFileSync(file + '-shm', incomplete);
+    const before = snapshot();
+    const result = spawnSync(process.execPath, ['src/evidence.mjs', 'sample'], {
+      encoding: 'utf8', env: { ...process.env, LYNCEUS_DATA: data },
+    });
+    const after = snapshot();
+    for (const i of [0, 1, 2]) assert.ok(after[i].equals(before[i]), 'source changed: ' + ['db', 'wal', 'shm'][i]);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Cannot read queue history/);
+  }
+});
+
 test('an empty store: every count is zero', () => {
   const e = workflowEvidence({ repo: 'lynceus', store: storeOf([]) });
   assert.equal(e.runs, 0);
@@ -119,6 +151,20 @@ const attempt = (minute, kind) => apply(newRow({
 const failed = attempt(10, 'check_failed');
 const done = attempt(20, 'done');
 const counts = (rows, since) => workflowEvidence({ repo: 'lynceus', since, store: storeOf(rows) });
+
+test('classification orders starts by instant within the inclusive window', () => {
+  const pause = { ...attempt(0, 'paused'), started_at: '2026-12-01T11:00:00+01:00', ended_at: '2026-12-01T11:30:00+01:00' };
+  const finish = { ...attempt(35, 'done'), started_at: '2026-12-01T10:35:00Z' };
+  const rows = [finish, pause];
+  const all = counts(rows);
+  assert.deepEqual([all.runs, all.classified.restarted, all.classified.done], [2, 1, 1]);
+  const recent = counts(rows, finish.started_at);
+  assert.deepEqual([recent.runs, recent.classified.restarted, recent.classified.done], [1, 0, 1]);
+  for (const started_at of ['2026-12-01T11:35:00+01:00', 'invalid']) {
+    assert.equal(counts([finish, { ...pause, started_at }]).classified.restarted, 0);
+  }
+  assert.equal(pause.started_at, '2026-12-01T11:00:00+01:00');
+});
 
 test('restart gaps skip overlapping and invalid times and use the earliest eligible instant', () => {
   const pause = { ...attempt(0, 'paused'), ended_at: at(30) };

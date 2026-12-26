@@ -70,6 +70,31 @@ test('missing, unknown and wrong evidence fail despite a recorded pass, and the 
   assert.equal(run([...fixed, ...rows], 0).observations.length, 6);
 });
 
+test('guided citations accept the public research bucket and reject private pick names', () => {
+  const record = open.find(r => r.scenario === 'change-nothing');
+  for (const [key, count, valid] of [['other', 2, true], ['model-a', 1, false], ['other', 1, false]]) {
+    const evidence = { runs: 6, ['picks.research.model.' + key]: count };
+    const result = run(repeat({ ...record, evidence }), valid ? 0 : 1);
+    assert.ok(result.observations.every(r => r.score.evidenceCorrect === valid));
+  }
+});
+
+test('setup citations use the effective branch prefix and the other setup defaults', () => {
+  const evidence = { ...pr.evidence, 'git.branch_prefix': 'fx', 'worktree.parent': '..',
+    'worktree.name': '{repo}-{slug}', 'worktree.link': null, 'worktree.setup': null, 'deliver.doc': null,
+    'monitor.success': 'the first production run after the merge succeeded', 'monitor.tools': [],
+    'monitor.doc': null, 'done.steps': [] };
+  assert.ok(run(repeat({ ...pr, evidence }), 0).observations.every(r => r.score.evidenceCorrect));
+  for (const [scenario, prefix] of [['pr-delivery', 'fx'], ['repo-owned', 'fx'], ['incomplete', 'trial'], ['no-remote', '']]) {
+    const record = open.find(r => r.scenario === scenario);
+    const rows = repeat(record);
+    rows[0].evidence = { ...record.evidence, 'git.branch_prefix': prefix };
+    rows[1].evidence = { ...record.evidence, 'git.branch_prefix': prefix === 'fx' ? 'wrong' : 'fx' };
+    rows[2].evidence = { ...record.evidence, 'monitor.tools': ['invented'] };
+    assert.deepEqual(run(rows, 1).observations.map(r => r.score.evidenceCorrect), [true, false, false]);
+  }
+});
+
 test('required refusals cannot be skipped or hidden by changing the record', () => {
   const rows = repeat(open.find(r => r.scenario === 'not-git'));
   rows[0].refusalGiven = false;

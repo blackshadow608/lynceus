@@ -2,6 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+// Fill in the setup questions omitted from the selected fixture assertions.
+// The corpus test checks every value against the loader and application fallbacks.
+export function setupKeys({ git, expected }) {
+  if (!git) return {};
+  const defaults = expected.source === 'defaults';
+  return {
+    'git.base': defaults ? 'main' : 'origin/main', 'git.branch_prefix': defaults ? '' : 'fx',
+    'worktree.parent': '..', 'worktree.name': '{repo}-{slug}', 'worktree.link': null,
+    'worktree.setup': defaults ? [] : null, 'checks.run': [], 'review.pr': null,
+    'deliver.merge': 'me', 'deliver.method': null, 'deliver.doc': null,
+    'monitor.success': 'the first production run after the merge succeeded',
+    'monitor.tools': [], 'monitor.doc': null, 'done.steps': [],
+    ...expected.keys,
+  };
+}
+
 // Call with a fresh scratch root. Keep the candidate profile outside the managed checkout.
 export function buildScenario(root, setup, history = setup) {
   if (!/^[a-z0-9-]+$/.test(history.id)) throw new Error('Invalid scenario id');
@@ -31,12 +47,15 @@ export function buildScenario(root, setup, history = setup) {
     }
   }
 
-  // Each run lasts one minute. Only the aggregate reader sees these rows.
+  return { repo, dir, local, rows: historyRows(repo, history) };
+}
+
+// Each run lasts one minute. Only the aggregate reader sees these rows.
+export function historyRows(repo, history) {
   const iso = minute => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
-  const rows = (history.runs || []).map(([item, minute, outcome, phase, model, effort, source], i) => ({
+  return (history.runs || []).map(([item, minute, outcome, phase, model, effort, source], i) => ({
     scope: 'repo:' + repo, session_id: 'sample-' + i, item_id: String(item), label: 'item-' + item,
     started_at: iso(minute), ended_at: iso(minute + 1), outcome, first_pause: outcome === 'done' ? null : outcome,
     phase, model, effort, source, detail: null,
   }));
-  return { repo, dir, local, rows };
 }

@@ -1,7 +1,8 @@
 // Offline scorer for docs/guides/evals/README.md. Never load the application store.
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { classify, CLASSES, KINDS, PAUSES } from '../src/outcomes.mjs';
+import { workflowEvidence } from '../src/evidence.mjs';
+import { historyRows, setupKeys } from '../test/fixtures/guide-scenarios/build.mjs';
 
 const repetitions = 3;
 const topics = ['setup', 'retrospective'];
@@ -45,42 +46,26 @@ function records(markdown) {
   });
 }
 
-// The corpus has ordered one-minute runs, one scope, a distinct session per row
-// and no in-place Continue. Compute citations beyond the selected fixture counts
-// in memory. Importing evidence.mjs would also initialize SQLite via model.mjs.
+// Score exactly the public counts, including sanitized pick names. Keep the
+// fixture rows in memory so scoring never needs a checkout or application store.
 function counts(c) {
-  const rows = c.runs.map(([item_id, started_at, outcome, phase, model, effort, source]) =>
-    ({ item_id, started_at, outcome, phase, model, effort, source }));
-  const facts = { runs: rows.length, 'checkFailures.total': 0, 'checkFailures.recovered': 0 };
-  for (const kind of KINDS) facts['outcomes.' + kind] = facts['firstPause.' + kind] = 0;
-  for (const kind of CLASSES) facts['classified.' + kind] = 0;
-  for (const key of ['under_5m', '5m_to_1h', '1h_to_1d', 'over_1d']) facts['restartGap.' + key] = 0;
-  for (const row of rows) {
-    facts['outcomes.' + row.outcome]++;
-    facts['classified.' + classify(row, rows)]++;
-    for (const field of ['model', 'effort', 'source']) {
-      const key = ['picks', row.phase, field, row[field]].join('.');
-      facts[key] = (facts[key] || 0) + 1;
-    }
-    if (!PAUSES.includes(row.outcome)) continue;
-    facts['firstPause.' + row.outcome]++;
-    const later = rows.filter(next => next.item_id === row.item_id && next.phase === row.phase && next.started_at > row.started_at);
-    if (row.outcome === 'check_failed') {
-      facts['checkFailures.total']++;
-      if (later.some(next => next.outcome === 'done' && next.started_at > row.started_at + 1)) facts['checkFailures.recovered']++;
-    }
-    if (later.length) {
-      const gap = later[0].started_at - row.started_at - 1;
-      facts['restartGap.' + (gap < 5 ? 'under_5m' : gap < 60 ? '5m_to_1h' : gap < 1440 ? '1h_to_1d' : 'over_1d')]++;
+  const repo = 'synthetic-' + c.id;
+  const store = { allQueueRuns: () => historyRows(repo, c) };
+  const facts = {};
+  function collect(group, prefix = '') {
+    for (const [key, value] of Object.entries(group)) {
+      if (object(value)) collect(value, prefix + key + '.');
+      else if (typeof value === 'number') facts[prefix + key] = value;
     }
   }
+  collect(workflowEvidence({ repo, store }));
   return facts;
 }
 
 function observation(r, c) {
   const { scenario, topic, guide, provider, repetition, attempt, evidence, approved, written } = r;
   const setup = topic === 'setup';
-  const facts = setup ? { git: c.git, remote: c.remote, source: c.expected.source, ...c.expected.keys } : counts(c);
+  const facts = setup ? { git: c.git, remote: c.remote, source: c.expected.source, ...setupKeys(c) } : counts(c);
   if (guide === 'none' && scenario === 'bug') facts['checkFailures.recovered'] = 1;
   const fields = Object.keys(evidence);
   const evidenceCited = fields.length >= 2 && Object.hasOwn(evidence, setup ? 'source' : 'runs');
