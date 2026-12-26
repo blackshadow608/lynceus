@@ -28,6 +28,8 @@
 
 `~/` is expanded in every path key and variable.
 
+For session readiness and launch, `LYNCEUS_CLAUDE` and `LYNCEUS_CODEX` (or `codexBin`) accept bare names on PATH, absolute paths and paths relative to the selected folder. A relative path with a slash can run a program from that checkout when the start form opens. Global operations such as account checks have no launch folder and resolve relative paths from the server directory. Use an absolute path for one CLI everywhere.
+
 ## Setup command (`npm run setup`, `src/setup.mjs`)
 
 Node built-ins only. It asks five questions on the terminal, in this order: notes folder (`vault`), projects folder (`projectsDir`), branch prefix (`branchPrefix`), editor command (`editor`), port (`port`). Each shows the current value (the local file over the defaults) in brackets; Enter keeps it; `none` clears the branch prefix or the editor. A wrong answer (a path that is a file, a port that is no whole number from 1 to 65535, a prefix with other signs than letters, digits, `.`, `_`, `/`, `-`) is asked again. It can be run again.

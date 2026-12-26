@@ -266,6 +266,8 @@ function wait(s, reason) {
   s.waiting = reason;
 }
 
+class WriterBusy extends Error {}
+
 async function startNext(s) {
   const item = itemsOf(s.scope).items.find((t) => t.ready && !s.skipped.includes(t.id));
   if (!item) return stop(s, 'idle', 'Queue finished: no item is ready to start.');
@@ -286,9 +288,13 @@ async function startNext(s) {
   // The user can tell the queue to ignore named sessions for this run: a chat that is open in
   // the folder counts as working for as long as it runs anything, even when it will not write
   // a file. Any other session still holds the lock.
-  const others = (await busyIn(await sessions(), item.dir)).filter((name) => !s.ignored.includes(name));
+  const writerReason = async (exceptId) => {
+    const others = (await busyIn(await sessions(), item.dir, exceptId)).filter(name => !s.ignored.includes(name));
+    return others.length ? `Waiting: another session is working in ${item.dir} (${others.join(', ')}).` : null;
+  };
+  const reason = await writerReason();
   if (s.status !== 'running') return;
-  if (others.length) return wait(s, `Waiting: another session is working in ${item.dir} (${others.join(', ')}).`);
+  if (reason) return wait(s, reason);
   const repo = await repoState(item.dir);
   if (s.status !== 'running') return;
   if (repo.dirty.length) return stop(s, 'paused', `Not started: ${item.dir} has ${repo.dirty.length} uncommitted change${repo.dirty.length === 1 ? '' : 's'} (${repo.dirty.slice(0, 3).map((l) => l.slice(3)).join(', ')}). Commit or discard them, so the item starts from a clean state.`);
@@ -309,7 +315,14 @@ async function startNext(s) {
       throw new Error('The ticket changed during launch. Check its status, folder and provider before continuing.');
     }
   };
+  // Sign-in and Codex thread setup can both outlast the first session list.
+  const checkWriters = async (exceptId) => {
+    const reason = await writerReason(exceptId);
+    checkRunning();
+    if (reason) throw new WriterBusy(reason);
+  };
   const prepareBranch = async (validateLaunch) => {
+    await checkWriters();
     if (!repo.git) return;
     const now = await repoState(item.dir);
     if (now.dirty.length || now.head !== repo.head || await currentBranch(item.dir) !== workBranch) {
@@ -332,7 +345,9 @@ async function startNext(s) {
     const run = await runNow(item.runInput);
     if (s.status !== 'running') return;
     const name = research ? researchItem(item.label) : item.label;
-    const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, provider: run.provider || 'claude', model: run.model, effort: run.effort }, { fromQueue: true, checkActive, prepareBranch });
+    const started = await startSession({ key: item.featureKey, cwd: item.dir, prompt: item.prompt, name, item: name, claim, provider: run.provider || 'claude', model: run.model, effort: run.effort }, {
+      fromQueue: true, checkActive, prepareBranch, checkWriters,
+    });
     checkRunning();
     const branches = repo.git ? await branchesOf(item.dir) : {};
     checkRunning();
@@ -342,7 +357,9 @@ async function startNext(s) {
     s.current = { ...rest, run, sessionId: started.sessionId, turnId: started.turnId, startedAt: Date.now(), idlePolls: 0, git: repo.git, workBranch, base: repo.head, branches };
     say(s, `Started${research ? ' research' : ''}: ${item.label} · ${run.model}, effort ${run.effort} (${run.how})${repo.git ? ` · from commit ${repo.head}` : ' · no git in this folder'}`, started.sessionId);
   } catch (e) {
-    if (s.status === 'running') stop(s, 'paused', `Could not start a session for "${item.label}": ${e.message}`);
+    if (s.status !== 'running') return;
+    if (e instanceof WriterBusy) return wait(s, e.message);
+    stop(s, 'paused', `Could not start a session for "${item.label}": ${e.message}`);
   }
 }
 

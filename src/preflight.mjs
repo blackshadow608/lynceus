@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { config } from './config.mjs';
+import { config, providerExecutable } from './config.mjs';
 
 const row = (name, status, message, fix = '') => ({ name, status, message, fix });
 const pass = (name, message) => row(name, 'pass', message);
@@ -17,8 +17,7 @@ const json = (text) => { try { return JSON.parse(text); } catch { return null; }
 
 function command(file, args, timeout = 4000) {
   return new Promise((resolve) => {
-    const bin = file.includes('/') ? path.resolve(file) : file;
-    const child = execFile(bin, args, { cwd: os.tmpdir(), timeout, killSignal: 'SIGKILL', maxBuffer: 256 * 1024 },
+    const child = execFile(file, args, { cwd: os.tmpdir(), timeout, killSignal: 'SIGKILL', maxBuffer: 256 * 1024 },
       (error, out, err) => resolve({ code: error ? error.code : 0, out, err, timedOut: !!error?.killed }));
     child.stdin.end();
   });
@@ -142,7 +141,7 @@ function codexTrustRow(dirs) {
   let matches = false, trusted = false;
   for (const line of tomlLines(text)) {
     if (line.startsWith('[')) {
-      const header = /^\[\s*projects\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\]\s*(?:#.*)?$/.exec(line);
+      const header = /^\[\s*(?:projects|"projects"|'projects')\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\]\s*(?:#.*)?$/.exec(line);
       const key = header?.[1];
       matches = !!key && dirs.includes(key.startsWith("'") ? key.slice(1, -1) : json(key));
     } else if (matches) {
@@ -172,14 +171,27 @@ async function providerRows(label, file) {
 
 // Three rows per provider, in order: CLI, sign-in, folder trust. Claude and Codex only; any other provider
 // (an external executor, which this tool cannot observe at all) gets no check. The CLI and sign-in rows are
-// cached per provider for 60 s; the trust row is a cheap file read, so it is read fresh every call.
+// cached per provider and executable for 60 s. Read folder trust fresh every call.
 export async function preflightFor({ provider, dir, target = real(dir) }) {
   if (!Object.hasOwn(LABEL, provider)) return { ok: true, blocked: false, checks: [] };
   const now = Date.now();
-  let entry = cache.get(provider);
-  if (!entry || now - entry.at >= CACHE_MS) {
-    entry = { at: now, rows: providerRows(LABEL[provider], BIN[provider]()) };
-    cache.set(provider, entry);
+  const configured = BIN[provider]();
+  const file = providerExecutable(configured, dir);
+  // A relative command can be code from the checkout itself. Respect a known
+  // refusal before running it, and still reread trust after a slow probe.
+  if (file !== configured) {
+    const trust = TRUST[provider](trustPaths(dir, target));
+    if (trust.status === 'fail') {
+      const skipped = kind => skip(LABEL[provider] + ' ' + kind, 'Folder trust was declined.');
+      return { ok: false, blocked: true, checks: [skipped('CLI'), skipped('auth'), trust] };
+    }
+  }
+  const key = provider + ':' + file;
+  for (const [k, value] of cache) if (now - value.at >= CACHE_MS) cache.delete(k);
+  let entry = cache.get(key);
+  if (!entry) {
+    entry = { at: now, rows: providerRows(LABEL[provider], file) };
+    cache.set(key, entry);
   }
   const checks = [...await entry.rows, TRUST[provider](trustPaths(dir, target))];
   const blocked = checks.some((c) => c.status === 'fail');

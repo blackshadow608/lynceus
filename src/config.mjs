@@ -112,6 +112,13 @@ export function buildConfig({ dir = ROOT, env = process.env } = {}) {
 const env = process.env;
 export const config = buildConfig();
 
+// Keep bare commands on PATH. Resolve a configured relative path from the launch folder
+// even when a probe runs with a neutral working directory.
+export function providerExecutable(file, dir) {
+  if (!file.includes('/') || path.isAbsolute(file)) return file;
+  return path.resolve(dir ? fs.realpathSync.native(dir) : process.cwd(), file);
+}
+
 // Today as `YYYY-MM-DD`, local time. `LYNCEUS_TODAY` fakes it for a test copy ("Done today", overdue).
 export const today = () => {
   if (env.LYNCEUS_TODAY) return env.LYNCEUS_TODAY;

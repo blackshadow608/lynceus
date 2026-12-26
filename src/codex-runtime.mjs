@@ -2,14 +2,14 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { config } from './config.mjs';
+import { config, providerExecutable } from './config.mjs';
 import { notify } from './events.mjs';
 import { sessionKey, sessionIdentity } from './session-id.mjs';
 
 // Each turn has its own stdio owner. An independent app-server can read the same rollout
 // while reporting an active turn as interrupted. Only events from the original owner count.
-async function connect(cwd, onMessage, onClose, timeoutMs = 30_000) {
-  const child = spawn(config.codexBin, ['app-server', '--listen', 'stdio://'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+async function connect(cwd, onMessage, onClose, { timeoutMs = 30_000, file = providerExecutable(config.codexBin, cwd) } = {}) {
+  const child = spawn(file, ['app-server', '--listen', 'stdio://'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stderr.resume();
   const pending = new Map();
   let nextId = 1;
@@ -74,7 +74,7 @@ async function connect(cwd, onMessage, onClose, timeoutMs = 30_000) {
 export async function codexRateLimits() {
   let client;
   try {
-    client = await connect(undefined, null, null, 5000);
+    client = await connect(undefined, null, null, { timeoutMs: 5000 });
     return await client.rpc('account/rateLimits/read');
   } catch {
     throw new Error('Could not read Codex account limits. Check the CLI and sign-in.');
@@ -82,16 +82,19 @@ export async function codexRateLimits() {
 }
 
 let catalog;
-let catalogAt = 0;
-export function codexModels() {
-  if (catalog && Date.now() - catalogAt < 60_000) return catalog;
-  catalogAt = Date.now();
-  catalog = readCatalog().catch((e) => { catalog = null; throw e; });
-  return catalog;
+export function codexModels(dir) {
+  const file = providerExecutable(config.codexBin, dir);
+  if (catalog?.file === file && Date.now() - catalog.at < 60_000) return catalog.models;
+  const models = readCatalog(file).catch((e) => {
+    if (catalog?.models === models) catalog = null;
+    throw e;
+  });
+  catalog = { file, at: Date.now(), models };
+  return models;
 }
 
-async function readCatalog() {
-  const client = await connect(undefined);
+async function readCatalog(file) {
+  const client = await connect(undefined, null, null, { file });
   try {
     const models = [];
     const seen = new Set();
