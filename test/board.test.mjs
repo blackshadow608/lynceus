@@ -66,3 +66,11 @@ test('New feature keeps a fresh preview while the title changes and resets it fo
   b.chosenRepo = 'second';
   assert.match(render('New Title'), /from <code>trunk/);
 });
+
+test('New feature opens on a populated board with items waiting for the owner', () => {
+  const b = board({ features: [{ key: 'app/demo', title: 'Demo', repo: 'app', needsMe: 2,
+    stages: [], progress: { total: 0 } }] });
+  const html = boardView(b, { addingFeature: true, chip: 'all' }, helpers);
+  assert.match(html, /title="2 items wait for you"/);
+  assert.match(html, /id="nf-title"/);
+});

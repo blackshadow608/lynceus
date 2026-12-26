@@ -33,7 +33,7 @@ export function newFeatureWorktreeLine(b, helpers, preview) {
 // One feature = two lines. Line 1: name and where it lives. Line 2: the next step.
 // Right side: where it is in the pipeline, how much is done, what waits for you, when it last moved.
 export function boardRow(f, helpers) {
-  const { esc, enc, plain, STATES, agentsPill, failedPill, stepLine, ago } = helpers;
+  const { esc, enc, plain, plural, STATES, agentsPill, failedPill, stepLine, ago } = helpers;
   const p = f.progress;
   const doc = f.kind === 'doc';
   const at = f.stages.findIndex((s) => s.state === 'current');

@@ -117,3 +117,4 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-26 Preserve whether the profile supplied `git.base` and qualify local and remote branch refs for comparison and creation — why: neither a loader default nor a tag is a branch choice.
 - 2026-12-26 Prefer the qualified starting ref in the branch creation reflog for review, falling back to its starting commit if the ref is gone — why: the main checkout can be on unrelated work and the existing Worktrees note format stays intact.
 - 2026-12-26 Keep the latest New feature preview separate from the submitted choice and discard it on repo change — why: a green preview can have no submitted base even when the board plan is stale.
+- 2026-12-26 Pass the board's existing plural formatter into the Needs you row — why: the populated board must render before the owner can open New feature and preview a branch.
