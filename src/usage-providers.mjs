@@ -1,9 +1,11 @@
 // Usage adapters report observations. They never grant permission to execute a turn.
 const HALF_HOUR = 30 * 60_000;
 
+const validReset = value => value == null || (Number.isFinite(value) && Math.abs(value) <= 8.64e15);
+
 export function meter(key, label, candidates, now, short = label) {
   const reading = candidates.filter(c => c && Number.isFinite(c.pct) && c.pct >= 0 && c.pct <= 100 &&
-    Number.isFinite(c.at) && c.at <= now + 60_000 && (c.resetsAt == null || (Number.isFinite(c.resetsAt) && Math.abs(c.resetsAt) <= 8.64e15)))
+    Number.isFinite(c.at) && c.at <= now + 60_000 && validReset(c.resetsAt))
     .sort((a, b) => b.at - a.at)[0];
   const base = { key, label, short, remainingPct: null, estimatedTokensRemaining: null };
   if (!reading) return { ...base, none: true };
@@ -37,7 +39,7 @@ export function createUsageRegistry(adapters) {
         try {
           data = snapshot(context);
           if (!Array.isArray(data?.meters) || !Array.isArray(data?.sources) ||
-              data.meters.some(m => !m?.key || !m.label) || data.sources.some(s => !s?.name))
+              data.meters.some(m => !m?.key || !m.label || !validReset(m.resetsAt)) || data.sources.some(s => !s?.name))
             throw new Error('Invalid usage snapshot');
         }
         catch { data = { meters: [], sources: [{ name: label, note: '', error: 'Unavailable' }] }; }

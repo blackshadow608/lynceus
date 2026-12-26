@@ -198,3 +198,20 @@ log('closed');
   assert.equal(codex.meters[0].none, true);
   await checkClosed(4);
 });
+
+test('both Codex authentication rejections reach the public snapshot as signed out', async () => {
+  for (const name of ['ChatGPT', 'Codex']) {
+    fs.writeFileSync(bin, `#!${process.execPath}
+import { createInterface } from 'node:readline';
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  if (id) console.log(JSON.stringify(method === 'initialize' ? { id, result: {} } :
+    { id, error: { code: -1, message: '${name} account authentication required to read rate limits' } }));
+}`, { mode: 0o700 });
+    const cache = createLocalUsageCache({ readAccount: codexRateLimits, readSessions: () => [] });
+    await cache.refresh();
+    const u = usageView(Date.now(), null, cache.view()).providers.codex;
+    assert.equal(u.state, 'signed-out');
+    assert.ok(u.meters.every(m => m.none));
+  }
+});

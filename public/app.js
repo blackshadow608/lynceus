@@ -1107,6 +1107,7 @@ async function boardTaskAct(el) {
   if (body.action === 'moveTask' && !body.to) { msg.textContent = 'Pick the note to move the task to first.'; msg.hidden = false; return; }
   if (body.action === 'due' && d.to === 'set' && !body.to) { msg.textContent = 'Pick a date first.'; msg.hidden = false; return; }
   msg.hidden = true;
+  const generation = aiCheck.gen;
   let out;
   try { out = await post('/api/act', { ...body, file: p.file, line: p.line }); } catch (e) {
     // The refusal stays in the panel: nothing was written.
@@ -1116,6 +1117,7 @@ async function boardTaskAct(el) {
   }
   current.text = null;
   await load(false);
+  if (generation !== aiCheck.gen || drawer.hidden) return;
   const fresh = body.action === 'deleteTask' ? null : findTaskRow(current.data, out.file || p.file, out.line);
   if (fresh) { openBoardTask(fresh); toast(body.action === 'moveTask' ? `Moved to ${fresh.file}` : 'Saved to the note'); } else { drawer.hidden = true; toast(body.action === 'deleteTask' ? 'Task deleted' : 'Saved to the note'); }
 }
@@ -1803,7 +1805,7 @@ function usageModal(active) {
 }
 
 function dismissDrawer() {
-  if (drawer.hidden) return;
+  if (drawer.hidden && !drawer.hasAttribute('aria-modal')) return;
   drawer.hidden = true;
   usageModal(false);
   if (drawerOpener?.isConnected) drawerOpener.focus({ preventScroll: true });
@@ -1811,7 +1813,7 @@ function dismissDrawer() {
 }
 
 function showDrawer(title, metaHtml, bodyHtml) {
-  const opening = drawer.hidden;
+  const opening = drawer.hidden || title === 'Provider usage limits';
   if (opening) drawerOpener = document.activeElement;
   usageModal(title === 'Provider usage limits');
   current.taskPanel = null;
@@ -1918,7 +1920,7 @@ function reopenPanel(panel) {
   else if (kind === 'btask') {
     const [file, line] = rest.join(':').split('|').map(decodeURIComponent);
     const row = findTaskRow(current.data, file, line);
-    if (row) openBoardTask(row); else drawer.hidden = true;
+    if (row) openBoardTask(row); else dismissDrawer();
   }
   else if (kind === 'comment') openComment(rest.join(':'));
   else if (kind === 'doc') { docCache.clear(); openDoc(rest.join(':')); }
@@ -1994,7 +1996,7 @@ async function codexAnswer(decision) {
   answer.busy = true;
   try {
     await post('/api/reply', { id, turnId, requestId, token, answers, decision });
-    if (answer.id === id) { drawer.hidden = true; toast('Answer sent'); current.text = null; await load(false); }
+    if (answer.id === id && !drawer.hasAttribute('aria-modal')) { dismissDrawer(); toast('Answer sent'); current.text = null; await load(false); }
   } catch (e) { toast(e.message, true); } finally { answer.busy = false; }
 }
 
@@ -2148,7 +2150,9 @@ async function doAct(el) {
     if (!details?.trim()) return;
     body.value = current.checksAsOf + ' pass ' + details.trim();
   }
+  const generation = aiCheck.gen;
   try { await post('/api/act', { action: d.act, ...body }); } catch (e) { toast(e.message, true); return; }
+  if (generation !== aiCheck.gen) return;
   Object.assign(current, { answering: null, addingDecision: false, addingTask: false, editing: null, stageOpen: null, confirmDelete: null, text: null });
   drawer.hidden = true;
   docCache.clear();
@@ -2481,8 +2485,14 @@ document.addEventListener('click', (e) => {
   else if ((el = hit('[data-summary]'))) {
     post('/api/summary', { doc: current.data.summary.doc }).then(() => { current.text = null; return load(false); }).catch((err) => toast(err.message, true));
   } else if ((el = hit('[data-setcomment]'))) {
+    const generation = aiCheck.gen;
     post('/api/act', { action: 'task', file: el.dataset.file, line: el.dataset.line, to: el.dataset.setcomment })
-      .then(() => { drawer.hidden = true; current.text = null; return load(false); }).then(() => toast('Saved to the round note'), (err) => toast(err.message, true));
+      .then(() => {
+        if (generation !== aiCheck.gen || drawer.hidden) return;
+        dismissDrawer();
+        current.text = null;
+        return load(false);
+      }).then(() => toast('Saved to the round note'), (err) => toast(err.message, true));
   } else if ((el = hit('[data-pr-read]'))) {
     if (!el.disabled) readPr(el);
   } else if ((el = hit('[data-drop]'))) {

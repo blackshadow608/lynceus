@@ -56,3 +56,5 @@ For regression tests use the fixtures in `test/` with isolated directories and s
 For release cleanup run `node --test test/install-verified.test.mjs test/mcp-do.test.mjs`. The latter creates disposable repositories and calls the real scratch MCP endpoint. Check open work, ignored files, lock, branch ancestry, an interruption after closure, a second run and preservation of an unrelated worktree.
 
 Run `node --test test/usage-adapters.test.mjs test/usage-drawer.test.mjs test/codex-direct.test.mjs test/provider-usage.test.mjs` for fixture-only account checks. The installation matrix uses disposable executable paths for both, either or neither CLI. The third provider proves rendering and MCP formatting independent of execution. A scratch process marked with NODE_TEST_CONTEXT or STUB_STATE skips implicit PATH probes. Supply explicit stubs.
+
+The provider suite covers both account login errors at the RPC boundary, failed probes after sign-out, expired MCP values, malformed adapter timestamps and multiple Claude model weeks.

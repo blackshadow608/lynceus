@@ -185,3 +185,70 @@ test('failed snapshots have visible fallbacks and warnings are scoped to the ope
   assert.match(usageDrawerBodyHtml(u, '', null, false, fmt, 'claude'), /Claude limit used up/);
   assert.doesNotMatch(usageDrawerBodyHtml(u, '', null, false, fmt, 'codex'), /limit used up/);
 });
+
+test('named Codex buckets suppress fallback and use the normal refresh interval', async () => {
+  let at = now, reads = 0, logs = 0;
+  const model = { limitId: 'other', primary: { windowDurationMins: 300, usedPercent: 45 } };
+  const cache = createLocalUsageCache({ now: () => at, readAccount() {
+    return ++reads % 2 ? { rateLimitsByLimitId: { other: model } } : { rateLimits: model };
+  }, readSessions: () => [{ provider: 'codex', file: 'old' }], readLimits: () => { logs++; } });
+  for (let n = 0; n < 4; n++, at += 300_000) {
+    await cache.refresh();
+    assert.equal(usageSummary(usageView(at, null, cache.view()).providers.codex).value, 'Not reported');
+  }
+  assert.equal(reads, 4);
+  assert.equal(logs, 0);
+});
+
+test('legacy Codex sign-out followed by timeout cannot revive unscoped logs', async () => {
+  let at = now, step = 0, logs = 0;
+  const cache = createLocalUsageCache({ now: () => at, readAccount() {
+    if (++step === 2) throw Object.assign(new Error(), { state: 'signed-out' });
+    if (step === 3) throw new Error('timeout');
+    return { rateLimits: { primary: { windowDurationMins: 10080, usedPercent: 45 } } };
+  }, readSessions: () => [{ provider: 'codex', file: 'old' }], readLimits: () => { logs++; } });
+  for (const expected of ['55%', 'Sign in', 'Sign in', '55%']) {
+    await cache.refresh({ force: true });
+    assert.equal(usageSummary(usageView(at, null, cache.view()).providers.codex).value, expected);
+    at += 30_000;
+  }
+  assert.equal(logs, 0);
+});
+
+test('MCP separates old and expired readings and isolates invalid adapter timestamps', () => {
+  const valid = { id: 'daily', label: 'Valid', refresh() {}, snapshot: () => ({
+    meters: [meter('daily', 'Daily', [reading(40)], now)], sources: [] }) };
+  const adapters = createUsageRegistry([valid, { ...valid, id: 'wrong', label: 'Bad',
+    snapshot: () => ({ meters: [{ key: 'bad', label: 'Invalid', resetsAt: 1e20 }], sources: [] }) }]);
+  const u = usageView(now, { at: now, week: { ...reading(100), resetsAt: now - 1 },
+    session: { ...reading(98, now - 3600_000), resetsAt: null } }, {});
+  Object.assign(u.providers, adapters.view({ indexed: {} }));
+  const text = usageText(u);
+  assert.match(text, /Week: expired/);
+  assert.doesNotMatch(text, /100%/);
+  assert.match(text, /Session 98% \(old\)/);
+  assert.match(text, /Daily 40%/);
+  assert.match(text, /Bad: no data \(unavailable\)/);
+});
+
+test('Claude sign-out survives a failed retry and extra model windows do not change launch policy', t => {
+  const dir = scratch(t);
+  const bin = path.join(dir, 'claude');
+  const { execFileSync } = process.getBuiltinModule('node:child_process');
+  fs.writeFileSync(bin, '#!' + process.execPath + '\nconsole.log(JSON.stringify({ result: process.env.REPLY }))', { mode: 0o700 });
+  const script = `import {usageView, refreshUsage, limitSpent} from '${new URL('../src/usage.mjs', import.meta.url).href}';
+    let at = Date.now();
+    Date.now = () => at;
+    const rows = [];
+    for (const reply of ['Not logged in', 'Unknown command', 'Current session: 5% used\\nCurrent week (all models): 30% used\\nCurrent week (First): 10% used\\nCurrent week (Second): 100% used']) {
+      at += 31000;
+      process.env.REPLY = reply;
+      await refreshUsage({ force: true });
+      const u = usageView(at, { at: at - 1000, week: { pct: 100, resetsAt: at + 3600000 } }, {});
+      rows.push([u.providers.claude.state, u.providers.claude.full, limitSpent(u)]);
+    }
+    console.log(JSON.stringify(rows));`;
+  const env = { ...process.env, HOME: dir, LYNCEUS_CLAUDE: bin, LYNCEUS_CONFIG_LOCAL: path.join(dir, 'none.json') };
+  const result = execFileSync(process.execPath, ['--input-type=module', '-e', script], { env, timeout: 15_000 });
+  assert.deepEqual(JSON.parse(result), [['signed-out', [], null], ['signed-out', [], null], ['ready', ['Second week'], null]]);
+});

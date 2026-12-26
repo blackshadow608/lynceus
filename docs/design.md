@@ -68,3 +68,5 @@ Follow [Board QA](board-qa.md). Use a scratch vault, real browser clicks, keyboa
 Use one provider button per row in the 192 px sidebar. Show the smallest fresh remaining percentage and its window. Stable adapter order breaks ties. Use the same selection in the narrow header, even when only a weekly limit exists. Show full details on activation, preserve the provider across refreshes and return focus by ID. The panel supports keyboard and touch and requires no hover. See [usage adapters](usage-providers.md).
 
 The usage dialog makes background navigation inert until dismissal. It shows the selected provider’s exhausted windows and source errors. Keep the model name in the details and use 7d for its compact weekly label.
+
+Opening usage from another drawer starts a new focus cycle. A delayed save from an earlier panel must not close that dialog or change its focus.

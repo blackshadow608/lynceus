@@ -107,6 +107,35 @@ try {
   await activate(page.locator('#drawer-close'));
   if (!await codex.evaluate(el => document.activeElement === el)) failures.push('Wrong provider regained focus');
   if (await page.locator('.shell').evaluate(el => el.inert)) failures.push('Usage left navigation inert');
+  // Hold a simulated comment write while usage replaces an already open task drawer.
+  await page.locator('[data-nav="tasks"]').click();
+  await page.locator('[data-nt="open"]').first().click();
+  let releaseSave;
+  const pending = new Promise(resolve => { releaseSave = resolve; });
+  const delayedSave = async route => { await pending; await route.fulfill({ json: { ok: true } }); };
+  await page.route('**/api/act', delayedSave);
+  await page.locator('#drawer-body').evaluate(body => {
+    const button = document.createElement('button');
+    button.dataset.setcomment = 'done';
+    button.id = 'fixture-comment';
+    button.textContent = 'Save fixture';
+    body.prepend(button);
+  });
+  const saving = page.waitForRequest('**/api/act');
+  await page.locator('#fixture-comment').click();
+  await saving;
+  await codex.press('Enter');
+  if (!await page.locator('#drawer-close:focus').count()) failures.push('Replacing a panel did not focus Close');
+  const saved = page.waitForResponse('**/api/act');
+  releaseSave();
+  await saved;
+  await page.getByText('Saved to the round note', { exact: true }).waitFor();
+  if (!await page.locator('#drawer[aria-modal="true"]:visible').count()) failures.push('Late save hid usage');
+  await page.keyboard.press('Escape');
+  if (!await codex.evaluate(el => document.activeElement === el) || await page.locator('.shell').evaluate(el => el.inert))
+    failures.push('Replacing a drawer broke usage dismissal');
+  await page.unroute('**/api/act', delayedSave);
+  await page.locator('[data-nav="board"]').click();
   await page.unroute('**/api/usage', weeklyOnly);
   await page.setViewportSize(original);
   await page.reload();

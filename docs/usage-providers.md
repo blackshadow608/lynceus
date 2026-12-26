@@ -34,3 +34,9 @@ Register a trusted adapter in the array in `src/usage.mjs`. Registration is inde
 A candidate supplies `pct` used from 0 to 100, observation `at` and optional `resetsAt` in milliseconds, and a public `source` label. Use a stable key and short window name. Return windows in tie-break order. A model window needs its own key and model label. Omit unsupported capabilities. An empty candidate list produces a missing meter. Provider states include ready, loading, unknown, missing, signed-out and unavailable. Provider failure must not prevent other providers from responding.
 
 The board and MCP enumerate the registry. The top-level compatibility fields still mirror Claude for the credit guard. A new meter cannot impose a new launch or queue rule. Review admission separately. Add fixture coverage like `test/usage-adapters.test.mjs` and run the [browser checks](board-qa.md).
+
+## Recovery and compatibility
+
+After an authentication rejection, both adapters suppress secondary observations until a successful direct read. A timeout does not restore access. A valid response containing only named model buckets does not supply an account allowance. MCP shows expired windows without percentages. Old readings that have not reset retain their age marker. Reset timestamps must fit the JavaScript Date range. A malformed provider is isolated from healthy peers.
+
+The compatibility fields cover Claude session, account week and the first model week. Additional model windows are visible in provider details and do not extend the server credit guard.

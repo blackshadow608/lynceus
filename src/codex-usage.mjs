@@ -24,6 +24,16 @@ function validWindow(w) {
     Number.isFinite(w.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100;
 }
 
+// A valid model-specific response says nothing about account-wide capacity.
+function modelOnly(raw) {
+  const buckets = raw?.rateLimitsByLimitId;
+  const entries = buckets && typeof buckets === 'object' && !Array.isArray(buckets) ? Object.entries(buckets) : [];
+  if (!entries.length && raw?.rateLimits?.limitId) entries.push([raw.rateLimits.limitId, raw.rateLimits]);
+  return !accountBucket(raw) && entries.length > 0 && entries.every(([name, bucket]) =>
+    name && name !== 'codex' && bucket && (bucket.limitId == null || bucket.limitId === name) &&
+    [bucket.primary, bucket.secondary].some(validWindow));
+}
+
 export function parseCodexAccountLimits(raw, at = Date.now()) {
   const limits = accountBucket(raw);
   const result = {};
@@ -140,6 +150,7 @@ export function observedSessionStats(sessions, now = Date.now()) {
 export function createLocalUsageCache({ readSessions, readAccount, readLimits = readCodexRateLimits,
   now = Date.now, intervalMs = MINUTE, forcedMs = 30_000 }) {
   let last = null, lastAttempt = -Infinity, error = null, running = null;
+  let allowLogFallback = true;
   let account = null, accountAttempt = -Infinity, failures = 0, accountId;
   const files = new Map();
 
@@ -156,8 +167,10 @@ export function createLocalUsageCache({ readSessions, readAccount, readLimits = 
       }
       const limits = parseCodexAccountLimits(raw, at);
       const bucket = accountBucket(raw);
-      if (bucket && ([bucket.primary, bucket.secondary].some(validWindow) ||
-          (bucket.primary === null && bucket.secondary === null))) {
+      const validAccount = bucket && ([bucket.primary, bucket.secondary].some(validWindow) ||
+        (bucket.primary === null && bucket.secondary === null));
+      if (validAccount || modelOnly(raw)) {
+        allowLogFallback = false;
         failures = 0;
         account = { limits, at, error: null };
         return;
@@ -166,6 +179,8 @@ export function createLocalUsageCache({ readSessions, readAccount, readLimits = 
       if (['missing', 'signed-out'].includes(error?.state)) state = error.state;
     }
     failures++;
+    if (state === 'signed-out') allowLogFallback = false;
+    if (!allowLogFallback && account?.state === 'signed-out' && state === 'unavailable') state = 'signed-out';
     if (state !== 'unavailable') {
       files.clear();
       if (last) last.limits = {};
@@ -191,7 +206,7 @@ export function createLocalUsageCache({ readSessions, readAccount, readLimits = 
       const stats = observedSessionStats(sessions, at);
       last = { ...last, at, stats };
       // Rollouts carry no reliable owner identity. Never mix them into an identified account.
-      if (account?.limits || accountId || ['signed-out', 'missing'].includes(account?.state)) {
+      if (!allowLogFallback || accountId || ['signed-out', 'missing'].includes(account?.state)) {
         last.limits = {};
         error = null;
         return;

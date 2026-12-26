@@ -78,7 +78,7 @@ export async function codexRateLimits() {
     return await client.rpc('account/rateLimits/read');
   } catch (error) {
     const state = error.message.startsWith('Cannot start Codex') ? 'missing'
-      : /not logged in|not authenticated|login required|sign in required/i.test(error.message) ? 'signed-out' : 'unavailable';
+      : /not logged in|not authenticated|login required|sign in required|authentication required to read rate limits/i.test(error.message) ? 'signed-out' : 'unavailable';
     throw Object.assign(new Error('Could not read Codex account limits. Check the CLI and sign-in.'), { state });
   } finally { client?.close(); }
 }

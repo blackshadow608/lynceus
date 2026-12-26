@@ -105,3 +105,6 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 
 - 2026-12-26 Keep a direct snapshot authoritative even when the CLI omits account identity, distinguish unsupported durations from failures and suppress old logs on sign-out — why: a fallback could invent a five-hour allowance.
 - 2026-12-26 Isolate usage formatting from storage and mark the provider dialog modal — why: a formatter test opened the development database and keyboard-only containment left background navigation visible to screen readers.
+- 2026-12-26 Keep signed-out state across unsuccessful probes and accept valid model-only Codex replies without account windows — why: a subsequent timeout cannot reauthorize cached collector or log data.
+- 2026-12-26 Keep extra model quotas informational and isolate malformed adapter timestamps — why: additional display data must not expand the historical credit guard or break other MCP results.
+- 2026-12-26 Check the drawer generation before applying delayed saves and focus the selected usage trigger on dismissal — why: a replaced panel must not close a newer modal or leave navigation inert.

@@ -66,3 +66,5 @@ Header percentages show remaining capacity. Click a provider to inspect window r
 - Fixtures: `test/fixtures/codex/` (`rollout-terminal.jsonl`, `rollout-failed.jsonl`, `protocol.json`).
 - **No `test/*.test.mjs` file uses the stub or the fixtures today** (found by grep). So `npm test` does not cover Codex. Not clear from the code how the stub was meant to be run, beyond its header comment.
 - A real Codex start costs money and acts in a repo: use the stub, and set `LYNCEUS_PROJECTS` to a scratch folder.
+
+Authentication failures from both ChatGPT and Codex accounts suppress rollout fallback through failed retries. An account reply containing only model buckets shows no account allowance.

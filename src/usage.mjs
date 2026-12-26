@@ -90,7 +90,7 @@ export function parseUsageText(text, now = Date.now()) {
 }
 
 let last = null;      // { at, ...parsed } of the last good /usage run
-let lastError = null, failures = 0;
+let lastError = null, failures = 0, signedOut = false;
 let running = null;
 let lastAttempt = -Infinity;
 
@@ -147,11 +147,12 @@ export function refreshUsage({ force = false } = {}) {
   if (age < (force ? MIN_FORCED_MS : retryDelay(EVERY_MS, failures))) return Promise.resolve();
   lastAttempt = Date.now();
   running = runUsage()
-    .then((p) => { last = { at: Date.now(), ...p }; lastError = null; failures = 0; })
+    .then((p) => { last = { at: Date.now(), ...p }; lastError = null; failures = 0; signedOut = false; })
     .catch((e) => {
       lastError = e.message;
       failures++;
-      if (/^(Sign in|Cannot start)/.test(lastError)) last = null;
+      if (lastError.startsWith('Sign in')) signedOut = true;
+      if (signedOut || lastError.startsWith('Cannot start')) last = null;
     })
     .finally(() => { running = null; });
   return running;
@@ -163,7 +164,7 @@ const ACCOUNT_NOTE = 'Read directly from Codex every five minutes and when you r
 const LOG_NOTE = 'Local fallback only before the first account reading. Check the observation time.';
 const ESTIMATE_NOTE = 'Token quota estimates are unavailable: indexed token totals do not establish how the provider calculates its account limits.';
 function claudeView({ now, files }) {
-  const state = lastError?.startsWith('Sign in') ? 'signed-out' : lastError?.startsWith('Cannot start') ? 'missing' : undefined;
+  const state = signedOut ? 'signed-out' : lastError?.startsWith('Cannot start') ? 'missing' : undefined;
   if (state === 'signed-out') files = null;
   const f = (w) => w && files && { ...w, at: w.at ?? files.at, source: 'status line file' };
   const c = (w) => w && last && { ...w, at: last.at, source: 'claude -p "/usage"' };
@@ -206,7 +207,9 @@ const registry = createUsageRegistry([
 export function usageView(now = Date.now(), files = readStatusFiles(DIR, now), indexed = local.view()) {
   const providers = registry.view({ now, files, indexed, estimateNote: ESTIMATE_NOTE });
   // Keep the legacy Claude credit guard independent of informational provider quotas.
-  const { meters, full, sources, refreshing } = providers.claude;
+  const { sources, refreshing } = providers.claude;
+  const meters = providers.claude.meters.slice(0, 3);
+  const full = meters.filter(m => !m.none && !m.stale && m.pct === 100).map(m => m.label);
   return { meters, full, sources, refreshing, providers,
     index: { at: indexed.at ?? null, refreshing: !!indexed.refreshing, error: indexed.error ?? null } };
 }

@@ -74,3 +74,5 @@ Open failures appear above recent and quiet work. Combine a status filter with a
 ## Provider limits
 
 The browser smoke test injects a weekly-only account at 320px, opens it with Space and checks focus on Close. Compare Board, Queue, Sessions and launch at 320, 375, 768 and desktop widths with baseline captures. Exercise Enter, Escape, Shift+Tab, touch and refresh. Check both themes, zoom and long provider names. Confirm stale and missing windows differ from zero and that the page width stays within the viewport.
+
+The smoke run holds a mocked comment response while the keyboard opens usage from an existing drawer. Confirm Close receives focus, the late save leaves usage open, and Escape restores the current provider and removes background inertness.
