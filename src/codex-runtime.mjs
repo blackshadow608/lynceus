@@ -210,7 +210,7 @@ function event(s, msg) {
   }
 }
 
-export async function startCodex({ cwd, executable, prompt, model, effort, onThread, onTurn }) {
+export async function startCodex({ cwd, executable, prompt, model, effort, beforeThread, onThread, onTurn }) {
   if (!path.isAbsolute(cwd) || typeof prompt !== 'string' || !prompt.trim()) throw new Error('Codex needs a project folder and a prompt.');
   const s = { cwd, turnId: null, pending: new Map(), patches: new Map(), waiting: false };
   let early = [];
@@ -222,6 +222,7 @@ export async function startCodex({ cwd, executable, prompt, model, effort, onThr
   try {
     const account = await client.rpc('account/read', { refreshToken: false });
     if (account.requiresOpenaiAuth && !account.account) throw new Error('Sign in with codex login before starting a Codex session.');
+    await beforeThread();
     const { thread } = await client.rpc('thread/start', { cwd, ...(model && { model }) });
     if (!validId(thread?.id)) throw new Error('Codex returned no thread ID.');
     s.nativeId = thread.id;

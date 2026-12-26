@@ -123,28 +123,28 @@ async function startClaude({ key, item, dir, executable, text, name, model, effo
   }));
 }
 
-async function startCodexTurn({ key, item, dir, executable, text, model, effort, dryRun, validateTask, callbacks }) {
+async function startCodexTurn({ key, item, dir, executable, text, model, effort, dryRun, validateDispatch, callbacks }) {
   const args = [...(model ? ['--model', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--', text];
   if (dryRun) return { dryRun: true, cwd: dir, command: 'codex', args };
   if (model || effort) {
     const models = await codexModels(executable);
     const selected = model ? models.find((m) => m.model === model) : models.find((m) => m.isDefault);
     if (!selected || (effort && !selected.efforts.includes(effort))) throw new Error('Choose a model and effort supported by your installed Codex.');
-    validateTask();
+    await validateDispatch();
   }
   let savedId;
   try {
-    const result = await startCodex({ cwd: dir, executable, prompt: text, model, effort,
+    const result = await startCodex({ cwd: dir, executable, prompt: text, model, effort, beforeThread: validateDispatch,
       onThread: async (thread) => {
         // Thread setup awaits the provider. Recheck just before it dispatches the turn.
         // Check before addRun marks this ticket in progress in the queue's own view.
         if (callbacks.checkWriters) await callbacks.checkWriters(thread.id);
-        validateTask();
+        await validateDispatch();
         addRun({ sessionId: thread.id, featureKey: key, item, prompt: text, cwd: dir, model, effort });
         savedId = thread.id;
         if (callbacks.onThread) {
           await callbacks.onThread(thread);
-          validateTask();
+          await validateDispatch();
         }
       },
       onTurn: async (turn) => {

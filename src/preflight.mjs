@@ -114,18 +114,23 @@ async function codexTrustRow(dirs, target) {
   const file = path.resolve(codexHome(), 'config.toml');
   if (!fs.existsSync(file)) return warn(name, 'No trust record for this folder.', fix);
   const candidates = config.profile.python ? [config.profile.python] : PYTHON_CANDIDATES;
-  for (const candidate of candidates) {
+  const deadline = performance.now() + 1000;
+  const args = ['-I', '-S', path.join(import.meta.dirname, 'codex-trust.py'), file, ...dirs];
+  for (const [i, candidate] of candidates.entries()) {
     const python = resolveExecutable(candidate, target, { allowLocal: false });
     if (!python) continue;
-    const args = ['-I', '-S', path.join(import.meta.dirname, 'codex-trust.py'), file, ...dirs];
-    const r = await command(python.file, args, 1000);
-    if (r.code !== 0) break;
+    // Reserve time for another interpreter if a shim hangs or lacks tomllib.
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) break;
+    const timeout = i + 1 < candidates.length ? Math.ceil(remaining / 2) : remaining;
+    const r = await command(python.file, args, timeout);
+    if (r.code !== 0) continue;
     switch (r.out.trim()) {
       case 'declined': return fail(name, 'Folder trust is not set to trusted.', fix);
       case 'trusted': return pass(name, 'Folder is trusted.');
       case 'unknown': return warn(name, 'No trust record for this folder.', fix);
+      case 'invalid': return null;
     }
-    break;
   }
   return null;
 }
@@ -137,6 +142,11 @@ export function launchExecutable(provider, target) {
   return null;
 }
 const TRUST = { claude: claudeTrustRow, codex: codexTrustRow };
+
+export function folderTrust(provider, dir, target) {
+  if (!Object.hasOwn(TRUST, provider)) return null;
+  return TRUST[provider](trustPaths(dir, target), target);
+}
 
 const CACHE_MS = 60_000;
 const cache = new Map();
@@ -160,7 +170,7 @@ async function providerRows(provider, executable) {
 export async function preflightFor({ provider, dir, target = real(dir), executable = launchExecutable(provider, target) }) {
   if (!Object.hasOwn(LABEL, provider)) return { ok: true, blocked: false, checks: [] };
   const now = Date.now();
-  const readTrust = () => TRUST[provider](trustPaths(dir, target), target);
+  const readTrust = () => folderTrust(provider, dir, target);
   // A checkout can supply the command even through PATH or an absolute link.
   // Read trust before running it and again after a slow probe.
   if (executable?.local) {

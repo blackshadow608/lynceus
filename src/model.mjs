@@ -27,7 +27,7 @@ import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
-import { launchExecutable, launchFolder, preflightFor } from './preflight.mjs';
+import { folderTrust, launchExecutable, launchFolder, preflightFor } from './preflight.mjs';
 
 const ACTIVE_MS = 120_000;
 const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
@@ -701,14 +701,20 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     validateTask();
   };
   // Readiness is checked here, not in a server gate, so the page button, MCP `do` and the queue share one refusal.
+  const requireReady = (bad) => {
+    if (bad?.status !== 'fail') return;
+    const label = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
+    throw new Error(`${label} is not ready in this folder: ${bad.name} — ${bad.message} ${bad.fix}`.trim());
+  };
   if (!dryRun) {
-    const { blocked, checks } = await preflightFor({ provider, dir, target, executable });
-    if (blocked) {
-      const bad = checks.find((c) => c.status === 'fail');
-      const label = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
-      throw new Error(`${label} is not ready in this folder: ${bad.name} — ${bad.message} ${bad.fix}`.trim());
-    }
+    const { checks } = await preflightFor({ provider, dir, target, executable });
+    requireReady(checks.find(c => c.status === 'fail'));
   }
+  const validateDispatch = async () => {
+    if (executable) requireReady(await folderTrust(provider, dir, target));
+    // The trust reader can itself yield. Keep the synchronous guards last.
+    validateLaunch();
+  };
   if (String(prompt || '').includes(READING_REF)) { await profileNow(dir); prompt = String(prompt).split(READING_REF).join(profileRef(dir)); }
   const text = promptFor(provider, String(prompt || '').trim());
   if (!text) throw new Error('The prompt is empty.');
@@ -739,12 +745,12 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
       }
     }
   }
-  validateLaunch();
   if (callbacks.prepareBranch) {
-    await callbacks.prepareBranch(validateLaunch);
     validateLaunch();
+    await callbacks.prepareBranch(validateLaunch);
   }
-  const result = await start({ key, item, dir, executable, text, name, model, effort, dryRun, validateTask: validateLaunch, callbacks });
+  await validateDispatch();
+  const result = await start({ key, item, dir, executable, text, name, model, effort, dryRun, validateTask: validateLaunch, validateDispatch, callbacks });
   if (!dryRun && claim) {
     // The session may already have edited this task. A failed claim must never cause a retry.
     try {

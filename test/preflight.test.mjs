@@ -835,3 +835,93 @@ test('a provider replaced by its version probe cannot receive login', async () =
   assert.deepEqual(a.invocations(), ['--version']);
   assert.deepEqual(b.invocations(), []);
 });
+
+for (const [hold, forbidden] of [['model/list', 'account/read'], ['account/read', 'thread/start'], ['thread/start', 'turn/start']]) {
+  test(`a new trust refusal during ${hold} prevents ${forbidden}`, async () => {
+    const { dir, invocations } = localCodex('revoke-' + hold.split('/')[0]);
+    const trace = path.join(dir, 'requests');
+    fs.writeFileSync(trace, '');
+    fs.writeFileSync(trace + '.hold', '');
+    const methods = () => fs.readFileSync(trace, 'utf8').split('\n');
+    trustCodex(codexHomeDir, dir, 'trusted');
+    const s = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli', STUB_CODEX_TRACE: trace, STUB_CODEX_HOLD: hold });
+    const body = { provider: 'codex', cwd: dir, prompt: 'revoke', model: 'gpt-6.2-sol', key: 'test', item: hold };
+    const pending = s.post('/api/start', body);
+    try {
+      for (let i = 0; i < 500 && !methods().includes(hold); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(methods().includes(hold));
+      trustCodex(codexHomeDir, dir, 'untrusted');
+      const check = await (await s.post('/api/preflight', { provider: 'codex', dir })).json();
+      assert.equal(check.checks[2].status, 'fail');
+    } finally { fs.unlinkSync(trace + '.hold'); }
+    const result = await pending;
+    assert.equal(result.status, 400);
+    assert.match((await result.json()).error, /Codex folder trust/);
+    assert.ok(!methods().includes(forbidden));
+    assert.ok(!methods().includes('turn/start'));
+    if (hold === 'model/list') assert.equal(invocations().length, 3); // probes and catalog only
+    trustCodex(codexHomeDir, dir, 'trusted');
+    assert.ok((await (await s.post('/api/start', body)).json()).turnId);
+  });
+}
+
+test('automatic Codex trust skips a failing Python shim on both routes', async () => {
+  const { dir, invocations } = localCodex('python-fallback');
+  const shims = path.join(root, 'python-shims');
+  fs.mkdirSync(shims);
+  const failed = path.join(shims, 'python3.14');
+  fs.writeFileSync(failed, '#!/bin/sh\necho "$1 $2" >> "$0.log"\nexit 1\n', { mode: 0o755 });
+  const { PYTHON_CANDIDATES } = await import('../src/profile.mjs');
+  for (const name of PYTHON_CANDIDATES) {
+    try {
+      const file = execFileSync(name, ['-I', '-S', '-c', 'import tomllib, sys; print(sys.executable)'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+      fs.symlinkSync(file.trim(), path.join(shims, 'python3.13'));
+      break;
+    } catch { /* try the next installed interpreter */ }
+  }
+  assert.ok(fs.existsSync(path.join(shims, 'python3.13')));
+  trustCodex(codexHomeDir, dir, 'untrusted');
+  const env = { LYNCEUS_CODEX: './fixture-cli', PATH: shims + ':' + process.env.PATH,
+    LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles') };
+  await refusedCodex(await startServer('ok', env), dir);
+  assert.equal(fs.readFileSync(failed + '.log', 'utf8'), '-I -S\n-I -S\n');
+  const settings = path.join(root, 'pinned-python.json');
+  fs.writeFileSync(settings, JSON.stringify({ profile: { python: failed } }));
+  const pinned = await startServer('ok', { ...env, LYNCEUS_CONFIG_LOCAL: settings });
+  const result = await (await pinned.post('/api/preflight', { provider: 'codex', dir })).json();
+  assert.deepEqual(result.checks.map(c => c.status), ['skip', 'skip', 'warn']);
+  fs.writeFileSync(failed, '#!/bin/sh\nexec /bin/sleep 10\n');
+  await refusedCodex(await startServer('ok', env), dir);
+  assert.deepEqual(invocations(), []);
+});
+
+test('name-dependent Codex shim keeps its command for both probes, catalog and turn', async () => {
+  const { dir, file, invocations } = localCodex('dispatcher');
+  const link = path.join(dir, 'codex');
+  fs.symlinkSync(file, link);
+  const script = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, script.replace('echo ', '[ "$0" = "' + link + '" ] || exit 1\necho '));
+  trustCodex(codexHomeDir, dir, 'trusted');
+  const settings = path.join(root, 'shim.json');
+  fs.writeFileSync(settings, JSON.stringify({ codexBin: link }));
+  const s = await startServer('ok', { LYNCEUS_CONFIG_LOCAL: settings, LYNCEUS_CODEX: '' });
+  const check = await (await s.post('/api/preflight', { provider: 'codex', dir })).json();
+  const result = await s.post('/api/start', { provider: 'codex', cwd: dir, prompt: 'shim', model: 'gpt-6.2-sol', key: 'test', item: 'shim' });
+  assert.deepEqual(check.checks.map(c => c.status), ['pass', 'pass', 'pass']);
+  assert.ok((await result.json()).turnId);
+  assert.deepEqual(invocations(), ['--version', 'login status', 'app-server --listen stdio://', 'app-server --listen stdio://']);
+});
+
+test('a provider symlink retargeted during model lookup cannot dispatch', async () => {
+  const a = localCodex('linked-catalog'), b = localCodex('other-target');
+  const link = path.join(a.dir, 'codex');
+  fs.symlinkSync(a.file, link);
+  const script = fs.readFileSync(a.file, 'utf8');
+  fs.writeFileSync(a.file, script.replace('exec ', `if [ "$1" = app-server ]; then /bin/ln -sf "${b.file}" "${link}"; fi\nexec `));
+  const s = await startServer('ok', { LYNCEUS_CODEX: './codex' });
+  const start = await s.post('/api/start', { provider: 'codex', cwd: a.dir, prompt: 'retarget', effort: 'low' });
+  assert.equal(start.status, 400);
+  assert.match((await start.json()).error, /executable changed/);
+  assert.deepEqual(b.invocations(), []);
+});

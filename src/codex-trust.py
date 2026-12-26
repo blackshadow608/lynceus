@@ -14,8 +14,13 @@ def decision(project):
     return "trusted" if level == "trusted" else "declined"
 
 
-with open(sys.argv[1], "rb") as stream:
-    projects = tomllib.load(stream).get("projects", {})
+try:
+    with open(sys.argv[1], "rb") as stream:
+        projects = tomllib.load(stream).get("projects", {})
+except (OSError, ValueError):
+    # A working parser read an invalid document. Trying another Python won't help.
+    print("invalid")
+    sys.exit(0)
 
 if isinstance(projects, dict):
     # A refusal under either the requested name or a real path wins.

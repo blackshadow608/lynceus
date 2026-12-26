@@ -127,7 +127,9 @@ export function resolveExecutable(name, target, { allowLocal = true } = {}) {
       if (local && !allowLocal) continue;
       fs.accessSync(file, fs.constants.X_OK);
       const stat = fs.statSync(file);
-      if (stat.isFile()) return { file, local, identity: JSON.stringify([file, stat.dev, stat.ino, stat.ctimeMs]) };
+      // A dispatcher may choose a tool by argv[0]. Invoke the selected name,
+      // and bind both that name and its resolved target to the cached checks.
+      if (stat.isFile()) return { file: absolute, local, identity: JSON.stringify([absolute, file, stat.dev, stat.ino, stat.ctimeMs]) };
     } catch { /* Continue past missing or inaccessible PATH entries. */ }
   }
   return null;

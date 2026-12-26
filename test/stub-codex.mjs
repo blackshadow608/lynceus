@@ -88,8 +88,16 @@ function modelRow(name, isDefault) {
     supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'].map((reasoningEffort) => ({ reasoningEffort })) };
 }
 
-createInterface({ input: process.stdin }).on('line', (line) => {
+createInterface({ input: process.stdin }).on('line', async (line) => {
   const { id, method, params: p, result } = JSON.parse(line);
+  const { STUB_CODEX_TRACE: trace, STUB_CODEX_HOLD: hold } = process.env;
+  if (trace && method) {
+    fs.appendFileSync(trace, method + '\n');
+    if (method === hold) {
+      const deadline = Date.now() + 15_000;
+      while (fs.existsSync(trace + '.hold') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
   const ok = (result) => send({ id, result });
   const fail = (message) => send({ id, error: { code: -32600, message } });
   if (method === 'initialize') return ok({ userAgent: 'stub-codex/0.173.0' });
