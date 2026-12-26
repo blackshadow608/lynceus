@@ -45,6 +45,8 @@ Plain text, not an import: a docs file loads only when you read it.
 | --- | --- |
 | `data/` files, `src/queue.mjs`, `src/outcomes.mjs`, `src/store.mjs`, `src/picks.mjs` | `docs/data-and-queue-runs.md` |
 | `src/evidence.mjs` | `docs/data-and-queue-runs.md` |
+| `docs/guides/` (guides, dossiers, rubric and results) | `docs/guides/evals/README.md`, `docs/guides/evals/rubric.md`, the relevant dossier in `docs/guides/research/` |
+| `scripts/guide-score.mjs` | `docs/guides/evals/README.md`, `docs/guides/evals/rubric.md` |
 | `src/write.mjs`, `src/markers.mjs`, note parser in `src/vault.mjs` | `docs/writes.md` |
 | `src/plugins.mjs` (the run of a plugin script), `src/pty-keys.py` | `docs/external-scripts.md` |
 | `public/plugin-tasks.js`, `src/plugins.mjs`, `plugins/`, `plugin.json`, the plugin routes and pages (`public/app.js`, `page.js`), `data/plugins/`, `src/plugin-manager.mjs`, `src/plugin-policy.mjs`, `src/plugin-wasm-runner.mjs`, `plugin-staging/`, `plugin-managed/` | `docs/plugins.md` |
@@ -74,9 +76,7 @@ Read [Interface guide](docs/design.md) and [Board QA](docs/board-qa.md) for UI c
 
 ## Running
 
-`npm start` runs `node --watch src/server.mjs`: the server restarts by itself when a file under `src/` changes, for example when the queue brings in an agent's commit. Without it the page (read from disk on every load) and the server (code loaded at start) drift apart. The queue runs survive a restart (`data/queue.json`).
-
-The running tool (default port 4777) runs from the main checkout. Code in a feature worktree is live only after its branch is merged there.
+`npm start` runs `node --watch src/server.mjs`: the server restarts by itself when a file under `src/` changes, for example when the queue brings in an agent's commit. Without it the page (read from disk on every load) and the server (code loaded at start) drift apart. The queue runs survive a restart (`data/queue.json`). The running tool (default port 4777) runs from the main checkout. Code in a feature worktree is live only after its branch is merged there.
 
 ## Testing
 
