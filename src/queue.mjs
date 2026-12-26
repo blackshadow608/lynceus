@@ -8,7 +8,8 @@ import { runNow } from './pick.mjs';
 import { notify } from './events.mjs';
 import { readRuns, writeRuns, begin, blank, isActive, holderOf, runOrder } from './runs.mjs';
 import { addQueueRun, queueRunEvent, backfillQueueRuns, ingest } from './store.mjs';
-import { onlyLynceusCalls } from './live.mjs';
+import { onlyLynceusCalls, agentByPrefix } from './live.mjs';
+import { sessionIdentity } from './session-id.mjs';
 import { checksOf, profileNow, branchName } from './profile.mjs';
 import { limitSpent } from './usage.mjs';
 
@@ -175,6 +176,9 @@ export async function folderUsers(dir) {
 }
 
 const isOurs = (s, id) => s.id === id || String(s.sessionId).startsWith(id);
+// How a paused message tells the user to look at the current item's session: Claude's own
+// terminal command, or a pointer to the page for every other provider (`sessionIdentity`).
+const lookAt = (id) => sessionIdentity(String(id || '')).provider === 'claude' ? `claude attach ${id}` : `open "${id}" on the Queue page`;
 // Other sessions that are working in this folder right now, by name. A session whose only open tool calls are tools of
 // the Lynceus MCP is a driver that waits for this work or has just started it, not a writer: it does not count (`onlyLynceusCalls`, read from its log,
 // read again now). `folderUsers` ("Remove worktree") still counts it.
@@ -423,16 +427,19 @@ async function tick(s) {
   try {
     const cur = s.current;
     if (!cur) return await startNext(s);
-    const list = await sessions();
-    const status = list ? (list.find((s) => isOurs(s, cur.sessionId))?.status || 'gone') : 'unknown';
-    const working = status === 'busy' || status === 'unknown' || (status === 'gone' && Date.now() - cur.startedAt < 90_000);
-    // The session list cannot be read: wait a little, then ask the user instead of waiting for ever.
-    cur.unknownPolls = status === 'unknown' ? (cur.unknownPolls || 0) + 1 : 0;
-    if (cur.unknownPolls >= 10) return stop(s, 'paused', `The tool cannot read the session list (claude agents --json fails), so it does not know if "${cur.label}" still runs. Look at it: claude attach ${cur.sessionId}`, 'paused');
+    // The current item's agent state, by its own provider (`agentByPrefix` of src/live.mjs: Claude's own list,
+    // matched by the short id `claude --bg` printed and this tool saved, for a bare id; `codexLive` for a
+    // `codex:` id). `undefined` = that provider's own list cannot be read at all right now; `null` = read fine,
+    // but this session is not on it (gone).
+    const agent = agentByPrefix(cur.sessionId);
+    const working = agent === 'working' || agent === undefined || (agent === null && Date.now() - cur.startedAt < 90_000);
+    // The session's own status cannot be read: wait a little, then ask the user instead of waiting for ever.
+    cur.unknownPolls = (agent === undefined || agent === 'unknown') ? (cur.unknownPolls || 0) + 1 : 0;
+    if (cur.unknownPolls >= 10) return stop(s, 'paused', `The tool cannot tell if "${cur.label}" still runs. Look at it: ${lookAt(cur.sessionId)}`, 'paused');
     if (working) {
       cur.idlePolls = 0;
       const limit = workflow().queue?.maxMinutesPerItem || 120;
-      if (Date.now() - cur.startedAt > limit * 60_000) stop(s, 'paused', `"${cur.label}" runs longer than ${limit} minutes. The session was left alone. Look at it: claude attach ${cur.sessionId}`, 'paused');
+      if (Date.now() - cur.startedAt > limit * 60_000) stop(s, 'paused', `"${cur.label}" runs longer than ${limit} minutes. The session was left alone. Look at it: ${lookAt(cur.sessionId)}`, 'paused');
       return;
     }
     if (++cur.idlePolls < 2) return;
@@ -446,7 +453,7 @@ async function tick(s) {
     }
     if (!res.done) {
       const said = await lastMessage(cur.sessionId).catch(() => '');
-      return stop(s, 'paused', `The session stopped, but "${cur.label}" is not done in the notes.${said ? ` Its last message: "${said.slice(0, 220)}"` : ' It may be waiting for you.'} In a terminal: claude attach ${cur.sessionId}`, 'paused');
+      return stop(s, 'paused', `The session stopped, but "${cur.label}" is not done in the notes.${said ? ` Its last message: "${said.slice(0, 220)}"` : ' It may be waiting for you.'} Look at it: ${lookAt(cur.sessionId)}`, 'paused');
     }
     const problem = await gate(cur);
     if (s.status !== 'running' || s.current !== cur) return;

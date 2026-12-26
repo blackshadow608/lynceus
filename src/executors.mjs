@@ -79,8 +79,11 @@ export function createDispatcher(registry) {
 
 const executors = new Map([
   ['claude', { start: startClaude, queue: true, screen: claudeScreen, reply: claudeReply, stop: stopClaudeSession, mcpScreen: true, mcpReply: true }],
-  ['codex', { start: startCodexTurn, manual: 'Start this Codex ticket from its ticket panel',
-    screen: codexRequest, reply: codexRespond, stop: codexStop, mcpScreen: false, mcpReply: false }],
+  // Codex gets a queue seat because it already has the full lifecycle a queue item needs: a status the queue can
+  // poll (`codexLive`, through `agentByPrefix` of src/live.mjs, read by src/queue.mjs), and a stop (`codexStop`).
+  // An external executor of config.local.json has none of that (no screen, no reply, no stop: src/external.mjs),
+  // so it keeps no `queue` entry and stays manual-start only, whatever its model and effort lists say.
+  ['codex', { start: startCodexTurn, queue: true, screen: codexRequest, reply: codexRespond, stop: codexStop, mcpScreen: false, mcpReply: false }],
 ]);
 
 // The user's own executors (`config.local.json`, `docs/executors.md`), registered beside Claude and Codex: a launch

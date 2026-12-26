@@ -287,10 +287,10 @@ test('an external session has no screen, no answer and no stop, and no call fall
   await assert.rejects(stopFor({ id }), { message: 'This session\'s provider ("example") does not support stop.' });
 });
 
-test('the queue never takes an external ticket, and an unregistered agent is refused by name', () => {
+test('the queue never takes an external ticket, Claude and Codex keep it, and an unregistered agent is refused by name', () => {
   assert.deepEqual(queueRestriction('example'), { manualStart: true, why: 'Start this Example agent ticket from its ticket panel' });
   assert.equal(queueRestriction('claude'), null, 'Claude keeps the queue');
-  assert.deepEqual(queueRestriction('codex'), { manualStart: true, why: 'Start this Codex ticket from its ticket panel' });
+  assert.equal(queueRestriction('codex'), null, 'Codex keeps the queue: it has a full lifecycle (screen, reply, stop)');
   for (const bad of ['ghost', 'constructor', '__proto__'])
     assert.throws(() => executorFor(bad), { message: `No agent "${bad}" is registered. Choose one of: claude, codex, example, plainexec.` });
   assert.throws(() => executorFor('example', true), { message: 'Start this Example agent ticket from its ticket panel.' });
