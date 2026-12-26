@@ -71,6 +71,7 @@ test('a fresh run with flags writes the settings and every template file, and sh
 
   assert.ok(r.out.includes(`claude mcp add --transport http -s user lynceus http://localhost:${port}/mcp`), r.out);
   assert.ok(r.out.includes(`[mcp_servers.lynceus]\n   url = "http://localhost:${port}/mcp"\n   tool_timeout_sec = 300`), r.out);
+  assert.match(r.out, /"mcp__lynceus__evidence"/);
   assert.ok(r.out.split('\n').some((l) => l.includes(`${first.vault}/Workflow/README.md`)), 'the pointer names the rules index');
   assert.match(r.out, /Plans\/<repo>\/<feature>\/spec\.md/);
   assert.match(r.out, /Handoffs\/<repo>\//);

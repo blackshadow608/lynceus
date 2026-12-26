@@ -251,7 +251,7 @@ function copyTemplate(vault) {
 }
 
 // The MCP tools that act, and `wait`, are left out: each of their calls should ask (docs/mcp.md "Allow list").
-const ALLOW_TOOLS = ['features', 'feature', 'tickets', 'next', 'tasks', 'agents', 'rule',
+const ALLOW_TOOLS = ['features', 'feature', 'tickets', 'next', 'tasks', 'agents', 'rule', 'evidence',
   'task_add', 'task_set', 'task_move', 'ticket_status', 'decision_add', 'comment_drop', 'research_answer', 'note_act'];
 const ACT_TOOLS = ['do', 'feature_new', 'job', 'queue_op', 'agent_reply', 'agent_stop'];
 const SERVER = 'lynceus';
