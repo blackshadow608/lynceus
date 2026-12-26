@@ -1184,7 +1184,9 @@ export function taskGroups() {
 export function writeMovedStages() {
   for (const f of scanVault().features) {
     if (!f.moved || !f.home) continue;
-    try { act({ action: 'key', file: f.home, key: 'Stage', value: f.moved.to }); } catch { /* the note is being edited: next change tries again */ }
+    try {
+      act({ action: 'key', file: f.home, key: 'Stage', value: f.moved.to }, { auto: true, feature: f });
+    } catch { /* the note is being edited: next change tries again */ }
   }
 }
 

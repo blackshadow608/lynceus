@@ -3,6 +3,7 @@ import { recheck } from './signals.mjs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config, today } from './config.mjs';
+import { canMove } from './workflow-config.mjs';
 import { ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo } from './vault.mjs';
 import { pluginOfNote, runningNow } from './plugins.mjs';
 import { PR_URL } from './stagegit.mjs';
@@ -88,6 +89,30 @@ function edit(rel, change, { plugin = false, readOnly = false } = {}) {
 
 const LOOSE_NOTE = /^Plans\/[^/]+\/(?!project\.md$)[^/]+\.md$/i;
 
+// Use the same workflowFor(repo) result as the current stage, including for a
+// feature whose first home edit will create the note next to its folder.
+function checkStage(file, text, { auto = false, feature } = {}) {
+  const key = noteKey(file);
+  const f = feature ?? scanVault().features.find((item) =>
+    item.kind === 'feature' && noteKey(item.home || `${item.folder}.md`) === key);
+  if (!f) return;
+
+  // The reserved name and a cold profile are notices, as in stagesOf.
+  const error = f.workflowErrors.find((e) => e !== 'the repo profile is still being read'
+    && !e.startsWith('the repository "default" cannot have its own workflow:'));
+  if (!auto && error) throw new Error(`Cannot set the stage because ${error}.`);
+  const word = text.toLowerCase();
+  const to = f.stages.find((s) => [s.id, s.label, ...(s.aliases || [])]
+    .some((name) => typeof name === 'string' && name.toLowerCase() === word));
+  if (!to) throw new Error(`Unknown stage "${text}". Choose one of ${f.stages.map((s) => s.label).join(', ')}.`);
+  if (auto) return; // stagesOf already advanced to this destination.
+  if (f.stalePin) throw new Error(`Remove the unknown stage "${f.stalePin.word}" first.`);
+  const from = f.stages.find((s) => s.state === 'current');
+  if (!from) throw new Error('There is no current stage.');
+  const move = canMove(f.stages, from.id, to.id);
+  if (!move.ok) throw new Error(move.why);
+}
+
 const short = (s) => (s.length > 90 ? `${s.slice(0, 90)}…` : s);
 
 // The one line equal to `line`, outside code blocks. Not found: it changed since the page loaded.
@@ -147,7 +172,7 @@ export function validateTaskClaim(claim, context = null) {
 }
 // The ticket statuses the tool writes. `close` adds a reason in brackets.
 const STATUS = /^(ready-for-agent|needs-human|done|cancelled)( \([^()]{1,100}\))?$/;
-const headEnd = (lines) => { const i = lines.findIndex((l) => /^## /.test(l)); return i < 0 ? lines.length : i; };
+const headEnd = (lines, code) => { const i = lines.findIndex((l, n) => !code[n] && /^## /.test(l)); return i < 0 ? lines.length : i; };
 
 
 // The folders a `repo:` line may name: the folders under the projects folder, but no git worktree
@@ -671,27 +696,29 @@ const actions = {
   },
 
   // Set, change or remove a `**Key:** value` line above the first section (Stage, Now, Next).
-  key({ file, key, value }) {
-    if (!/^(Stage|Now|Next|Closed|Rechecked)$/.test(key)) throw new Error('This line cannot be edited from here.');
+  key({ file, key, value }, options) {
+    if (typeof key !== 'string' || !/^(Stage|Now|Next|Closed|Rechecked)$/.test(key)) throw new Error('This line cannot be edited from here.');
     const text = oneLine(value);
     if (key === 'Rechecked' && !recheck(text)) throw new Error('Provide the completed UTC timestamp, pass and a description of the successful feature recheck.');
     if (key === 'Closed' && text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('The Closed line holds a date: YYYY-MM-DD.');
     edit(file, (lines) => {
-      const end = headEnd(lines);
+      if (key === 'Stage' && text) checkStage(file, text, options);
+      const code = key === 'Stage' ? fenced(lines) : [];
+      const end = headEnd(lines, code);
       const isKey = (l, k) => new RegExp(`^\\*\\*${k}\\b[^*]*\\*\\*`, 'i').test(l);
-      const i = lines.findIndex((l, n) => n < end && isKey(l, key));
+      const i = lines.findIndex((l, n) => n < end && !code[n] && isKey(l, key));
       if (key === 'Rechecked' && i >= 0) {
         const old = lines[i].match(/^\*\*Rechecked:\*\* (.+)$/i);
         if (!old || !recheck(old[1]) || old[1].slice(0, 24) >= text.slice(0, 24)) throw new Conflict('Check the existing recheck before recording another result.');
       }
       if (i >= 0 && text) lines[i] = `**${key}:** ${text}`;
-      else if (i >= 0 && key === 'Stage' && LOOSE_NOTE.test(String(file)) && !lines.slice(0, end).some((l) => KIND_LINE.test(l))) {
+      else if (i >= 0 && key === 'Stage' && LOOSE_NOTE.test(String(file)) && !lines.slice(0, end).some((l, n) => !code[n] && KIND_LINE.test(l))) {
         // A loose plan note is a feature by its Stage line or its Kind line: removing the first keeps it a feature.
         lines[i] = '**Kind:** feature';
       } else if (i >= 0) lines.splice(i, lines[i + 1]?.trim() === '' ? 2 : 1);
       else if (text) {
         let after = -1;
-        for (let n = 0; n < end; n++) if (/^\*\*[^*]+\*\*/.test(lines[n]) || /^# /.test(lines[n])) after = n;
+        for (let n = 0; n < end; n++) if (!code[n] && (/^\*\*[^*]+\*\*/.test(lines[n]) || /^# /.test(lines[n]))) after = n;
         lines.splice(after + 1, 0, '', `**${key}:** ${text}`);
       }
     });
@@ -754,11 +781,11 @@ const INTERNAL = new Set(['worktree', 'unworktree', 'newFeature']);
 // The names of the actions `act` takes.
 export const actNames = () => Object.keys(actions).filter((n) => !INTERNAL.has(n));
 
-// POST /api/act: every action but the internal ones.
-export function act(body) {
+// Internal options (in particular auto) never come from the page or MCP body.
+export function act(body, options) {
   const name = body?.action;
   if (!Object.hasOwn(actions, name) || INTERNAL.has(name)) throw new Error('Unknown action.');
-  return actions[name](body);
+  return actions[name](body, options);
 }
 
 // The internal writes. Called only from `src/worktree.mjs`.
