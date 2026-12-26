@@ -10,6 +10,16 @@ The profile of a repo: its own rules as settings (base branch, worktree, checks,
 - **The tool's own profile cites `CLAUDE.md` by line.** A change that moves those lines makes the own-profile tests fail (`test/profile-loader.test.mjs`, `profile-loader/tests`) with "the words are now at line N": fix the line number in `docs/agents/delivery.toml` in the same commit.
 - **Unknown key:** the loader raises `ConfigError` naming it (`git.bogus`); the page shows "profile failed" and the defaults hold.
 
+## Reading a profile for setup
+
+The [setup guide](guides/workflow-setup.md) calls `await profileForGuide(dir)` from `src/profile.mjs` after confirming a Git checkout. It waits for `profileNow` at the checkout root and returns the same `source`, `config`, `warnings` and `error` plus `localProfileNotice`. It runs no additional command and writes nothing.
+
+- A repository-owned `docs/agents/delivery.toml` sets the notice. The entire local file has no effect, even for omitted keys. Continue the discussion without proposing any profile key.
+- Otherwise the notice is null. A selected local file supplies the whole profile. The loader fills in missing keys, so a value equal to a default cannot tell us whether the user set it.
+- With a successful read and `source: null`, `config` contains loader defaults. For current behavior use the checkout branch and the application fallbacks in `treeSettings` and `checksOf`. Show the effects of activating profile defaults before asking to create a file. A loader error or missing Python support leaves the source unverified.
+
+The guide previews a diff against the current local TOML and asks for explicit approval before applying any edit. It never writes to the managed repository or `config.local.json`. Run `node --test test/guide-setup.test.mjs` for the scratch profile reads and the consent rules in the guide text.
+
 ## Keys the tool reads
 
 The loader knows more sections (`ticket`, `adr`, `notes`, `prune`, `pr`: inputs of other tools); a key it does not know is an error. A missing key has a default.

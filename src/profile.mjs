@@ -155,6 +155,18 @@ export async function profileNow(dir) {
   return fresh(dir) || read(dir);
 }
 
+// The loader fills in missing keys, so only the whole profile has a known source.
+export async function profileForGuide(dir) {
+  const root = repoRoot(fs.realpathSync(dir));
+  const profile = await profileNow(root);
+  return {
+    ...profile,
+    localProfileNotice: profile.source === path.join(root, OWN)
+      ? 'The entire local profiles/<repo>.toml has no effect for this repository. Propose no profile keys.'
+      : null,
+  };
+}
+
 // Fill the cache in the background at start, so the first page load has the answers.
 export async function warmProfiles(dirs) {
   await Promise.all(dirs.filter((dir) => !cache.has(dir)).map((dir) => read(dir)));
