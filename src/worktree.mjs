@@ -1,6 +1,6 @@
 // A feature's own git worktree beside the repo: `<projects>/<repo>-<slug>` on branch `<branchPrefix>-<slug>`, or where
 // and how the repo's profile says (`src/profile.mjs`: base branch, branch name, folder, links, setup).
-// Git and the setup command run only from the "Make worktree" click (POST /api/worktree).
+// The base comparison runs only on POST. Only creation runs the setup command.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,9 +14,8 @@ import { profileOf, profileNow, treeSettings, profileLabel } from './profile.mjs
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SETUP_MS = 300_000;
 
-const exec = (cmd, args, cwd, timeout = 60_000) => new Promise((resolve) => execFile(cmd, args, { cwd, timeout, maxBuffer: 8e6 },
+const git = (args, cwd, env = process.env) => new Promise((resolve) => execFile('git', args, { cwd, env, timeout: 60_000, maxBuffer: 8e6 },
   (err, out, errOut) => resolve({ ok: !err, code: err ? err.code : 0, out: String(out || '').trim(), err: String(errOut || err?.message || '').trim(), timedOut: !!err?.killed })));
-const git = (args, cwd) => exec('git', args, cwd);
 
 // The setup command in a process group of its own: at the time limit the whole group is killed,
 // not only `sh` (a child like `uv sync` would go on running). SIGTERM first, SIGKILL 2 s later.
@@ -103,6 +102,8 @@ export function treeBases(f, projects = config.projectsDir) {
 
 const NO_PROFILE = { source: null, warnings: [], config: null, error: null };
 
+const plannedBase = (settings) => settings.base || branchOf(settings.main);
+
 // What "Make worktree" would make for one repo. `why` = why it cannot, read from the files; the click checks again with git.
 // `setup` is the command line, or null; `setupDefault`: the profile names no setup, so the helper's default runs.
 export function planOf({ projects = config.projectsDir, repo, slug }) {
@@ -110,7 +111,7 @@ export function planOf({ projects = config.projectsDir, repo, slug }) {
   const git = isMain(main);
   const t = treeSettings({ projects, repo, slug, profile: git ? profileOf(main) : NO_PROFILE });
   const { folder, branch } = t;
-  const base = t.base || (git ? branchOf(main) : null);
+  const base = git ? plannedBase(t) : null;
   const why = !git ? `${homeShort(main)} has no git folder`
     : !base ? `${homeShort(main)} is not on a branch`
     : fs.existsSync(folder) ? `the folder ${homeShort(folder)} already exists`
@@ -120,6 +121,47 @@ export function planOf({ projects = config.projectsDir, repo, slug }) {
     setup: t.setup?.length ? t.setup.join(' && ') : null, setupDefault: t.setup === null,
     link: t.link, profile: profileLabel(t.profile, homeShort),
   };
+}
+
+// POST only. Wait for the same profile as Make, even before the first page has read it.
+export async function basePreview({ projects = config.projectsDir, repo, slug = '{slug}' }) {
+  if (!gitRepos(projects).includes(repo) || path.dirname(real(path.join(projects, repo))) !== real(projects)) {
+    throw new Error('Choose a git repo in the projects folder.');
+  }
+  const main = path.join(projects, repo);
+  const settings = treeSettings({ projects, repo, slug, profile: await profileNow(main) });
+  const base = plannedBase(settings);
+  const from = settings.base ? settings.from : 'defaults';
+  const preview = { base, from, defaultBranch: null, ahead: null, subjects: [], same: null, why: null };
+  const unknown = (why) => ({ ...preview, why });
+  // Even a missing object in a partial clone must not trigger a network read.
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  const read = (...args) => git(args, main, env);
+  const origin = await read('symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD');
+  if (origin.ok && origin.out) preview.defaultBranch = origin.out;
+  else if (origin.code === 1) {
+    const local = await read('for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/heads/master');
+    if (!local.ok) return unknown('Git could not list the local branches.');
+    const refs = local.out.split('\n');
+    preview.defaultBranch = ['main', 'master'].find((name) => refs.includes(`refs/heads/${name}`)) || null;
+  } else return unknown('Git could not read the default branch.');
+  if (!preview.defaultBranch) return unknown('No origin/HEAD, main or master branch was found.');
+  if (!base) return unknown('The main checkout is not on a branch.');
+
+  // Resolve once so the count and subjects describe the same commits, even if a branch moves.
+  const tip = (ref) => read('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`);
+  const [start, end] = await Promise.all([
+    tip(origin.ok ? 'refs/remotes/origin/HEAD' : `refs/heads/${preview.defaultBranch}`),
+    tip(settings.base || `refs/heads/${base}`),
+  ]);
+  if (!start.ok || !start.out) return unknown('Git could not find the default branch commit.');
+  if (!end.ok || !end.out) return unknown('Git could not find the base commit.');
+  const range = `${start.out}..${end.out}`;
+  const count = await read('rev-list', '--count', range, '--');
+  if (!count.ok || !/^\d+$/.test(count.out)) return unknown('Git could not count the extra commits.');
+  const log = await read('log', '--no-show-signature', '--no-notes', '--format=%s', '-3', range, '--');
+  if (!log.ok) return unknown('Git could not read the commit subjects.');
+  return { ...preview, ahead: Number(count.out), subjects: log.out ? log.out.split('\n') : [], same: start.out === end.out };
 }
 
 // The workflow helper's defaults (the author's workflow helper) for a profile
@@ -329,15 +371,16 @@ async function prsMerged(f, repo, projects = config.projectsDir) {
   return (await Promise.all(mine.map(prFactsNow))).every(prMerged);
 }
 
-// POST /api/worktree, after a click. `make`: the worktree, then its line under `## Worktrees` in the home note.
+// POST /api/worktree. A preview needs only a repo. `make`: the worktree, then its line under `## Worktrees` in the home note.
 // `remove`: the worktree of a done or closed feature, then its line; the branch stays. Refused while
 // `users(dir)` (`folderUsers` of `src/queue.mjs`, passed in by the server, so this module does not load
 // the queue) names a queue run or a busy session in the folder.
-export async function worktreeOp({ op, key, repo }, { users } = {}) {
+export async function worktreeOp({ op, key, repo, slug }, { users } = {}) {
+  if (op === 'preview') return basePreview({ repo, slug });
+  if (op !== 'make' && op !== 'remove') throw new Error('Unknown worktree action.');
   const f = scanVault().features.find((x) => x.key === key);
   if (!f) throw new Error('This feature is not in the vault any more.');
   if (f.kind !== 'feature' || !f.slug || !f.home) throw new Error('Only a feature gets its own worktree; a project works in the main checkout.');
-  if (op !== 'make' && op !== 'remove') throw new Error('Unknown worktree action.');
   repo = String(repo || f.repo);
   if (op === 'remove') {
     if (!isOver(f)) throw new Error('Only a done or closed feature can have its worktree removed.');
