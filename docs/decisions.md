@@ -129,3 +129,5 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-26 Require completed project work at configured delivery even on a two-stage path — why: finishing a project with an open task hides both the project and the task from open lists.
 - 2026-12-26 Watch the local settings path and retry automatic moves on a fresh scan after a save — why: enabling auto can advance a pin without a note, profile or PR change.
 - 2026-12-26 Check for an applicable repository or default override before starting profile reads — why: built-in stage selection needs no loader process for note-only projects.
+- 2026-12-26 Refresh changed session logs before automatic stage scans and manual Stage or Closed writes, waiting out any earlier indexing pass — why: a session created after the last file listing can select a folder requiring PR review before anyone reads the Board.
+- 2026-12-26 Count project-owned Tasks rows before computing configured progress, delivery and closure, keeping queue membership unchanged — why: finishing a project hides outstanding backlog tasks, while a child feature owns its work independently.

@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import http from 'node:http';
@@ -956,6 +957,86 @@ test('short project workflows keep outstanding tasks on both open lists', async 
   put(file, note(file).replace('[ ]', '[x]'));
   assert.equal((await detail()).finished, true);
 });
+
+test('project backlog tasks hold delivery on both open lists without absorbing child features', async t => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/inventory/project.md', backlog = 'Plans/inventory/backlog.md';
+  put(file, '# Inventory\n\n- [x] #me Count stock\n');
+  put(backlog, '# Backlog\n- [ ] #me Check inventory\n- [-] #ai Dropped\n- [ ] Untagged\n');
+  put('Plans/inventory/child.md', '# Child\n**Kind:** feature\n- [ ] #me Child task\n');
+  put('Plans/inventory/child/plan.md', '- [ ] #ai Child plan task\n');
+  fs.writeFileSync(local, JSON.stringify({ workflows: { inventory: [customStages[2], customStages[4]] } }));
+  const detail = () => page('/api/feature?key=inventory');
+  assert.ok(await until(async () => (await detail()).workflowSource === 'repo'));
+  assert.match(await okText('features', {}), /inventory · Ship/);
+  const row = (await pageRows()).find(r => r.file === backlog);
+  assert.equal(row?.group.key, 'inventory');
+  assert.deepEqual((await detail()).progress, { unit: 'tasks', done: 1, total: 2 });
+  const close = await call({ action: 'close', tasks: 'keep', file },
+    { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  assert.equal(close.status, 400);
+  assert.doesNotMatch(note(file), /Closed/);
+  put(backlog, note(backlog).replace('[ ] #me', '[ ] #ai'));
+  const agent = (await pageRows()).find(r => r.file === backlog);
+  assert.equal(agent.start.ready, false);
+  assert.match(agent.start.why, /only the tasks of its home note/);
+  put(backlog, note(backlog).replace('[ ] #ai', '[x] #ai'));
+  assert.equal((await detail()).finished, true);
+  assert.doesNotMatch(await okText('features', {}), /inventory · /);
+  assert.ok((await pageRows()).some(r => r.group.key === 'inventory/child' && r.label === 'Child task'));
+});
+
+// Warm the main profile and prove the move would otherwise be allowed. The
+// stricter session arrives after that read, with no request to index it.
+async function lateSession(t, repo) {
+  const main = path.join(projects, repo), cwd = main + '-session';
+  fs.mkdirSync(main);
+  fs.mkdirSync(cwd);
+  git(main, 'init', '-q', '-b', 'main');
+  git(main, 'commit', '-q', '--allow-empty', '-m', 'delivered');
+  git(main, 'update-ref', 'refs/heads/work', 'HEAD');
+  fs.writeFileSync(path.join(root, 'profiles', repo + '-session.json'), JSON.stringify({ config: { review: { pr: '/open-pr' } } }));
+  const file = `Plans/${repo}/work.md`, control = `Plans/${repo}/control.md`;
+  const before = '# Work\n**Kind:** feature\n**Stage:** Plan\n\n## Tasks\n- [x] Built\n';
+  put(file, before);
+  put(control, before);
+  const settings = auto => fs.writeFileSync(local, JSON.stringify({ workflows: { [repo]: [
+    { id: 'plan', label: 'Plan', done: 'hasPlan', auto }, customStages[2], customStages[4],
+  ] } }));
+  settings(false);
+  t.after(() => fs.unlinkSync(local));
+  const detail = () => page(`/api/feature?key=${repo}/work`);
+  assert.ok(await until(async () => (await detail()).steps.some(s => s.step === 'close' && s.offered)));
+  const id = randomUUID(), timestamp = new Date().toISOString();
+  fs.writeFileSync(path.join(root, 'codex', `rollout-test-${id}.jsonl`), [
+    { type: 'session_meta', payload: { id, cwd, timestamp } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Review ' + path.join(vault, file) } },
+  ].map(row => JSON.stringify({ timestamp, ...row })).join('\n') + '\n');
+  return { file, before, control, settings, detail };
+}
+
+test('automatic pins refresh a late session before the settings scan without a GET', async t => {
+  const { file, before, control, settings, detail } = await lateSession(t, 'lateauto');
+  settings(true);
+  assert.ok(await until(() => note(control).includes('**Stage:** Ship')));
+  assert.equal(note(file), before);
+  assert.match((await detail()).workflowErrors.join(), /reviewed/);
+});
+
+for (const [repo, edit] of [
+  ['lateclose', { action: 'close', tasks: 'keep' }],
+  ['latekey', { action: 'key', key: 'Closed', value: '2026-12-26' }],
+  ['latepin', { action: 'key', key: 'Stage', value: 'Ship' }],
+]) {
+  test(`${edit.key || 'Close'} refreshes a late session before the write without a GET`, async t => {
+    const { file, before } = await lateSession(t, repo);
+    const result = await call({ ...edit, file },
+      { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+    assert.equal(result.status, 400, result.text);
+    assert.match(result.json.error, /reviewed/);
+    assert.equal(note(file), before);
+  });
+}
 
 test('a settings-only auto edit persists the new stage after watchers settle', async t => {
   t.after(() => fs.unlinkSync(local));

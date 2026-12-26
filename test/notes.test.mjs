@@ -1167,6 +1167,22 @@ test('Stage: other notes and other keys keep working under an invalid override',
   assert.match(read(BOARD), /\*\*Now:\*\* Paused/);
 });
 
+test('Closed checks project backlog evidence under a default workflow', async () => {
+  const project = 'Plans/app/project.md', backlog = 'Plans/app/backlog.md';
+  write(project, '# Project\n- [x] #me Done\n');
+  write(backlog, '- [/] #ai Outstanding\n');
+  workflows({ default: [stages[2], stages[4]] });
+  const { profileNow } = await import('../src/profile.mjs');
+  await profileNow(path.join(config.projectsDir, 'app'));
+  const close = { action: 'key', key: 'Closed', value: '2026-12-26' };
+  refused(project, close, /Finish the tickets and tasks/);
+  write(backlog, '- [-] #ai Outstanding\n');
+  refused(project, { ...close, action: ['key'] }, /Unknown action/);
+  refused(project, { action: ['close'], tasks: 'keep' }, /Unknown action/);
+  act({ file: project, ...close });
+  assert.match(read(project), /Closed:\*\* 2026-12-26/);
+});
+
 test('Stage: only writeMovedStages records an automatic move to the already current stage', () => {
   const file = 'Plans/app/auto.md';
   fs.mkdirSync(path.join(vault, 'Plans/app/auto/reviews'), { recursive: true });

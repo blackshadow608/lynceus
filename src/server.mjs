@@ -9,7 +9,7 @@ import { setBootCommit } from './stable-monitor.mjs';
 import { codexLives } from './codex-runtime.mjs';
 import { claudeIdle, agentByPrefix } from './live.mjs';
 import { listPlugins, runningNow } from './plugins.mjs';
-import { ingest, archive, allRuns, allSessions } from './store.mjs';
+import { ingest, ingestForWrite, archive, allRuns, allSessions } from './store.mjs';
 import { board, feature, agents, steps, session, sessions, openPath, startSession, taskGroups, writeMovedStages, skillsFor, tasksPage, taskStart } from './model.mjs';
 import { readDoc } from './vault.mjs';
 import { Conflict } from './write.mjs';
@@ -77,7 +77,7 @@ const routes = {
 
 // Requests that change something: edit a note, open a file, start a session.
 const posts = {
-  '/api/act': (body) => ({ ok: true, ...(actOnNote(body) || {}) }),
+  '/api/act': async (body) => ({ ok: true, ...await actOnNote(body) }),
   '/api/open': openPath,
   '/api/start': startSession,
   '/api/queue': queueOp,
@@ -240,16 +240,19 @@ console.log(`indexed ${parsed} changed session logs in ${Date.now() - t0} ms`);
 // Profile and PR reads can finish together. Re-scan current notes and evidence
 // once, including pins that the cold scan could not safely advance.
 let stageRetry;
+function refreshStages() {
+  ingestForWrite().then(writeMovedStages).catch(e => console.error(`automatic stages: ${e.message}`));
+}
 function evidenceChanged() {
   notify();
   clearTimeout(stageRetry);
-  stageRetry = setTimeout(writeMovedStages, 100);
+  stageRetry = setTimeout(refreshStages, 100);
 }
 onFacts(evidenceChanged);
 onProfile(evidenceChanged);
 // Editors can replace the file by rename, or create it after startup.
 fs.watchFile(localSettingsFile(), { interval: 500, persistent: false }, evidenceChanged);
-onNotesChanged(writeMovedStages);
+onNotesChanged(refreshStages);
 writeMovedStages();
 
 // Local only: the transcripts hold private work.

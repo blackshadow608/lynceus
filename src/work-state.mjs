@@ -10,7 +10,8 @@ export function activeWork(f, source = f.workflowSource) {
   const configured = source === 'repo' || source === 'default';
   const tickets = f.tickets.filter(t => t.state !== 'cancelled');
   if (!configured && f.tickets.length) return { items: tickets, unit: 'tickets' };
-  const tasks = f.tasks.filter(t => t.state !== 'cancelled');
+  const rows = configured && f.kind === 'project' ? f.tasks.concat(f.noteTasks ?? []) : f.tasks;
+  const tasks = rows.filter(t => t.state !== 'cancelled');
   if (!tickets.length) return { items: tasks, unit: 'tasks' };
   return { items: tickets.concat(tasks), unit: tasks.length ? 'items' : 'tickets' };
 }

@@ -91,10 +91,13 @@ const LOOSE_NOTE = /^Plans\/[^/]+\/(?!project\.md$)[^/]+\.md$/i;
 
 // Use the same workflowFor(repo) result as the current stage, including for a
 // feature whose first home edit will create the note next to its folder.
-function homeFeature(file) {
+function homeFeature(file, field) {
   const key = noteKey(file);
-  const f = scanVault().features.find(item => item.kind === 'feature' &&
-    ((item.home && noteKey(item.home) === key) || (item.folder && noteKey(`${item.folder}.md`) === key)));
+  const f = scanVault().features.find(item => {
+    if (item.kind === 'project') return field === 'Closed' && noteKey(item.home) === key;
+    return item.kind === 'feature' && ((item.home && noteKey(item.home) === key) ||
+      (item.folder && noteKey(`${item.folder}.md`) === key));
+  });
   if (f?.home && noteKey(f.home) !== key) throw new Conflict('The feature has another home note. Reload and try again.');
   return f;
 }
@@ -708,7 +711,7 @@ const actions = {
     if (key === 'Closed' && text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('The Closed line holds a date: YYYY-MM-DD.');
     edit(file, (lines) => {
       if (key === 'Stage' || key === 'Closed') {
-        const f = options?.feature ?? homeFeature(file);
+        const f = options?.feature ?? homeFeature(file, key);
         if (key === 'Stage' && text) checkStage(f, text, options);
         if (key === 'Closed' && text && f?.closeBlock) throw new Error(f.closeBlock);
       }
@@ -797,7 +800,7 @@ export const actNames = () => Object.keys(actions).filter((n) => !INTERNAL.has(n
 // Internal options (in particular auto) never come from the page or MCP body.
 export function act(body, options) {
   const name = body?.action;
-  if (!Object.hasOwn(actions, name) || INTERNAL.has(name)) throw new Error('Unknown action.');
+  if (typeof name !== 'string' || !Object.hasOwn(actions, name) || INTERNAL.has(name)) throw new Error('Unknown action.');
   return actions[name](body, options);
 }
 

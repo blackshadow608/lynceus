@@ -105,6 +105,13 @@ const qUpsert = db.prepare(`
 let running = null;
 let lastIngest = 0;
 
+// A pass already in progress took its file list before this write request.
+// Wait for it, then check for changed logs even inside the read cache window.
+export async function ingestForWrite() {
+  if (running) await running;
+  return ingest();
+}
+
 // Parse only the logs that changed since the last pass.
 export function ingest({ maxAgeMs = 0 } = {}) {
   if (running) return running;

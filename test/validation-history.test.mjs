@@ -98,4 +98,16 @@ test('parser upgrade reindexes existing Claude and Codex logs, including archive
   assert.equal((await ingest()).parsed, 0);
 });
 
+test('a workflow write sees logs added after an in-flight index pass took its file list', async () => {
+  const { ingest, ingestForWrite, sessionSummary } = await import('../src/store.mjs');
+  const id = '11111111-2222-3333-4444-777777777777';
+  write(path.join(claude, 'project', 'first.jsonl'), log('claude'));
+  const reading = ingest();
+  write(path.join(codex, `rollout-test-${id}.jsonl`), log('codex'));
+  const writing = ingestForWrite();
+  assert.equal((await reading).parsed, 1);
+  assert.equal((await writing).parsed, 1);
+  assertHistory(sessionSummary('codex:' + id));
+});
+
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));

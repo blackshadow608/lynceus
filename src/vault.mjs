@@ -524,6 +524,26 @@ function workNotesOf(repo) {
   });
 }
 
+// Tasks, queue scope and stage evidence share one owner. A feature or plan
+// file wins over the project, whose document list includes its children.
+export function noteOwnerOf(vault) {
+  const owners = new Map();
+  for (const f of vault.features) {
+    for (const { rel } of f.docs) {
+      if (!owners.has(rel) || owners.get(rel).kind === 'project') owners.set(rel, f);
+    }
+  }
+  return file => owners.get(file) ?? null;
+}
+
+// Home and work notes already contribute to f.tasks. Keep other task rows
+// separate so they can count toward progress without entering the queue.
+function otherTasks(f, owner) {
+  return f.docs.map(d => d.rel)
+    .filter(rel => rel !== f.home && !f.workNotes.some(w => w.rel === rel) && !SKIP_QUEUE.test(rel) && owner(rel) === f)
+    .sort().flatMap(taskLinesIn);
+}
+
 // Plain note scans must not open SQLite or start session watchers. Load the
 // index only for the full model or when a configured workflow needs a folder.
 const require = createRequire(import.meta.url);
@@ -580,10 +600,12 @@ export function scanVault({ withSessions = false } = {}) {
     features.push(...mine);
   }
   const vault = { repos: [...repos].sort(), features };
+  const owner = noteOwnerOf(vault);
   let links;
   const index = () => links ??= require('./session-links.mjs').sessionLinks(vault);
   if (withSessions) vault.links = index();
   for (const f of features) {
+    if (withSessions || f.kind === 'project') f.noteTasks = otherTasks(f, owner);
     const sessionsFor = () => {
       if (!links && !fs.existsSync(path.join(config.dataDir, 'lynceus.db'))) return [];
       return index().forFeature(f);
@@ -631,14 +653,14 @@ export const INBOX = 'Tasks/Inbox.md';
 
 // Task lines of the Tasks page: those with an owner tag in every note the queue scan reads
 // (same skip list), and the untagged ones of the Inbox only.
+function taskLinesIn(rel) {
+  const md = readText(rel);
+  if (rel !== INBOX && !md.includes('#me') && !md.includes('#ai')) return [];
+  return tasksOf(md, rel).filter(t => t.owner || rel === INBOX);
+}
+
 export function scanTaskLines() {
-  const out = [];
-  for (const rel of allNotes().sort()) {
-    const md = readText(rel);
-    if (rel !== INBOX && !md.includes('#me') && !md.includes('#ai')) continue;
-    for (const t of tasksOf(md, rel)) if (t.owner || rel === INBOX) out.push(t);
-  }
-  return out;
+  return allNotes().sort().flatMap(taskLinesIn);
 }
 
 // The order of tasks in a queue: #now, #next, high priority, medium priority, then the order of the lines.

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
-import { tasksOf, scanVault, scanQueue, scanTaskLines, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
+import { tasksOf, scanVault, scanQueue, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
 import { profileOf, profileNow, profileLabel, branchName } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
@@ -103,19 +103,6 @@ function itemDone(f, item) {
   return same.length > 0 && same.every((x) => closed(x) || (label != null && x.research?.phase && x.research.phase !== 'research'));
 }
 
-// The task lines of a feature's other notes (not its home note or a work note: those are `f.tasks`), by feature.
-// The same rows and owner rule as the Tasks page (`scanTaskLines`, `ownerOf`), so "Needs you" agrees everywhere.
-function noteTasksOf(vault) {
-  const owner = ownerOf(vault), byFile = new Map(), out = new Map();
-  for (const t of scanTaskLines()) (byFile.get(t.file) || byFile.set(t.file, []).get(t.file)).push(t);
-  for (const [file, lines] of byFile) {
-    const f = owner(file);
-    if (!f || file === f.home || f.workNotes.some((w) => w.rel === file)) continue;
-    out.set(f, [...(out.get(f) || []), ...lines]);
-  }
-  return out;
-}
-
 function load() {
   const vault = scanVault({ withSessions: true });
   const { sessions, ctx, forFeature } = vault.links;
@@ -130,7 +117,6 @@ function load() {
   const today = todayOf();
   const seen = allSeen();
   const linked = new Set();
-  const noteTasks = noteTasksOf(vault);
   for (const f of vault.features) {
     f.sessions = forFeature(f).map(({ session, reasons }) => {
       if (reasons.some(x => STRONG.includes(x))) linked.add(session.id);
@@ -149,7 +135,6 @@ function load() {
     for (const t of f.tickets) t.needs = needs(t, 'ticket', today);
     for (const t of f.tasks) t.needs = needs(t, 'task', today);
     for (const r of f.rounds) for (const c of r.comments) c.needs = needs(c, 'comment', today);
-    f.noteTasks = noteTasks.get(f) || [];
     for (const t of f.noteTasks) t.needs = needs(t, 'task', today);
     const strong = f.sessions.filter((s) => s.reasons.some((x) => STRONG.includes(x)));
     f.lastActivity = maxTs([...f.docs.map((d) => d.mtime), ...strong.map((s) => s.endTs)]);
