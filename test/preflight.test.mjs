@@ -766,7 +766,11 @@ test('declined checkout cannot supply Python or a provider through PATH or an ab
     // Use the settings key so the test server skips its unrelated startup account read.
     const settings = path.join(root, 'local-codex.json');
     fs.writeFileSync(settings, JSON.stringify({ codexBin: command }));
-    const s = await startServer('ok', { LYNCEUS_CONFIG_LOCAL: settings, LYNCEUS_CODEX: '', PATH: prefix + ':' + process.env.PATH });
+    const s = await startServer('ok', {
+      LYNCEUS_CONFIG_LOCAL: settings, LYNCEUS_CODEX: '', PATH: prefix + ':' + process.env.PATH,
+      // Startup warms profiles independently of readiness. Only the trust reader should look for Python here.
+      LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'),
+    });
     await refusedCodex(s, dir);
     assert.deepEqual(invocations(), []);
   }
