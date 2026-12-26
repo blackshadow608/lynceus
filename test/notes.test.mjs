@@ -15,6 +15,7 @@ process.env.LYNCEUS_PROJECTS = path.join(vault, '..', 'projects');
 const scratch = path.join(vault, '..');
 process.env.LYNCEUS_DATA = path.join(scratch, 'data');
 process.env.LYNCEUS_PLUGINS = path.join(scratch, 'plugins');
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(scratch, 'none.json');
 fs.cpSync(path.join(path.dirname(FIXTURES), 'plugins'), process.env.LYNCEUS_PLUGINS, { recursive: true });
 const { act, Conflict, actNames, caseless } = await import('../src/write.mjs');
 const { tasksOf, scanQueue, rankOf, taskRepo } = await import('../src/vault.mjs');

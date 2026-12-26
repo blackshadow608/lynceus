@@ -69,6 +69,7 @@ before(async () => {
       LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(root, 'codex-archived'),
       LYNCEUS_TODAY: '2026-12-09', LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state.json'), STUB_FAIL: '2', LYNCEUS_USAGE_DIR: path.join(root, 'usage'),
       LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'), LYNCEUS_GH: path.join(here, 'stub-gh.mjs'), STUB_GH_STATE: path.join(root, 'gh.json'),
+      LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -331,7 +332,7 @@ test('fit: a short list is whole; a long one is cut under the limit with a last 
   // Importing the module starts the timers of model.mjs: point them all at the scratch folder and the stub.
   Object.assign(process.env, {
     LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data-unit'), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_PROJECTS: projects,
-    LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state-unit.json'),
+    LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state-unit.json'), LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'),
   });
   const { fit, MAX_CHARS } = await import('../src/mcp-tools.mjs');
   assert.equal(fit(['a', 'b'], 'x'), 'a\nb');

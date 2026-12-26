@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { boardRow, boardView, newFeatureWarnings, newFeatureWorktreeLine, slugOf } from '../public/board.js';
+
+// `workflowFor` (src/workflow-config.mjs) reads `config.local.json` fresh on every call once a stage is computed
+// from it: name a scratch file so this test never depends on the checkout's own `config.local.json`.
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-board-')), 'none.json');
 
 // Minimal stand-ins for the formatting and badge helpers board.js takes explicitly. `stepLine`
 // returns a fixed marker so a test can tell whether boardRow called it at all (a closed card must not).

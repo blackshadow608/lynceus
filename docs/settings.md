@@ -25,6 +25,7 @@
 | `rulesEntries` | none | none |
 | `executors` (external agents, `docs/executors.md`) | none | none |
 | `worktreeSetup`, `codex*` | none | see `docs/worktrees.md`, `docs/codex.md` |
+| `workflows` (a repo's own stage sequence, `docs/stages.md`) | none: `stages` of `workflow.json` | none |
 
 `~/` is expanded in every path key and variable.
 
@@ -67,6 +68,30 @@ The flow calls skills of Matt Pocock's repo (MIT). The repo holds no copy: `skil
 - `GET /api/settings` gives the page `branchPrefix`, `ticketKey` and `ticketKeyExample`: the page reads them once at load and uses them for its key checks, the new-feature text and the placeholders, so a custom `ticketKey` is not refused by the page.
 
 - `rulesEntries`: a list of `{ "name", "file" }`. Each file is a place that must point to `Workflow/`; the Rules page checks it like the built-in entry points (`docs/rules-page.md`). An item with no name or no file is dropped.
+
+## Repo workflows
+
+`workflows` gives a repository its own stage sequence, in the shape of `stages` in `workflow.json` (the stage key table and the fact vocabulary of `docs/stages.md`). `workflowFor(repo)` in `src/workflow-config.mjs` resolves it: `workflows.<repo>` (`<repo>` the repository folder name under `projectsDir`), else `workflows.default` for every repo without its own entry, else the built-in workflow of `workflow.json`. `default` is reserved for that fallback, so a repository folder literally named `default` cannot hold its own entry. An entry that does not validate, or a repo named `default` holding one, is skipped with its reason kept (`errors`); nothing here is wired into the stage computation yet (ticket 03 and after).
+
+```json
+{
+  "workflows": {
+    "default": [
+      { "id": "plant", "label": "Plant", "done": "planted" },
+      { "id": "plan", "label": "Plan", "done": "hasPlan" },
+      { "id": "build", "label": "Build", "done": "reviewed" },
+      { "id": "ship", "label": "Ship", "done": "delivered" },
+      { "id": "closed", "label": "Closed", "done": "closed", "final": true }
+    ],
+    "app": [
+      { "id": "plant", "label": "Plant", "done": "planted" },
+      { "id": "build", "label": "Build", "done": "reviewed" },
+      { "id": "ship", "label": "Ship", "done": "delivered" },
+      { "id": "closed", "label": "Closed", "done": "closed", "final": true }
+    ]
+  }
+}
+```
 
 ## No vault
 

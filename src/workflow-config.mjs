@@ -1,8 +1,12 @@
 // The workflow contract: the closed vocabulary a stage's `done` may name,
-// the stage key table, and the two checks every caller shares — whether a
-// workflow is well formed, and whether one stage may move to another.
+// the stage key table, the two checks every caller shares — whether a
+// workflow is well formed, and whether one stage may move to another — and
+// `workflowFor`, which resolves one repo's workflow from the settings.
 // `src/vault.mjs` reads `FACTS` for its own `RULES` prose instead of holding
 // a second copy. Docs: `docs/stages.md`.
+import path from 'node:path';
+import { config, readSettings, workflow, ROOT } from './config.mjs';
+import { profileOf } from './profile.mjs';
 
 // The prose `stagesOf` in `src/vault.mjs` shows for each named fact.
 export const FACTS = {
@@ -122,4 +126,55 @@ export function canMove(stages, from, to) {
   if (j < i || j === i + 1) return { ok: true };
   if (Array.isArray(stages[i].next) && stages[i].next.includes(to)) return { ok: true };
   return { ok: false, why: `"${from}" may not move to "${to}"` };
+}
+
+// The key of `workflows` that is the fallback for every repo without its own entry: a repo folder of this name
+// cannot hold its own entry (the key would mean two things at once), so it always gets the fallback too.
+const DEFAULT_KEY = 'default';
+
+// One repo's workflow from the settings: `{ stages, source, errors }`, `source` one of `repo`, `default`, `builtin`.
+// `repo` is the repository folder name directly under the projects folder (a feature key `<repo>/<slug>` gives it).
+// Reads the settings fresh on every call, like `workflow()` does for `workflow.json`. Resolution order:
+// `workflows[<repo>]`, `workflows.default`, then `stages` of `workflow.json` — the next one is tried whenever an
+// entry is missing or does not validate, and an invalid entry's errors are kept. A missing, non-object or
+// unreadable `workflows` key goes straight to `workflow.json` with no error of its own. Never an empty `stages`
+// list and never a throw.
+export function workflowFor(repo) {
+  const raw = readSettings(ROOT, process.env);
+  const workflows = raw.workflows;
+  const hasWorkflows = !!workflows && typeof workflows === 'object' && !Array.isArray(workflows);
+
+  // `profileOf` never waits: a cold or still-reading profile must count as `pr: true` (fail closed), so the
+  // mandatory `reviewed` stage requirement is never silently dropped right after a start.
+  const profile = profileOf(path.join(config.projectsDir, repo));
+  const loaded = !profile.reading && !!profile.config;
+  const pr = loaded ? !!profile.config.review?.pr : true;
+
+  const errors = [];
+  if (repo === DEFAULT_KEY) errors.push(`the repository "${DEFAULT_KEY}" cannot have its own workflow: the key "${DEFAULT_KEY}" always means the fallback`);
+  if (profile.reading) errors.push('the repo profile is still being read');
+
+  if (!hasWorkflows) return { stages: workflow().stages, source: 'builtin', errors };
+
+  // Tries one entry of `workflows`: null when there is none, else its validation (kept on failure).
+  const tryEntry = (entry) => {
+    if (entry === undefined) return null;
+    return validateWorkflow(entry, { pr });
+  };
+
+  if (repo !== DEFAULT_KEY) {
+    const own = tryEntry(workflows[repo]);
+    if (own) {
+      if (!own.errors.length) return { stages: own.stages, source: 'repo', errors };
+      errors.push(...own.errors);
+    }
+  }
+
+  const def = tryEntry(workflows[DEFAULT_KEY]);
+  if (def) {
+    if (!def.errors.length) return { stages: def.stages, source: 'default', errors };
+    errors.push(...def.errors);
+  }
+
+  return { stages: workflow().stages, source: 'builtin', errors };
 }

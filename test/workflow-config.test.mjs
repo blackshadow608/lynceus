@@ -1,12 +1,47 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FACTS, STAGE_KEYS, isFact, factProse, validateWorkflow, canMove } from '../src/workflow-config.mjs';
+
+// `workflowFor` reads the settings and the repo profile fresh on every call: a scratch projects folder, profiles
+// folder and `config.local.json` (`LYNCEUS_CONFIG_LOCAL`), so this test depends on neither the checkout's own
+// `config.local.json` nor the real profile loader (`CLAUDE.md` "Testing").
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-workflow-config-'));
+const projects = path.join(root, 'projects');
+const profiles = path.join(root, 'profiles');
+const configLocal = path.join(root, 'config.local.json');
+fs.mkdirSync(profiles, { recursive: true });
+for (const name of ['app', 'default', 'fresh']) fs.mkdirSync(path.join(projects, name), { recursive: true });
+fs.writeFileSync(configLocal, '{}');
+Object.assign(process.env, {
+  LYNCEUS_PROJECTS: projects, LYNCEUS_PROFILE_CMD: path.resolve('test/stub-profile.mjs'), LYNCEUS_PROFILES: profiles,
+  LYNCEUS_CONFIG_LOCAL: configLocal,
+});
+
+const { FACTS, STAGE_KEYS, isFact, factProse, validateWorkflow, canMove, workflowFor } = await import('../src/workflow-config.mjs');
+const { settleProfiles } = await import('../src/profile.mjs');
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const defaultStages = JSON.parse(readFileSync(path.join(repoRoot, 'workflow.json'), 'utf8')).stages;
+const defaultStages = JSON.parse(fs.readFileSync(path.join(repoRoot, 'workflow.json'), 'utf8')).stages;
+
+const setWorkflows = (value) => fs.writeFileSync(configLocal, value === undefined ? '{}' : JSON.stringify({ workflows: value }));
+const setProfile = (cfg) => fs.writeFileSync(path.join(profiles, 'app.json'), JSON.stringify({ config: cfg, warnings: [] }));
+// `profileOf` never waits: prime the cache for `repo` so the next call sees a loaded answer, not `reading`.
+const primed = async (repo) => { workflowFor(repo); await settleProfiles(); };
+// `app` and `default` have no profile file (the stub's defaults, no `review`: `pr` loaded and false); prime them
+// once so the tests below start from a loaded answer, not the first call's `reading`.
+await primed('app');
+await primed('default');
+
+// A second valid sequence, distinct from `fiveStage`, for the `workflows.default` entry.
+const defaultEntry = [
+  { id: 'start', label: 'Start', done: 'hasPlan' },
+  { id: 'work', label: 'Work', done: 'reviewed' },
+  { id: 'live', label: 'Live', done: 'delivered' },
+  { id: 'wrapup', label: 'Wrap up', done: 'closed', final: true },
+];
 
 // A valid five-stage sequence of its own ids, with one `next` jump.
 const fiveStage = [
@@ -165,4 +200,91 @@ test('canMove: a stage\'s own next adds extra jumps, refused without it', () => 
 test('canMove: an unknown from or to is refused by name', () => {
   assert.deepEqual(canMove(fiveStage, 'nowhere', 'plan'), { ok: false, why: '"nowhere" is not a stage of this workflow' });
   assert.deepEqual(canMove(fiveStage, 'plan', 'nowhere'), { ok: false, why: '"nowhere" is not a stage of this workflow' });
+});
+
+test('workflowFor: no workflows key, and an empty one, both fall to the built-in workflow with no error', () => {
+  setWorkflows(undefined);
+  assert.deepEqual(workflowFor('app'), { stages: defaultStages, source: 'builtin', errors: [] });
+  setWorkflows({});
+  assert.deepEqual(workflowFor('app'), { stages: defaultStages, source: 'builtin', errors: [] });
+});
+
+test('workflowFor: a repo entry wins when it validates', () => {
+  setWorkflows({ app: fiveStage });
+  assert.deepEqual(workflowFor('app'), { stages: fiveStage, source: 'repo', errors: [] });
+});
+
+test('workflowFor: the default entry is used when the repo has none of its own', () => {
+  setWorkflows({ default: defaultEntry });
+  assert.deepEqual(workflowFor('app'), { stages: defaultEntry, source: 'default', errors: [] });
+});
+
+test('workflowFor: a repo named "default" cannot override; it gets the fallback and the sentence', () => {
+  setWorkflows({ default: defaultEntry });
+  const r = workflowFor('default');
+  assert.equal(r.source, 'default');
+  assert.deepEqual(r.stages, defaultEntry);
+  assert.ok(r.errors.some((e) => /cannot have its own workflow/.test(e)));
+});
+
+test('workflowFor: a repo named "default" with no default entry falls to the built-in workflow, with the sentence', () => {
+  setWorkflows({ app: fiveStage });
+  const r = workflowFor('default');
+  assert.deepEqual(r.stages, defaultStages);
+  assert.equal(r.source, 'builtin');
+  assert.ok(r.errors.some((e) => /cannot have its own workflow/.test(e)));
+});
+
+test('workflowFor: an invalid repo entry falls back to the default entry, keeping its errors', () => {
+  const noFinal = fiveStage.map((s) => ({ ...s, final: false }));
+  setWorkflows({ app: noFinal, default: defaultEntry });
+  const r = workflowFor('app');
+  assert.deepEqual(r.stages, defaultEntry);
+  assert.equal(r.source, 'default');
+  assert.ok(r.errors.includes('no stage is marked final'));
+});
+
+test('workflowFor: an invalid repo entry with no default entry falls back to the built-in workflow, keeping its errors', () => {
+  const noFinal = fiveStage.map((s) => ({ ...s, final: false }));
+  setWorkflows({ app: noFinal });
+  const r = workflowFor('app');
+  assert.deepEqual(r.stages, defaultStages);
+  assert.equal(r.source, 'builtin');
+  assert.ok(r.errors.includes('no stage is marked final'));
+});
+
+test('workflowFor: an entry that is not an object (or list) falls back, never throwing', () => {
+  setWorkflows({ app: 'oops' });
+  const r = workflowFor('app');
+  assert.equal(r.source, 'builtin');
+  assert.ok(r.errors.includes('the workflow has no stages'));
+});
+
+test('workflowFor: a still-reading profile counts as pr true and says so in the errors', () => {
+  const noReviewed = fiveStage.map((s) => (s.id === 'build' ? { ...s, done: 'allTicketsDone' } : s));
+  setWorkflows({ fresh: noReviewed });
+  // `fresh` has never been asked before: the first call is always `reading`.
+  const r = workflowFor('fresh');
+  assert.ok(r.errors.includes('the repo profile is still being read'));
+  assert.equal(r.source, 'builtin');
+  assert.ok(r.errors.some((e) => /reviews by pull request/.test(e)));
+});
+
+test('workflowFor: pr true from a loaded profile requires a "reviewed" stage, even for a custom entry', async () => {
+  setProfile({ review: { pr: '/open-pr' } });
+  await primed('app');
+  const noReviewed = fiveStage.map((s) => (s.id === 'build' ? { ...s, done: 'allTicketsDone' } : s));
+  setWorkflows({ app: noReviewed });
+  const r = workflowFor('app');
+  assert.equal(r.source, 'builtin');
+  assert.ok(r.errors.some((e) => /reviews by pull request/.test(e)));
+  assert.ok(!r.errors.includes('the repo profile is still being read'));
+});
+
+test('workflowFor: pr false from a loaded profile with no review.pr does not require "reviewed"', async () => {
+  setProfile({});
+  await primed('app');
+  const noReviewed = fiveStage.map((s) => (s.id === 'build' ? { ...s, done: 'allTicketsDone' } : s));
+  setWorkflows({ app: noReviewed });
+  assert.deepEqual(workflowFor('app'), { stages: noReviewed, source: 'repo', errors: [] });
 });

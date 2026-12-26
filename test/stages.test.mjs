@@ -16,6 +16,7 @@ process.env.LYNCEUS_DATA = path.join(root, 'data');
 process.env.LYNCEUS_PROJECTS = projects;
 process.env.LYNCEUS_GH = path.resolve('test/stub-gh.mjs');
 process.env.STUB_GH_STATE = ghState;
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const { scanVault, prStepOf } = await import('../src/vault.mjs');
 const { settle, forget } = await import('../src/stagegit.mjs');
 const { workflow, config } = await import('../src/config.mjs');
