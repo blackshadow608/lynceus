@@ -22,7 +22,7 @@ Object.assign(process.env, {
 const { stepsOf, featureSteps, openWorkOf, STEPS } = await import('../src/steps.mjs');
 const { feature } = await import('../src/model.mjs');
 const { act } = await import('../src/write.mjs');
-const { settleProfiles } = await import('../src/profile.mjs');
+const { settleProfiles, profileOf } = await import('../src/profile.mjs');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const V = '/vault';
@@ -306,6 +306,7 @@ test('a feature with two repos: make and remove worktree, one entry per repo', a
 test('Board keeps the built-in moves during profile loading and for a repo named default', async () => {
   const { board } = await import('../src/model.mjs');
   for (const repo of ['cold', 'default']) put(`Plans/${repo}/fresh.md`, '# Fresh\n\n**Stage:** Plan\n');
+  for (const repo of ['cold', 'default']) profileOf(path.join(projects, repo));
   const rows = board().features.filter((f) => f.key.endsWith('/fresh'));
   assert.equal(rows.length, 2);
   for (const f of rows) {

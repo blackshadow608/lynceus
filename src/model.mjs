@@ -13,8 +13,8 @@ import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
 import { runMap, markOf, noteItemDone } from './runmap.mjs';
 import { allSessions, allSeen, setSeen, sessionSource, allRuns, ingest } from './store.mjs';
 import { parseSession, subagentStep } from './sessions.mjs';
-import { findSessionById, matchesSessionId } from './session-id.mjs';
-import { codexLives } from './codex-runtime.mjs';
+import { findSessionById } from './session-id.mjs';
+import { STRONG, placeOf, startDirs } from './place.mjs';
 import { promptFor } from '../public/provider.js';
 import { fillPrompt } from '../public/swapbase.js';
 import { executorFor, queueRestriction, providerChoices } from './executors.mjs';
@@ -26,30 +26,12 @@ import { agentOf, agentByPrefix, liveOf } from './live.mjs';
 import { summaryOf } from './summary.mjs';
 import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
-import { linkContext, reasonsFor } from './links.mjs';
+import { reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
 
+export { startDirs };
+
 const ACTIVE_MS = 120_000;
-const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
-
-// The vault repo a working directory belongs to. Worktrees are named `<repo>-<suffix>`.
-function repoOf(cwd, repos) {
-  if (!cwd) return null;
-  const segs = cwd.split('/').filter(Boolean).reverse();
-  const byLen = [...repos].sort((a, b) => b.length - a.length);
-  for (const s of segs) for (const r of byLen) if (s === r || s.startsWith(r + '-')) return r;
-  return path.basename(cwd);
-}
-
-// Map a file path to its vault-relative path. Repos reach the vault through the
-// `.claude/work` and `plans` symlinks, so those paths count too.
-function vaultRel(p, s) {
-  if (config.vault && p.startsWith(config.vault + '/')) return p.slice(config.vault.length + 1);
-  const w = p.match(/\/\.claude\/work\/(.+)$/);
-  if (w) return `Work/${s.repo}/${w[1]}`;
-  if (s.cwd && p.startsWith(s.cwd + '/plans/')) return `Plans/${s.repo}/${p.slice(s.cwd.length + 7)}`;
-  return null;
-}
 
 // What a working agent does now: its last tool call, or the step of its running subagent, whichever is newer.
 function doingOf(s) {
@@ -58,45 +40,15 @@ function doingOf(s) {
   return sub && (!own || (sub.ts || '') >= (own.ts || '')) ? sub : own;
 }
 
-function loadSessions(repos) {
-  const runs = allRuns();
-  const claudeRuns = Object.values(runs).filter((r) => r.provider === 'claude');
-  const indexed = allSessions();
-  // A turn can be working before its first log is indexed. The owning app-server
-  // is authoritative even when a test board watches a separate log directory.
-  const seen = new Set(indexed.map((s) => s.id));
-  const pending = new Set(codexLives().filter((l) => ['working', 'waiting'].includes(l.agent)).map((l) => l.id));
-  for (const run of Object.values(runs)) {
-    const id = run.session_id;
-    if (seen.has(id) || run.provider === 'claude') continue;
-    const external = run.provider !== 'codex';
-    if (!external && !pending.has(id)) continue;
-    // External commands have no transcript. Keep their saved launch record available
-    // even after a restart or removal of the local executor configuration.
-    indexed.push({
-      id, nativeId: run.native_id, provider: run.provider, cwd: run.cwd, model: run.model,
-      startTs: run.started_at, endTs: run.started_at, firstPrompt: run.prompt, prompts: 1,
-      tokens: { input: null, output: null }, activeMs: 0, toolCalls: 0, errors: 0,
-      filesRead: [], filesWritten: [], signals: [], subagents: [], tools: {}, skills: [], commands: [],
-      pendingLog: !external, external,
-    });
-  }
-  return indexed.map((s) => {
-    s.run = runs[s.id] || (s.provider === 'claude' && claudeRuns.find((r) => matchesSessionId(s.id, r.session_id))) || null;
-    s.repo = repoOf(s.cwd, repos);
-    s.refsW = s.filesWritten.map((p) => vaultRel(p, s)).filter(Boolean);
-    s.refsR = s.filesRead.map((p) => vaultRel(p, s)).filter(Boolean);
-    s.refsM = (s.filesMentioned || []).map((p) => vaultRel(p, s)).filter(Boolean);
-    // Claude falls back to recent log activity when its agents list is unavailable.
-    // Codex supports actions only when Lynceus owns the active turn.
-    s.live = s.external ? { kind: 'external', agent: s.run.status === 'finished' ? 'stopped' : 'unknown', canStop: false, canReply: false } : s.provider === 'codex' ? liveOf(s.id) : null;
-    const finished = s.codexTurn && (!s.live?.turnId || s.live.turnId === s.codexTurn.id) && s.codexTurn.status !== 'unknown';
-    const agent = s.live ? (s.live.agent === 'unknown' && finished ? 'stopped' : s.live.agent) : agentOf(s.id);
-    s.agent = agent === undefined && s.provider === 'claude' ? (Date.now() - s.mtime < ACTIVE_MS ? 'working' : null) : (agent ?? null);
-    s.active = s.agent === 'working';
-    s.doing = s.active ? doingOf(s) : null;
-    return s;
-  });
+function readActivity(s) {
+  // Claude falls back to recent log activity when its agents list is unavailable.
+  // Codex supports actions only when Lynceus owns the active turn.
+  s.live = s.external ? { kind: 'external', agent: s.run.status === 'finished' ? 'stopped' : 'unknown', canStop: false, canReply: false } : s.provider === 'codex' ? liveOf(s.id) : null;
+  const finished = s.codexTurn && (!s.live?.turnId || s.live.turnId === s.codexTurn.id) && s.codexTurn.status !== 'unknown';
+  const agent = s.live ? (s.live.agent === 'unknown' && finished ? 'stopped' : s.live.agent) : agentOf(s.id);
+  s.agent = agent === undefined && s.provider === 'claude' ? (Date.now() - s.mtime < ACTIVE_MS ? 'working' : null) : (agent ?? null);
+  s.active = s.agent === 'working';
+  s.doing = s.active ? doingOf(s) : null;
 }
 
 // A one-session round fix is saved with the item "Review round N: K comments";
@@ -165,29 +117,25 @@ function noteTasksOf(vault) {
 }
 
 function load() {
-  const vault = scanVault();
-  const sessions = loadSessions(vault.repos);
+  const vault = scanVault({ withSessions: true });
+  const { sessions, ctx, forFeature } = vault.links;
   // Claude lists a session as "blocked" when its last reply asked something, even after the work is
   // finished. When its item is done in the notes, nothing waits for the user: it counts as stopped.
   // A run outside features (a task of the Inbox) is found in the note its prompt names.
   const byKey = new Map(vault.features.map((f) => [f.key, f]));
   for (const s of sessions) {
+    readActivity(s);
     if (s.agent === 'waiting' && s.run && (itemDone(byKey.get(s.run.feature_key), s.run.item) || noteItemDone(s.run))) { s.agent = 'stopped'; s.itemDone = true; }
   }
   const today = todayOf();
   const seen = allSeen();
   const linked = new Set();
   const noteTasks = noteTasksOf(vault);
-  const ctx = linkContext(vault.features, { projects: config.projectsDir });
   for (const f of vault.features) {
-    f.sessions = [];
-    for (const s of sessions) {
-      const r = reasonsFor(s, f, ctx);
-      if (!r.length) continue;
-      f.sessions.push(sessionBrief(s, r));
-      if (r.some((x) => STRONG.includes(x))) linked.add(s.id);
-    }
-    f.sessions.sort((a, b) => (b.endTs || '').localeCompare(a.endTs || ''));
+    f.sessions = forFeature(f).map(({ session, reasons }) => {
+      if (reasons.some(x => STRONG.includes(x))) linked.add(session.id);
+      return sessionBrief(session, reasons);
+    });
     // An item a started session is working on is in progress, even when its line is not marked yet.
     const working = new Set(f.sessions.filter((s) => s.active && s.item).map((s) => s.item));
     for (const t of f.tickets) if (working.has(`${t.num} ${t.title}`) && (t.state === 'ready' || t.state === 'todo')) t.state = 'doing';
@@ -509,18 +457,6 @@ function outputsOf(f, sessions) {
   return { files: [...files].map(([file, n]) => ({ path: file, sessions: n })).slice(0, 200), prs: [...prs] };
 }
 
-// Folders a new session can start in. A feature with worktrees: only those, its own repo first.
-// Else where its sessions ran before, then the repo folder.
-export function startDirs(f) {
-  if (f.worktrees?.length) return [...f.worktrees].sort((a, b) => (b.repo === f.repo) - (a.repo === f.repo)).map((w) => w.dir).filter((d) => fs.existsSync(d));
-  const counts = {};
-  for (const s of f.sessions) if (s.cwd && s.reasons.some((x) => STRONG.includes(x))) counts[s.cwd] = (counts[s.cwd] || 0) + 1;
-  const dirs = Object.entries(counts).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
-  const guess = path.join(config.projectsDir, f.repo);
-  if (!dirs.includes(guess)) dirs.push(guess);
-  return dirs.filter((d) => fs.existsSync(d)).slice(0, 5);
-}
-
 // The repo rules of the planning prompt: for the first folder the start form offers, and the rules of every folder
 // (the form swaps both when the folder changes, `swapRules`).
 export function planRules(key) {
@@ -528,19 +464,6 @@ export function planRules(key) {
   if (!f) return null;
   const dirs = startDirs(f);
   return { dir: dirs[0] || null, vars: rulesVars(f, dirs[0]), rules: Object.fromEntries(dirs.map((d) => [d, rulesVars(f, d)])) };
-}
-
-// Where a queue item of this feature runs; `repo` = the `repo:` line of a task (`**Repo:**` of a ticket), if any.
-// A feature with worktrees: its worktree of that repo (else of its own repo). Without: as before.
-// `why` = why there is no folder.
-function placeOf(f, repo) {
-  if (!f.worktrees?.length) {
-    const dir = repo ? path.join(config.projectsDir, repo) : startDirs(f)[0] || null;
-    return { dir, why: !dir ? 'no folder known for this feature' : !fs.existsSync(dir) ? 'folder not found' : null };
-  }
-  const w = f.worktrees.find((x) => x.repo === (repo || f.repo));
-  return !w ? { dir: null, why: `this feature has no worktree of ${repo || f.repo}` }
-    : !fs.existsSync(w.dir) ? { dir: null, why: `its worktree ${w.dir} is not there` } : { dir: w.dir, why: null };
 }
 
 // `visit: false` reads the feature without counting it as a visit (the resume brief).

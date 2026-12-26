@@ -20,7 +20,7 @@ process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 process.env.LYNCEUS_PROFILE_CMD = path.resolve('test/stub-profile.mjs');
 process.env.LYNCEUS_PROFILES = path.join(root, 'profiles');
 const { scanVault, prStepOf } = await import('../src/vault.mjs');
-const { settleProfiles } = await import('../src/profile.mjs');
+const { settleProfiles, profileOf } = await import('../src/profile.mjs');
 const { FACTS } = await import('../src/workflow-config.mjs');
 const { settle, forget } = await import('../src/stagegit.mjs');
 const { workflow, config } = await import('../src/config.mjs');
@@ -466,6 +466,7 @@ test('an invalid entry retains errors on the default workflow and cannot auto-ad
 
 test('cold profile and reserved name notices alone do not block built-in auto moves', () => {
   feature('default', 'x', { head: '**Stage:** Monitor\n**Monitored:** 2026-12-26 ok tested\n' });
+  profileOf(path.join(projects, 'default'));
   const f = stageOf('default', 'x').f;
   assert.equal(f.workflowSource, 'builtin');
   assert.equal(f.workflowErrors.length, 2);

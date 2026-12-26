@@ -125,3 +125,7 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-26 Match any suffix on a built-in stage name only when no override applies — why: existing pins include punctuation and annotations while configured names must match in full.
 - 2026-12-26 Debounce PR changes and profile completions together before rescanning automatic pins — why: a merge can advance the stage without any note edit.
 - 2026-12-26 Count all active tickets and tasks together for configured stages and progress, requiring at least one for completion — why: an open task must hold Build and a cancelled ticket must never hide completed tasks.
+- 2026-12-26 Index sessions before the first automatic scan and use the same folder selection for workflow validation, the PR step and delivery — why: without a listed worktree a linked session can select a folder with a stricter PR profile.
+- 2026-12-26 Require completed project work at configured delivery even on a two-stage path — why: finishing a project with an open task hides both the project and the task from open lists.
+- 2026-12-26 Watch the local settings path and retry automatic moves on a fresh scan after a save — why: enabling auto can advance a pin without a note, profile or PR change.
+- 2026-12-26 Check for an applicable repository or default override before starting profile reads — why: built-in stage selection needs no loader process for note-only projects.

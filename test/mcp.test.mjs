@@ -940,6 +940,44 @@ test('a stale Close for the sibling of a spec cannot replace the home note', asy
   assert.equal(note(spec), '# Legacy\n');
 });
 
+test('short project workflows keep outstanding tasks on both open lists', async t => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/ongoing/project.md';
+  put(file, '# Ongoing\n\n## Tasks\n- [ ] #me Check inventory\n');
+  fs.writeFileSync(local, JSON.stringify({ workflows: { ongoing: [customStages[2], customStages[4]] } }));
+  const detail = () => page('/api/feature?key=ongoing');
+  assert.ok(await until(async () => (await detail()).workflowSource === 'repo'));
+  const f = await detail();
+  assert.equal(f.progress.total, 1);
+  assert.equal(f.progress.done, 0);
+  assert.equal(f.finished, false);
+  assert.match(await okText('features', {}), /ongoing · Ship/);
+  assert.ok((await pageRows()).some(r => r.file === file && r.label === 'Check inventory'));
+  put(file, note(file).replace('[ ]', '[x]'));
+  assert.equal((await detail()).finished, true);
+});
+
+test('a settings-only auto edit persists the new stage after watchers settle', async t => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/live/soak.md';
+  const before = '# Live\n**Stage:** Soak\n**Monitored:** 2026-12-26 ok\n\n## Tasks\n- [x] Built\n';
+  const settings = auto => JSON.stringify({ workflows: { live: customStages.map(s => s.id === 'watch' ? { ...s, auto } : s) } });
+  fs.writeFileSync(local, settings(false));
+  put(file, before);
+  put('Plans/live/soak/reviews/round-1.md', '# Review\n');
+  const detail = () => page('/api/feature?key=live/soak');
+  assert.ok(await until(async () => {
+    const f = await detail();
+    return f.stage === 'Soak' && !f.workflowErrors.length && !f.blockedPin;
+  }));
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  assert.equal(note(file), before);
+  fs.writeFileSync(local + '.tmp', settings(true));
+  fs.renameSync(local + '.tmp', local);
+  assert.ok(await until(() => note(file) === before.replace('**Stage:** Soak', '**Stage:** Closed')), note(file));
+  assert.equal((await detail()).stageMoved, null);
+});
+
 test('changed PR facts persist an automatic Ship move without another note event', async (t) => {
   withStages(t, customStages.map(s => s.id === 'ship' ? { ...s, auto: true } : s));
   git(path.join(projects, 'app'), 'init', '-q', '--bare', path.join(root, 'origin.git'));

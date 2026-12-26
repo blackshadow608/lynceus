@@ -21,7 +21,7 @@ Object.assign(process.env, {
 });
 
 const { FACTS, STAGE_KEYS, isFact, factProse, validateWorkflow, canMove, workflowFor } = await import('../src/workflow-config.mjs');
-const { settleProfiles } = await import('../src/profile.mjs');
+const { profileNow } = await import('../src/profile.mjs');
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const defaultStages = JSON.parse(fs.readFileSync(path.join(repoRoot, 'workflow.json'), 'utf8')).stages;
@@ -29,7 +29,7 @@ const defaultStages = JSON.parse(fs.readFileSync(path.join(repoRoot, 'workflow.j
 const setWorkflows = (value) => fs.writeFileSync(configLocal, value === undefined ? '{}' : JSON.stringify({ workflows: value }));
 const setProfile = (cfg) => fs.writeFileSync(path.join(profiles, 'app.json'), JSON.stringify({ config: cfg, warnings: [] }));
 // `profileOf` never waits: prime the cache for `repo` so the next call sees a loaded answer, not `reading`.
-const primed = async (repo) => { workflowFor(repo); await settleProfiles(); };
+const primed = repo => profileNow(path.join(projects, repo));
 // `app` and `default` have no profile file (the stub's defaults, no `review`: `pr` loaded and false); prime them
 // once so the tests below start from a loaded answer, not the first call's `reading`.
 await primed('app');

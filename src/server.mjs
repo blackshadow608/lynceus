@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { config, ROOT } from './config.mjs';
+import { config, ROOT, localSettingsFile } from './config.mjs';
 import { setBootCommit } from './stable-monitor.mjs';
 import { codexLives } from './codex-runtime.mjs';
 import { claudeIdle, agentByPrefix } from './live.mjs';
@@ -232,6 +232,11 @@ async function handle(req, res, url, json) {
   }
 }
 
+// Session folders can determine review policy even on the first automatic scan.
+const t0 = Date.now();
+const { parsed } = await ingest();
+console.log(`indexed ${parsed} changed session logs in ${Date.now() - t0} ms`);
+
 // Profile and PR reads can finish together. Re-scan current notes and evidence
 // once, including pins that the cold scan could not safely advance.
 let stageRetry;
@@ -242,12 +247,10 @@ function evidenceChanged() {
 }
 onFacts(evidenceChanged);
 onProfile(evidenceChanged);
+// Editors can replace the file by rename, or create it after startup.
+fs.watchFile(localSettingsFile(), { interval: 500, persistent: false }, evidenceChanged);
 onNotesChanged(writeMovedStages);
 writeMovedStages();
-
-const t0 = Date.now();
-const { parsed } = await ingest();
-console.log(`indexed ${parsed} changed session logs in ${Date.now() - t0} ms`);
 
 // Local only: the transcripts hold private work.
 // The background work starts only once the port is ours: a second start whose port is taken dies (EADDRINUSE) and must not

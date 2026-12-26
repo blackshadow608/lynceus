@@ -27,7 +27,7 @@ const { featureWithSteps } = await import('../src/steps.mjs');
 const { TOOLS } = await import('../src/mcp-tools.mjs');
 const { act } = await import('../src/write.mjs');
 const { canMove, validateWorkflow } = await import('../src/workflow-config.mjs');
-const { profileNow, settleProfiles } = await import('../src/profile.mjs');
+const { profileNow, settleProfiles, profileOf } = await import('../src/profile.mjs');
 const { settle } = await import('../src/stagegit.mjs');
 
 const configure = (entries) => fs.writeFileSync(settings, JSON.stringify({ workflows: entries }));
@@ -116,6 +116,7 @@ async function checkReads(f, list) {
 test('cold profiles and the reserved repo name leave built-in steps and writes available', async () => {
   const keys = ['cold/work', 'default/work'];
   for (const key of keys) feature(key, { reviewed: true });
+  for (const repo of ['cold', 'default']) profileOf(at('projects', repo));
   const rows = board().features;
   const list = mcp('features');
   for (const key of keys) {
@@ -683,4 +684,73 @@ test('a done ticket and an open task hold configured Build, review and delivery'
   configure();
   put(home(key), read(key).replace('[-]', '[ ]'));
   assert.equal(page(key).stage, 'Deliver', 'built-in review stays ticket-first');
+});
+
+test('unconfigured vault scans start no profile loaders for note-only projects', async () => {
+  const { scanVault } = await import('../src/vault.mjs');
+  await settleProfiles();
+  const log = at('scan.log');
+  const previous = process.env.STUB_PROFILE_LOG;
+  process.env.STUB_PROFILE_LOG = log;
+  try {
+    for (let i = 0; i < 8; i++) put(`Plans/notes-${i}/project.md`, '# Notes\n');
+    for (const entries of [undefined, {}, { unrelated: custom }]) {
+      configure(entries);
+      assert.equal(scanVault().features.filter(f => f.workflowSource === 'builtin').length, 8);
+      await settleProfiles();
+      assert.equal(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', '');
+    }
+  } finally {
+    if (previous === undefined) delete process.env.STUB_PROFILE_LOG;
+    else process.env.STUB_PROFILE_LOG = previous;
+  }
+});
+
+test('a session-derived PR folder requires review before delivery, including on a cold read', async t => {
+  const key = 'prior/work';
+  const dir = at('projects/prior-session');
+  fs.mkdirSync(dir);
+  profile('prior-session', { review: { pr: '/open-pr' } });
+  configure({ prior: [short[0], short[2]] });
+  feature(key);
+  execFileSync('git', ['init', '-q', '--bare', at('prior.git')]);
+  execFileSync('git', ['-C', at('projects/prior'), 'remote', 'add', 'origin', at('prior.git')]);
+  const id = '01550000-1234-4321-8123-000000000044';
+  const timestamp = '2026-12-01T10:00:00Z';
+  const log = at('codex/sessions', 'rollout-test-' + id + '.jsonl');
+  t.after(() => fs.unlinkSync(log));
+  fs.writeFileSync(log, [
+    { type: 'session_meta', payload: { id, cwd: dir, timestamp } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Review ' + at('vault', home(key)) } },
+  ].map(row => JSON.stringify({ timestamp, ...row })).join('\n') + '\n');
+  const { ingest } = await import('../src/store.mjs');
+  await ingest();
+  await profileNow(at('projects/prior'));
+  const cold = page(key);
+  await settleProfiles();
+  const warm = page(key);
+  assert.equal(warm.startDirs[0], dir);
+  assert.equal(warm.review.pr.step, '/open-pr');
+  for (const f of [warm, cold]) {
+    assert.match(f.workflowErrors.join(), /reviewed/);
+    assert.equal(f.deliver.open, false);
+    assert.equal(f.steps.find(s => s.step === 'deliver').offered, false);
+  }
+  assert.match(cold.workflowErrors.join(), /still being read/);
+  assert.doesNotMatch(await mcp('next', key), /^Do now: .*"step":"deliver"/m);
+  assert.throws(() => pin(key, 'Ship'), /reviewed/);
+  // A standalone automatic scan must resolve the same folder as the page.
+  configure({ prior: [{ id: 'plan', label: 'Plan', done: 'hasPlan', auto: true }, short[0], short[2]] });
+  const pinned = read(key) + '**Stage:** Plan\n';
+  put(home(key), pinned);
+  writeMovedStages();
+  assert.equal(read(key), pinned);
+  configure({ prior: [short[0], short[2]] });
+  put(home(key), pinned.replace('**Stage:** Plan\n', ''));
+  profile('prior-session', {});
+  await profileNow(at('projects/prior'));
+  assert.equal(page(key).deliver.open, false);
+  await settleProfiles();
+  assert.equal(page(key).deliver.open, true);
+  assert.match(execFileSync(process.execPath, ['src/tickets.mjs', key], { encoding: 'utf8' }), /Stages: Ship → Archive/);
 });

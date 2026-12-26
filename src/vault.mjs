@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
@@ -301,7 +302,7 @@ const requiresProof = (fact) => ['allTicketsDone', 'reviewed', 'delivered', 'mon
   || /^(checks|file):/.test(fact);
 
 // Each stage's done fact reads the notes and git.
-function stagesOf(f) {
+function stagesOf(f, sessionsFor) {
   const local = f.docs.map((d) => (f.folder ? d.rel.slice(f.folder.length + 1) : path.basename(d.rel)));
   // Only a feature has a worktree and a PR; a project or a plan file has none.
   const isFeature = f.kind === 'feature';
@@ -311,7 +312,7 @@ function stagesOf(f) {
   const direct = isFeature && !kvAll(f, 'pr').length && evidence.some((line) => /^direct\b/i.test(line));
   const policies = direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [];
   const { stages: defs, source: workflowSource, errors: workflowErrors } = workflowFor(f.repo, {
-    monitor: !!policies.length, worktrees: f.worktrees,
+    monitor: !!policies.length, worktrees: f.worktrees, sessionsFor,
   });
   const { items, built, clean } = reviewFacts(f, workflowSource);
   const invalid = workflowError(workflowErrors);
@@ -336,7 +337,7 @@ function stagesOf(f) {
   // A short sequence may have no build or review stage. Its delivery action
   // and its delivery fact still need all outstanding work resolved.
   let deliveryBlock = null;
-  if (guarded && isFeature && !closedNote) {
+  if (guarded && (isFeature || f.kind === 'project') && !closedNote) {
     if (!built) {
       deliveryBlock = 'Finish the tickets and tasks before delivery.';
     } else if (f.rounds.some(r => r.done < r.total)) {
@@ -523,7 +524,10 @@ function workNotesOf(repo) {
   });
 }
 
-export function scanVault() {
+// Plain note scans must not open SQLite or start session watchers. Load the
+// index only for the full model or when a configured workflow needs a folder.
+const require = createRequire(import.meta.url);
+export function scanVault({ withSessions = false } = {}) {
   const repos = new Set([...listDir('Plans'), ...listDir('Work')].filter((e) => e.isDirectory()).map((e) => e.name));
   const features = [];
   for (const repo of [...repos].sort()) {
@@ -573,10 +577,20 @@ export function scanVault() {
       owner.docs.push({ rel: n.rel, mtime: n.mtime });
       (owner.exact ||= []).push(n.rel);
     }
-    for (const f of mine) Object.assign(f, stagesOf(f));
     features.push(...mine);
   }
-  return { repos: [...repos].sort(), features };
+  const vault = { repos: [...repos].sort(), features };
+  let links;
+  const index = () => links ??= require('./session-links.mjs').sessionLinks(vault);
+  if (withSessions) vault.links = index();
+  for (const f of features) {
+    const sessionsFor = () => {
+      if (!links && !fs.existsSync(path.join(config.dataDir, 'lynceus.db'))) return [];
+      return index().forFeature(f);
+    };
+    Object.assign(f, stagesOf(f, sessionsFor));
+  }
+  return vault;
 }
 
 export function readDoc(rel) {

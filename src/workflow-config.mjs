@@ -4,11 +4,11 @@
 // `workflowFor`, which resolves one repo's workflow from the settings.
 // `src/vault.mjs` reads `FACTS` for its own `RULES` prose instead of holding
 // a second copy. Docs: `docs/stages.md`.
-import fs from 'node:fs';
+import { placeOf } from './place.mjs';
 import path from 'node:path';
 import { TABS } from '../public/stage-controls.js';
 import { config, readSettings, workflow, ROOT } from './config.mjs';
-import { profileOf } from './profile.mjs';
+import { profileOf, profileReading } from './profile.mjs';
 
 // The prose `stagesOf` in `src/vault.mjs` shows for each named fact.
 export const FACTS = {
@@ -182,12 +182,13 @@ const reading = 'the repo profile is still being read';
 
 export const workflowError = (errors) => errors.find(e => e !== reserved && e !== reading);
 
-// Keep the repository requirement and include the listed folder used by the
-// feature's PR step. A second repo's worktree has its own workflow.
-export function workflowProfileDirs(repo, worktrees = []) {
+// The feature's PR step and delivery use the same place, including the
+// strongest existing session folder when there are no listed worktrees.
+export function workflowProfileDirs(repo, worktrees = [], sessionsFor) {
   const main = path.join(config.projectsDir, repo);
-  const dir = worktrees.find(w => w.repo === repo)?.dir;
-  return dir && dir !== main && fs.existsSync(dir) ? [main, dir] : [main];
+  const sessions = worktrees.length ? [] : sessionsFor?.() ?? [];
+  const { dir } = placeOf({ repo, worktrees, sessions });
+  return dir && dir !== main ? [main, dir] : [main];
 }
 
 // One repo's workflow from the settings: `{ stages, source, errors }`, `source` one of `repo`, `default`, `builtin`.
@@ -196,7 +197,7 @@ export function workflowProfileDirs(repo, worktrees = []) {
 // `workflows[<repo>]`, `workflows.default`, then `stages` of `workflow.json` — the next one is tried whenever an
 // entry is missing or does not validate, and an invalid entry's errors are kept. An unreadable settings
 // file also falls back to the built-in list with a blocking error until the next successful read.
-export function workflowFor(repo, { monitor = false, worktrees } = {}) {
+export function workflowFor(repo, { monitor = false, worktrees, sessionsFor } = {}) {
   let raw;
   try {
     raw = readSettings(ROOT, process.env);
@@ -208,16 +209,17 @@ export function workflowFor(repo, { monitor = false, worktrees } = {}) {
   const workflows = Object.hasOwn(raw, 'workflows') && raw.workflows;
   const hasWorkflows = !!workflows && typeof workflows === 'object' && !Array.isArray(workflows);
 
-  // `profileOf` never waits: a cold or still-reading profile must count as `pr: true` (fail closed), so the
-  // mandatory `reviewed` stage requirement is never silently dropped right after a start.
-  const profiles = workflowProfileDirs(repo, worktrees).map(profileOf);
-  const pr = profiles.some(p => p.reading || !p.config || p.config.review?.pr);
-
   const errors = [];
   if (repo === DEFAULT_KEY) errors.push(reserved);
-  if (profiles.some(p => p.reading)) errors.push(reading);
+  if (!hasWorkflows || (!Object.hasOwn(workflows, repo) && !Object.hasOwn(workflows, DEFAULT_KEY))) {
+    if (profileReading(path.join(config.projectsDir, repo))) errors.push(reading);
+    return { stages: workflow().stages, source: 'builtin', errors };
+  }
 
-  if (!hasWorkflows) return { stages: workflow().stages, source: 'builtin', errors };
+  // A pending profile must count as requiring review, including during refresh.
+  const profiles = workflowProfileDirs(repo, worktrees, sessionsFor).map(profileOf);
+  const pr = profiles.some(p => p.reading || !p.config || p.config.review?.pr);
+  if (profiles.some(p => p.reading)) errors.push(reading);
 
   // Tries one entry of `workflows`: null when there is none, else its validation (kept on failure).
   const tryEntry = (key) => {

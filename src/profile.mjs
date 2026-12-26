@@ -139,6 +139,9 @@ function read(dir) {
 
 const fresh = (dir) => { const hit = cache.get(dir); return hit && hit.stamp === stampOf(dir, hit.value.source) ? hit.value : null; };
 
+// A built-in workflow can report a pending read without starting one.
+export const profileReading = (dir) => inflight.has(dir);
+
 // The profile of the repo of `dir` for a page: `{ source, warnings, config, error }`. Never waits. A missing or
 // changed answer starts one background read. Keep previous fields for display, flagged as reading
 // until the loader answers. `source` is null for "no profile: defaults" and for a failed loader

@@ -4,7 +4,7 @@ import { scanVault } from './vault.mjs';
 import { ingest } from './store.mjs';
 import { prCacheOnly } from './stagegit.mjs';
 import { workflowProfileDirs } from './workflow-config.mjs';
-import { profileNow } from './profile.mjs';
+import { profileNow, profileReading } from './profile.mjs';
 
 // `npm run -s tickets -- <repo>/<slug>`: the queue items of a feature as the queue and the Queue page read them
 // (`featureItems`, build: false: no model pick, no `claude -p`, no `gh`). Read-only: writes nothing to the vault.
@@ -88,10 +88,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   prCacheOnly();
   await ingest();
   const arg = process.argv[2] || '';
-  const { features } = scanVault();
+  const { features, links } = scanVault({ withSessions: true });
   const resolved = resolveKey(arg, features.map(f => f.key));
   const selected = features.find(f => f.key === resolved.key);
-  if (selected) await Promise.all(workflowProfileDirs(selected.repo, selected.worktrees).map(profileNow));
+  if (selected) {
+    const dirs = workflowProfileDirs(selected.repo, selected.worktrees, () => links.forFeature(selected));
+    await Promise.all(dirs.filter(profileReading).map(profileNow));
+  }
   const { text, code } = renderTickets(resolved);
   // model.mjs starts timers on import; exit after stdout is flushed.
   (code ? process.stderr : process.stdout).write(text + '\n', () => process.exit(code));
