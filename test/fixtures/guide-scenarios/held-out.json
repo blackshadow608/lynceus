@@ -67,6 +67,6 @@
       [3, 80, "done", "build", "model-b", "medium", "picked"],
       [3, 90, "check_failed", "build", "model-a", "medium", "picked"]
     ],
-    "counts": {"runs": 5, "checkFailures.total": 2, "checkFailures.recovered": 2, "classified.check_failed": 2}
+    "counts": {"runs": 5, "checkFailures.total": 2, "checkFailures.recovered": 0, "classified.check_failed": 2}
   }
 ]

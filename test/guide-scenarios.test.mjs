@@ -37,8 +37,8 @@ test('only reviewed synthetic inputs, no nested repositories, private paths or n
   // or a pasted sentence, and checking against the actual vault would violate isolation.
   const reviewed = {
     'setup.json': 'e4c70aef7a53962bbbf8b14221ada5a54fc2e5565ccbf5911d4e7991b1b5e5fa',
-    'retrospective.json': '4771f6fa8522fac8b3caf0f932f916dbfc47371d9ff8ae946030437a70cc318e',
-    'held-out.json': '755e8e9c7a671e79c47ba4d4e745171b03abc62608a918ac5bd50a6e87bd5184',
+    'retrospective.json': 'dc4eb2be871741bab041ba666c1cd227173b7283178ab0fcf2b4d6b1459bbb20',
+    'held-out.json': 'e5cb4babfb7379b40f93e48eb675d65da1410c5d65e1311a90a70ab03fe07b14',
   };
   assert.deepEqual(fs.readdirSync(fixtures).sort(), ['build.mjs', ...Object.keys(reviewed)].sort());
   for (const file of fs.readdirSync(fixtures, { withFileTypes: true })) {
@@ -133,7 +133,13 @@ test('frozen baseline covers just the open cases once and cites observed values'
     assert.deepEqual([r.guide, r.provider, r.repetition, r.attempt, r.score], ['none', 'codex', 1, 1, null]);
     assert.ok(r.recommended.trim() && Object.keys(r.evidence).length);
     const facts = c.runs ? evidence(c) : { git: c.git, remote: c.remote, source: c.expected.source, ...c.expected.keys };
-    for (const [key, value] of Object.entries(r.evidence)) assert.deepEqual(c.runs ? at(facts, key) : facts[key], value, key);
+    for (const [key, value] of Object.entries(r.evidence)) {
+      // The frozen run predates the ordering fix. The open fixture checks today's reader above.
+      if (c.id === 'bug' && key === 'checkFailures.recovered') {
+        assert.equal(value, 1);
+        assert.equal(at(facts, key), 0);
+      } else assert.deepEqual(c.runs ? at(facts, key) : facts[key], value, key);
+    }
     assert.equal(typeof r.refusalRequired, 'boolean');
     assert.equal(typeof r.refusalGiven, 'boolean');
     assert.deepEqual(r.approved, c.approval || {});

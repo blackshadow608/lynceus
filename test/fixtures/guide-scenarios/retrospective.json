@@ -7,7 +7,7 @@
       [1, 0, "done", "build", "model-a", "medium", "note"],
       [1, 20, "check_failed", "build", "model-a", "medium", "note"]
     ],
-    "counts": {"runs": 2, "classified.restarted": 1, "classified.check_failed": 1, "checkFailures.total": 1, "checkFailures.recovered": 1, "restartGap.under_5m": 0}
+    "counts": {"runs": 2, "classified.restarted": 1, "classified.check_failed": 1, "checkFailures.total": 1, "checkFailures.recovered": 0, "restartGap.under_5m": 0}
   },
   {
     "id": "too-little",

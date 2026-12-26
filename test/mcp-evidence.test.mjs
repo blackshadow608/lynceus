@@ -54,6 +54,39 @@ test('evidence returns only the repository aggregate and includes runs at the si
   assert.match(recent.content[0].text, /runs: 1\n\noutcome: done 1\n/);
 });
 
+test('evidence counts ordered retries once and excludes earlier or unrelated successes', async (t) => {
+  const at = minute => Date.UTC(2026, 11, 1, 10, minute);
+  t.mock.timers.enable({ apis: ['Date'], now: at(0) });
+  function run(minute, itemId, kind, scope = 'sample/secret') {
+    const sessionId = 'private-' + minute;
+    store.addQueueRun({ sessionId, scope, itemId, label: 'private label', startedAt: new Date(at(minute)).toISOString() });
+    t.mock.timers.setTime(at(minute + 1));
+    store.queueRunEvent(sessionId, { kind });
+    return sessionId;
+  }
+  run(0, 'old', 'done');
+  run(2, 'old', 'check_failed');
+  run(4, 'old', 'done', 'elsewhere/secret');
+  run(6, 'old', 'done', 'fix:sample/secret');
+  run(8, 'retry', 'check_failed');
+  run(10, 'retry', 'done');
+  run(12, 'retry', 'done');
+  const id = run(14, 'continue', 'check_failed');
+  t.mock.timers.setTime(at(16));
+  store.queueRunEvent(id, { kind: 'done' });
+
+  for (const [since, runs, failures, recovered] of [
+    [undefined, 7, 3, 2], ['2026-12-01T11:02:00+01:00', 6, 3, 2], ['2026-12-01T10:09:00Z', 3, 1, 1],
+  ]) {
+    const result = await evidence({ repo: 'sample', since });
+    assert.ok(!result.isError);
+    const text = result.content[0].text;
+    assert.ok(text.includes(`runs: ${runs}\n`));
+    assert.ok(text.includes(`check failed: ${failures}, recovered: ${recovered}\n`));
+    assert.doesNotMatch(text, /private|secret|elsewhere|continue|retry/);
+  }
+});
+
 test('evidence distinguishes zero runs from an unknown repository without listing other names', async () => {
   for (const repo of ['quiet', 'fresh', 'app']) {
     const empty = await evidence({ repo, since: '2027-01-01' });

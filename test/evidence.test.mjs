@@ -1,10 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { workflowEvidence, evidenceText } from '../src/evidence.mjs';
-import { KINDS, CLASSES } from '../src/outcomes.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { apply, newRow, KINDS, CLASSES } from '../src/outcomes.mjs';
 
-// Offline against a synthetic store (`{ allQueueRuns() }`, the shape of `src/store.mjs`): no SQLite,
-// no session log, no network or model call.
+// The injected store is synthetic. Isolate the SQLite store opened by model.mjs on import too.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-evidence-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+Object.assign(process.env, {
+  HOME: root, LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_DATA: path.join(root, 'data'),
+  LYNCEUS_PLUGINS: path.join(root, 'plugins'), LYNCEUS_PLUGIN_STAGING: path.join(root, 'staging'),
+  LYNCEUS_PLUGIN_MANAGED: path.join(root, 'managed'), CODEX_HOME: path.join(root, 'codex'),
+});
+const { workflowEvidence, evidenceText } = await import('../src/evidence.mjs');
 
 let n = 0;
 const row = (over = {}) => ({
@@ -52,12 +61,65 @@ test('a later run of the same item is restarted, and its restart gap is bucketed
   assert.deepEqual(e.restartGap, { under_5m: 0, '5m_to_1h': 1, '1h_to_1d': 0, over_1d: 0 });
 });
 
-test('a check failure counts as recovered only when a later run of the same item is done', () => {
-  const failed = row({ item_id: 'y#t', label: 'y', started_at: '2026-12-01T10:00:00Z', ended_at: '2026-12-01T10:10:00Z', outcome: 'check_failed', first_pause: 'check_failed' });
-  const fixed = row({ item_id: 'y#t', label: 'y', started_at: '2026-12-01T10:20:00Z', outcome: 'done' });
-  const failedAlone = row({ item_id: 'z#t', label: 'z', started_at: '2026-12-02T10:00:00Z', outcome: 'check_failed', first_pause: 'check_failed' });
-  const e = workflowEvidence({ repo: 'lynceus', store: storeOf([failed, fixed, failedAlone]) });
-  assert.deepEqual(e.checkFailures, { total: 2, recovered: 1 });
+const at = minute => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+const attempt = (minute, kind) => apply(newRow({
+  sessionId: 'attempt-' + minute, scope: 'lynceus/feat', itemId: 'x', label: 'same', startedAt: at(minute),
+}), { kind }, at(minute + 1));
+const failed = attempt(10, 'check_failed');
+const done = attempt(20, 'done');
+const counts = (rows, since) => workflowEvidence({ repo: 'lynceus', since, store: storeOf(rows) });
+
+test('a prior success cannot recover a later failure, including at the inclusive since boundary', () => {
+  const rows = [attempt(0, 'done'), failed];
+  assert.deepEqual(counts(rows).checkFailures, { total: 1, recovered: 0 });
+  const recent = counts(rows, '2026-12-01T11:10:00+01:00');
+  assert.equal(recent.runs, 1);
+  assert.deepEqual(recent.checkFailures, { total: 1, recovered: 0 });
+  assert.deepEqual(counts([failed, done], at(10)).checkFailures, { total: 1, recovered: 1 });
+  assert.deepEqual(counts([failed, done], at(11)).checkFailures, { total: 0, recovered: 0 });
+});
+
+test('each failed row counts once even with unsorted, repeated or multiple later successes', () => {
+  const rows = [done, attempt(15, 'check_failed'), { ...done }, failed, attempt(30, 'done')];
+  assert.deepEqual(counts(rows).checkFailures, { total: 2, recovered: 2 });
+  assert.deepEqual(counts([failed, { ...done, label: 'renamed' }]).checkFailures, { total: 1, recovered: 1 });
+});
+
+test('a matching label cannot prove recovery across different or unidentified items', () => {
+  for (const change of [
+    { scope: 'other/feat' }, { scope: 'fix:lynceus/feat' }, { scope: 'lynceus/other' },
+    { phase: 'research' }, { item_id: 'other' }, { item_id: null }, { session_id: failed.session_id },
+    { outcome: 'by_hand' }, { outcome: 'skipped' }, { outcome: 'stopped' },
+  ]) {
+    assert.equal(counts([failed, { ...done, ...change }]).checkFailures.recovered, 0, JSON.stringify(change));
+  }
+  assert.equal(counts([{ ...failed, item_id: null }, { ...done, item_id: null }]).checkFailures.recovered, 0);
+});
+
+test('separate attempts need complete times and a start strictly after the failed run ends', () => {
+  for (const change of [
+    { started_at: at(10) }, { started_at: '2026-12-01T10:10:30Z' },
+    { started_at: '2026-12-01T11:11:00+01:00' }, { started_at: null }, { started_at: 'unknown' },
+    { ended_at: null }, { ended_at: '2026-12-01T10:30:00' }, { ended_at: '2027-02-30T10:30:00Z' },
+    { ended_at: at(19) },
+  ]) {
+    assert.equal(counts([failed, { ...done, ...change }]).checkFailures.recovered, 0, JSON.stringify(change));
+  }
+  for (const change of [{ ended_at: null }, { ended_at: 'bad' }, { started_at: null }, { ended_at: at(9) }]) {
+    assert.equal(counts([{ ...failed, ...change }, done]).checkFailures.recovered, 0, JSON.stringify(change));
+  }
+});
+
+test('the first failed pause and final done establish same-run recovery once', () => {
+  const retry = apply(failed, { kind: 'done' }, at(12));
+  const e = counts([retry]);
+  assert.equal(e.classified.done_after_pause, 1);
+  assert.deepEqual(e.checkFailures, { total: 1, recovered: 1 });
+  assert.deepEqual(counts([retry, done]).checkFailures, { total: 1, recovered: 1 });
+  for (const ended_at of [null, 'bad', at(9), at(10)]) {
+    assert.deepEqual(counts([{ ...retry, ended_at }]).checkFailures, { total: 1, recovered: 0 });
+  }
+  assert.deepEqual(counts([{ ...retry, first_pause: 'dirty' }]).checkFailures, { total: 0, recovered: 0 });
 });
 
 test('a run whose outcome field is missing is left out of the raw and pause counts, and classified unknown', () => {
@@ -81,15 +143,6 @@ test('model, effort and source counts are kept per phase, build apart from resea
   assert.deepEqual(e.picks.build.effort, { high: 1, low: 1 });
   assert.deepEqual(e.picks.build.source, { note: 1, picked: 1 });
   assert.deepEqual(e.picks.research.model, { haiku: 1 });
-});
-
-test('since keeps only runs started at or after it, but a recovery before it still counts', () => {
-  const failed = row({ item_id: 'w#t', label: 'w', started_at: '2026-12-01T10:00:00Z', outcome: 'check_failed', first_pause: 'check_failed' });
-  const fixed = row({ item_id: 'w#t', label: 'w', started_at: '2026-12-05T10:00:00Z', outcome: 'done' });
-  const old = row({ started_at: '2026-11-01T10:00:00Z', outcome: 'done' });
-  const e = workflowEvidence({ repo: 'lynceus', since: '2026-12-01T00:00:00Z', store: storeOf([failed, fixed, old]) });
-  assert.equal(e.runs, 2);
-  assert.deepEqual(e.checkFailures, { total: 1, recovered: 1 });
 });
 
 test('evidenceText renders every section without crashing', () => {

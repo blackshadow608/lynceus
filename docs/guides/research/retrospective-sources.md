@@ -21,7 +21,7 @@ These minima describe what was observed. They set no evaluation threshold or pil
 | `firstPause` (first pause) | 1 records the first pause of one row. Divide by the sum of first pauses to describe their mix. | Repeated pauses on that row do not increase the count. Its last event may already be `done`. |
 | `classified` | 1 in a class describes one row under the [classification rules](../../../src/outcomes.mjs). `restarted` 1 requires at least 2 matching rows, an earlier ended run and a later start. | The earlier row gets the class, even if it ended `done`. A chain of 3 ended runs can yield 2 restarts of one item. |
 | `checkFailures.total` (check failed) | 1 means one row first paused on `check_failed`. This equals `firstPause.check_failed`. | Counts neither individual failing commands nor every failed retry. A check failure after another first pause can be missed. |
-| `checkFailures.recovered` (recovered) | 1 requires a first check failure and a separate matching `done` row in repository history. Report matches out of `checkFailures.total` when positive. | The match can predate the failure or the window. See the ordering problem below. |
+| `checkFailures.recovered` (recovered) | 1 means the queue recorded completion after a first pause on a failed check. Use `checkFailures.total` as denominator when positive. | Counts failed rows with evidence of recovery. See the ordering limits below. |
 | `restartGap` (restart gap) | 1 bucket entry requires 2 rows. The earlier row ends in `paused`, `dirty`, `check_failed` or `branch` with an end time. The next matching start supplies the other endpoint. | Use the sum of bucket counts as denominator. Pauses without a next start and retries on the same row contribute no interval. |
 | `picks.build`, `picks.research` (build picks, research picks) | 1 recorded value supports one model, effort or source observation in that phase. Divide by the sum for that field in that phase. | Missing values are omitted. The three distributions have no pairings with one another or with outcomes. |
 
@@ -40,15 +40,19 @@ The [queue](../../../src/queue.mjs) records the last event and keeps the first p
 
 ### Why “recovered” needs qualification
 
-[Data and queue runs](../../data-and-queue-runs.md) specifies a **later** matching success. In [workflowEvidence](../../../src/evidence.mjs), the recovery lookup tests for another matching `done` row without comparing start times. The restart and gap lookups do compare times. The following cases each have `checkFailures.total` 1.
+The [reader](../../../src/evidence.mjs) follows the [queue recording rules](../../data-and-queue-runs.md). On one row, `first_pause: check_failed` survives the later `done` event. That event order establishes recovery even though the row has no separate pause time. Across rows, the successful session must start strictly after the failed row's last event. Both sessions need matching scope, phase and item ID, and both starts must fall inside the window. Only runs with valid, strictly increasing start and end times can establish recovery.
+
+Each synthetic case below has `checkFailures.total` 1. The first two cases use distinct sessions with the same item ID.
 
 | Synthetic history for one item, earliest first | `recovered` | `classified` |
 | --- | --- | --- |
 | Check failure, then a new run finishes | 1 | `restarted` 1, `done` 1 |
-| Success, then a new run fails its check | 1 | `restarted` 1, `check_failed` 1 |
-| Check failure, then a successful Continue on the same row | 0 | `done_after_pause` 1 |
+| Success, then a new run fails its check | 0 | `restarted` 1, `check_failed` 1 |
+| Check failure, then a successful Continue on the same row | 1 | `done_after_pause` 1 |
 
-The second case reproduces a reader bug. A prior success can still match when `since` excludes it. The third follows the queue's verified retry path. Neither a positive match nor zero proves the current check state. Several failures can also match one success. Decline to report a verified recovery rate or subtract matches to count unresolved checks.
+The [frozen baseline](../evals/baseline.md) predates the fix. Its reversed example counted the prior success, even when a window could exclude that success. The old reader also missed same-row completion. The [regression tests](../../../test/evidence.test.mjs) cover both cases.
+
+Report the share of recorded first check failures with verified queue recovery. Each failure counts once even with many successes, and several failures can share one success. Missing timestamps or label-only matches across sessions can leave recovery unverified. Subtracting recoveries cannot tell you how many checks are still failing. These counts cannot identify a command, establish that a later run used the same checks or prove the current state.
 
 ## Testing a workflow explanation
 
@@ -64,7 +68,7 @@ The [restart buckets](../../../src/evidence.mjs) use strict upper bounds. Exactl
 
 **Bug or workflow gap?** Compare expected behavior, effective setting and observed behavior separately.
 
-1. If a synthetic reproduction contradicts the documented rule, propose a bug item. The reversed recovery example qualifies. Changing repository checks would leave the counting error intact.
+1. If a synthetic reproduction contradicts the documented rule, propose a bug item. The reversed recovery example exposed such a bug in the earlier reader. Changing repository checks would leave the counting error intact.
 2. If the tool followed the effective rule, ask whether the rule meets the repository's stated need. For example, 3 first pauses on checks in 12 runs suggest investigating checks. If an obsolete local command is independently confirmed and the required replacement is known, updating `checks.run` could restore coverage but increase runtime. The counts cannot name the command. Only an effective local profile can support that proposal. A [repository-owned profile](../../profiles.md) overrides the whole local file. In that case, propose no local profile change.
 3. If the rule protected the work, keep it. If the intended rule, recurrence or cause remains unclear, withhold a proposal. No number of pauses alone justifies removing a gate.
 

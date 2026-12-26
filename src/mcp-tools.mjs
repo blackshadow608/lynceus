@@ -3,7 +3,7 @@ import path from 'node:path';
 import { config } from './config.mjs';
 import { board, feature, sessions, tasksPage, agents as featureAgents, repoOfScope } from './model.mjs';
 import { gitRepos } from './worktree.mjs';
-import { workflowEvidence, evidenceText } from './evidence.mjs';
+import { workflowEvidence, evidenceText, evidenceSinceTime } from './evidence.mjs';
 import { runInfo, scopesOf, clearStalePauses } from './queue.mjs';
 import { usageView } from './usage.mjs';
 import { allQueueRuns, ingest } from './store.mjs';
@@ -67,22 +67,13 @@ function knownRepo(repo, rows) {
   });
 }
 
-// The reader compares ISO strings against the queue's UTC timestamps.
-function evidenceSince(value) {
-  if (value === undefined) return;
-  const day = /^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(value)?.[1];
-  const time = Date.parse(value);
-  if (!day || !Number.isFinite(time) || !new Date(day).toISOString().startsWith(day)) {
+function evidenceFor({ repo, since }) {
+  if (since !== undefined && !Number.isFinite(evidenceSinceTime(since))) {
     throw new Refusal('Argument "since" must be a date (YYYY-MM-DD) or an ISO timestamp with a time zone.');
   }
-  return new Date(time).toISOString();
-}
-
-function evidenceFor({ repo, since }) {
-  const from = evidenceSince(since);
   const rows = allQueueRuns();
   if (!knownRepo(repo, rows)) throw new Refusal(`Unknown repository "${oneLine(repo)}".`);
-  const counts = workflowEvidence({ repo, since: from, store: { allQueueRuns: () => rows } });
+  const counts = workflowEvidence({ repo, since, store: { allQueueRuns: () => rows } });
   return fit(evidenceText(counts).split('\n'), 'narrow with since');
 }
 

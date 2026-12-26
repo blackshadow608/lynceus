@@ -34,6 +34,8 @@ Use the exact repository name. A repository is known if it has queue history, a 
 
 For example, `{"repo":"webshop","since":"2026-12-01"}` includes runs started at or after midnight UTC on that date. A timestamp with a time zone such as `2026-12-01T10:00:00Z` also works. Omit `since` for all runs. The answer contains no note text, session IDs, prompts, item labels or paths.
 
+The `check failed` count covers first pauses on a failed check. Each such row contributes at most one recovery. The queue must record a final `done` on that row or a matching session that starts after the failed row ends and finishes `done`. Both runs must fall in the window. See [the ordering and identity rules](data-and-queue-runs.md) before interpreting a zero.
+
 ### Tools that write a note
 
 Each is one `act()` call of `src/write.mjs` through `actOnNote` (`src/actnote.mjs`), the function `POST /api/act` calls too: the refused notes (`NO_WRITE`), `Conflict` on a changed or doubled line, the busy check for `text` and `moveTask` (`busyWhy`, `taskFacts`, `plansOf`: a session works on the task, or a running queue has a place for it), the internal actions (`worktree`, `unworktree`, `newFeature`) stay refused. `file` and `line` are copied from `tasks` (`file:` and `line:`, the full raw line with its box). Every answer is `Written to <file>.`, then `line: <the new raw line>` (and `sub-line: …` where a sub-line was written), so the next call finds the task. No tool starts a `claude -p` call. Version 1 has no gate: a build session sees these tools too, and the prompts say not to call them (ticket 07 and the decision in the home note).
@@ -126,7 +128,7 @@ Done by hand by the driver of the feature, **after the merge**: the running tool
 
 ## How to test
 
-- `node --test test/mcp-evidence.test.mjs` checks the schema, aggregate text, inclusive date filter, private refusals and absence of writes or model prompts on synthetic data.
+- `node --test test/mcp-evidence.test.mjs` checks the schema, aggregate text, ordered recoveries across and within sessions, inclusive date filter, repository isolation, private refusals and absence of writes or model prompts on synthetic data.
 - `node --test test/mcp-driver.test.mjs`: one driver run on a scratch server, `feature_new` → `next` → `do ticket_review` → `wait` → `do build` → `wait` until the queue ends → `do review` → `wait` → `do fix_all` → `wait` → `next` says deliver; at each point the first `Do now:` line names the call made next. Also the pause path (an item leaves an uncommitted file: `wait` and `next` say why, the driver commits it, `queue_op resume` goes on), `worktree_make` on a feature note with no worktree, and the 23 tools of `tools/list`.
 - `node --test test/mcp.test.mjs test/mcp-do.test.mjs test/mcp-supervise.test.mjs test/mcp-wait-listener.test.mjs test/steps.test.mjs test/rules.test.mjs test/prompts.test.mjs`, or `npm test`. The MCP tests run a scratch server on a free port with a scratch vault, projects folder and the stub `claude` (`docs/testing.md`): never the real tool on port 4777, never a real session.
 - A change to `INSTRUCTIONS` or a description: `node --test test/mcp.test.mjs` (length, tool names, descriptions).

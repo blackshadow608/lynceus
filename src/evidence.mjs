@@ -18,15 +18,48 @@ const zero = (keys) => Object.fromEntries(keys.map((k) => [k, 0]));
 const sameItem = (a, b) => a.scope === b.scope && (a.phase || 'build') === (b.phase || 'build')
   && (a.item_id && b.item_id ? a.item_id === b.item_id : a.label === b.label);
 
+// Queue events have a time zone. Date.parse alone also accepts local dates and rolls
+// some impossible days into the next month.
+function eventTime(value) {
+  if (typeof value !== 'string') return NaN;
+  const day = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value)?.[1];
+  const time = Date.parse(value);
+  return day && Number.isFinite(time) && new Date(day).toISOString().startsWith(day) ? time : NaN;
+}
+
+// The optional since filter also accepts a calendar date, at midnight UTC.
+export function evidenceSinceTime(value) {
+  return eventTime(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00Z' : value);
+}
+
+function recoveredCheck(failed, rows) {
+  const end = eventTime(failed.ended_at);
+  if (!(end > eventTime(failed.started_at))) return false;
+
+  // apply() keeps the first pause and replaces the last event. Only finish() records
+  // done, so on this row the queue itself establishes failure before success.
+  if (failed.outcome === 'done') return true;
+
+  // A label can be reused. Across sessions require the same recorded item and a
+  // fresh start strictly after the failed row's last event, even in unsorted input.
+  if (!failed.item_id || !failed.session_id || !failed.phase || !KINDS.includes(failed.outcome)) return false;
+  return rows.some((next) => {
+    if (next.outcome !== 'done' || !next.session_id || next.session_id === failed.session_id) return false;
+    if (next.scope !== failed.scope || next.phase !== failed.phase || next.item_id !== failed.item_id) return false;
+    const start = eventTime(next.started_at);
+    return start > end && eventTime(next.ended_at) > start;
+  });
+}
+
 // How long a paused run sat before the queue started the next run of the same item.
 const GAP_BUCKETS = [['under_5m', 5 * 60_000], ['5m_to_1h', 60 * 60_000], ['1h_to_1d', 24 * 60 * 60_000], ['over_1d', Infinity]];
 const bucketOf = (ms) => GAP_BUCKETS.find(([, max]) => ms < max)[0];
 
-// Counts only, for one repository. `since` (an ISO timestamp) keeps only runs started at or after it;
-// a check failure's recovery, and a paused run's next run, are looked up in the repo's full history.
+// Counts only, for one repository. Both sides of a recovery must be in the inclusive window.
 export function workflowEvidence({ repo, since, store }) {
   const all = store.allQueueRuns().filter((r) => repoOfScope(r.scope) === repo);
-  const rows = since ? all.filter((r) => r.started_at >= since) : all;
+  const from = evidenceSinceTime(since);
+  const rows = since ? all.filter((r) => eventTime(r.started_at) >= from) : all;
 
   const outcomes = zero(KINDS);
   const firstPause = zero(KINDS);
@@ -49,13 +82,14 @@ export function workflowEvidence({ repo, since, store }) {
 
     if (r.first_pause === 'check_failed') {
       checkFailed++;
-      if (all.some((o) => o !== r && sameItem(r, o) && o.outcome === 'done')) recovered++;
+      if (recoveredCheck(r, rows)) recovered++;
     }
 
     if (PAUSES.includes(r.outcome) && r.ended_at) {
       const next = all.filter((o) => o !== r && sameItem(r, o) && o.started_at > r.started_at)
         .sort((a, b) => a.started_at.localeCompare(b.started_at))[0];
-      if (next) restartGap[bucketOf(Date.parse(next.started_at) - Date.parse(r.ended_at))]++;
+      const gap = next && Date.parse(next.started_at) - Date.parse(r.ended_at);
+      if (Number.isFinite(gap)) restartGap[bucketOf(gap)]++;
     }
   }
 
