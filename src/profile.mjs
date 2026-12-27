@@ -1,5 +1,5 @@
 // A repo's profile (`docs/profiles.md`): the `delivery.toml` of the repo (`docs/agents/delivery.toml`),
-// else `<repo>.toml` in the profiles folder (`profile.dir`). Lynceus has no TOML parser (zero dependencies):
+// then missing keys from `<repo>.toml` in the profiles folder (`profile.dir`). Lynceus has no TOML parser (zero dependencies):
 // the loader of this repo (`profile-loader/delivery_config.py`) reads it and prints JSON, run with a Python >= 3.11
 // (`profile.python` in config.local.json, else the first one on the PATH; an old system python3 has no `tomllib`).
 // `LYNCEUS_PROFILE_CMD` replaces the command in tests.
@@ -13,7 +13,7 @@ import { config, workflow } from './config.mjs';
 const OWN = path.join('docs', 'agents', 'delivery.toml');
 const TIMEOUT = 15_000;
 
-// The folder of `<repo>.toml` for repos that keep no profile of their own: `profile.dir`.
+// The folder of `<repo>.toml` for keys the repo leaves out: `profile.dir`.
 export const profilesDir = () => config.profile.dir;
 
 // No `file` in the answer: the Python is picked by `pythonFile` (`profile.python`, else the PATH).
@@ -61,8 +61,11 @@ async function pythonFile() {
 }
 
 const mtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
-// The newest file time in the profiles folder (a few files): a new, removed or changed profile there.
-const newest = (dir) => { try { return Math.max(mtime(dir), ...fs.readdirSync(dir).map((n) => mtime(path.join(dir, n)))); } catch { return 0; } };
+// Include names and individual times: the newest unrelated file can hide an edit.
+function folderStamp(dir) {
+  try { return fs.readdirSync(dir).sort().map((n) => [n, mtime(path.join(dir, n))]); }
+  catch { return []; }
+}
 // The repo files a profile cites (`# source: <file>:<line> "<words>"`, the loader's check of a stale profile). Their
 // times are part of the stamp: a repo rule that moves after the start shows its warning, and a fixed one loses it.
 const SOURCE_RE = /^\s*#\s*source:\s*(\S+?):\d+(?:-\d+)?\s+".*"\s*$/;
@@ -85,17 +88,21 @@ function repoRoot(dir) {
 }
 // What can change the answer: the loader, the profile file it named, the repo files that file cites, the repo's
 // own file, and the profiles folder.
-const stampOf = (dir, source) => [
-  ...[config.profile.cmd || config.profile.loader, config.profile.cmd ? null : config.profile.python, source, path.join(dir, OWN)].map((p) => (p ? mtime(p) : 0)),
-  newest(profilesDir()),
-  ...(source ? citedFiles(source).map((f) => mtime(path.join(repoRoot(dir), f))) : []),
-].join('|');
+function stampOf(dir, profile) {
+  const root = repoRoot(dir);
+  const files = new Set([profile.source, ...Object.values(profile.files || {})].filter(Boolean));
+  return JSON.stringify([
+    mtime(config.profile.cmd || config.profile.loader), mtime(config.profile.python),
+    mtime(path.join(root, OWN)), folderStamp(profilesDir()),
+    ...Array.from(files, (file) => [mtime(file), ...citedFiles(file).map((f) => mtime(path.join(root, f)))]),
+  ]);
+}
 
 function parse(out) {
   let j;
   try { j = JSON.parse(out); } catch { return { source: null, warnings: [], config: null, error: 'the profile loader printed no JSON' }; }
   if (!j || typeof j !== 'object' || !('config' in j)) return { source: null, warnings: [], config: null, error: 'the profile loader printed JSON without "config"' };
-  return { source: j.source || null, warnings: Array.isArray(j.warnings) ? j.warnings.map(String) : [], config: j.config || null, error: null };
+  return { source: j.source || null, files: j.files || {}, origins: j.origins || {}, warnings: Array.isArray(j.warnings) ? j.warnings.map(String) : [], config: j.config || null, error: null };
 }
 
 const failed = (e, file) => {
@@ -129,7 +136,7 @@ function read(dir) {
     })();
   }).then((value) => {
     const before = cache.get(dir)?.value;
-    cache.set(dir, { stamp: stampOf(dir, value.source), value });
+    cache.set(dir, { stamp: stampOf(dir, value), value });
     if (!before || JSON.stringify(before) !== JSON.stringify(value)) for (const fn of followers) { try { fn(); } catch (e) { console.error(e.message); } }
     return value;
   }).finally(() => inflight.delete(dir));
@@ -137,7 +144,7 @@ function read(dir) {
   return job;
 }
 
-const fresh = (dir) => { const hit = cache.get(dir); return hit && hit.stamp === stampOf(dir, hit.value.source) ? hit.value : null; };
+const fresh = (dir) => { const hit = cache.get(dir); return hit && hit.stamp === stampOf(dir, hit.value) ? hit.value : null; };
 
 // The profile of the repo of `dir` for a page: `{ source, warnings, config, error }`. Never waits. A missing or
 // changed answer starts one background read (the pages are told when it ends) and the page gets the old answer,
@@ -155,15 +162,13 @@ export async function profileNow(dir) {
   return fresh(dir) || read(dir);
 }
 
-// The loader fills in missing keys, so only the whole profile has a known source.
+// source alone cannot identify inherited settings. Preserve files and origins.
 export async function profileForGuide(dir) {
-  const root = repoRoot(fs.realpathSync(dir));
-  const profile = await profileNow(root);
+  const profile = await profileNow(repoRoot(fs.realpathSync(dir)));
+  const owned = Object.keys(profile.origins || {}).filter(key => profile.origins[key] === 'repo');
   return {
     ...profile,
-    localProfileNotice: profile.source === path.join(root, OWN)
-      ? 'The entire local profiles/<repo>.toml has no effect for this repository. Propose no profile keys.'
-      : null,
+    localProfileNotice: owned.length ? 'Repository keys unavailable for local override: ' + owned.join(', ') : null,
   };
 }
 
@@ -178,10 +183,25 @@ export const settleProfiles = () => Promise.all([...inflight.values()]);
 // A profile that applies: a file was found and read.
 const used = (p) => !!(p.source && p.config && !p.error);
 
+// Keep source as a path for existing callers. Tell agents exactly which local
+// keys apply so a shadowed local command cannot be mistaken for an instruction.
+export function profileReference(p) {
+  if (!used(p)) return 'none: defaults';
+  const keys = Object.keys(p.origins || {}).filter((key) => p.origins[key] === 'local');
+  return p.files?.repo && keys.length
+    ? `${p.source} (also use ${p.files.local} only for ${keys.join(', ')})` : p.source;
+}
+
+export function profileSource(p, key) {
+  const layer = p.origins?.[key];
+  return layer === 'default' ? 'Profile default' : p.files?.[layer] || p.source;
+}
+
 // What a page says about the profile of a repo.
 export const profileLabel = (p, short = (x) => x) => ({
   reading: !!p.reading,
   source: p.source ? short(p.source) : null,
+  local: p.files?.repo && Object.values(p.origins || {}).includes('local') ? short(p.files.local) : null,
   error: p.error,
   warnings: p.warnings.length,
   warningList: p.warnings,

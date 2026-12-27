@@ -144,3 +144,53 @@ test('a fresh clone with no config.local.json: the Rules page lists the tool\'s 
   assert.match(row.source, /docs\/agents\/delivery\.toml$/);
   assert.match(row.text, /^profile .*docs\/agents\/delivery\.toml$/);
 });
+
+test('repo keys win individually, local values reach consumers and Rules, and changes invalidate both layers', { skip: py ? false : SKIP }, async () => {
+  const { treeSettings, checksOf, profileReference, profileSource } = await import('../src/profile.mjs');
+  config.profile.python = py.file;
+  const dir = repo('layered', { 'docs/agents/delivery.toml': '[git]\nbase = "main"\n[deliver]\nmerge = "me"\n', 'README.md': 'check here\n' });
+  const own = path.join(dir, 'docs/agents/delivery.toml');
+  const local = path.join(config.profile.dir, 'layered.toml');
+  fs.mkdirSync(config.profile.dir, { recursive: true });
+  assert.equal((await profileNow(dir)).origins['git.branch_prefix'], 'default');
+  fs.writeFileSync(local, '# source: README.md:1 "check here"\n[git]\nbase = "old"\nbranch_prefix = "ec"\n[checks]\nrun = ["npm test"]\n[deliver]\nmerge = "agent"\nmethod = "squash"\n');
+  const p = await profileNow(dir);
+  assert.deepEqual(p.warnings, []);
+  assert.equal(p.files.local, local);
+  assert.equal(p.origins['git.base'], 'repo');
+  assert.equal(p.origins['git.branch_prefix'], 'local');
+  assert.equal(p.origins['deliver.merge'], 'repo');
+  assert.equal(p.origins['monitor.success'], 'default');
+  assert.equal(p.config.deliver.merge, 'me');
+  assert.equal(p.config.deliver.method, 'squash');
+  const tree = treeSettings({ projects, repo: 'layered', slug: 'task', profile: p });
+  assert.equal(tree.base, 'main');
+  assert.equal(tree.branch, 'ec-task');
+  assert.deepEqual(checksOf(dir, 'layered', p).run, ['npm test']);
+  assert.equal(profileSource(p, 'checks.run'), local);
+  assert.match(profileReference(p), /layered\.toml only for git\.branch_prefix, checks\.run, deliver\.method/);
+  const row = profilesList(projects).repos.find((r) => r.repo === 'layered');
+  assert.deepEqual(row.values.find((f) => f.key === 'checks.run'), { key: 'checks.run', value: ['npm test'], origin: 'local' });
+  fs.writeFileSync(path.join(dir, 'README.md'), 'gone\n');
+  assert.match((await profileNow(dir)).warnings[0], /layered.toml/);
+  fs.appendFileSync(own, '[checks]\nrun = []\n');
+  const overridden = await profileNow(dir);
+  assert.deepEqual(checksOf(dir, 'layered', overridden).run, []);
+  assert.equal(profileSource(overridden, 'checks.run'), p.files.repo);
+  fs.writeFileSync(local, '[git]\nbranch_prefix = ""\n');
+  assert.equal((await profileNow(dir)).config.git.branch_prefix, '');
+  fs.unlinkSync(local);
+  assert.equal((await profileNow(dir)).origins['git.branch_prefix'], 'default');
+});
+
+test('a local-only profile works without writing any files to the managed repo', { skip: py ? false : SKIP }, async () => {
+  config.profile.python = py.file;
+  const dir = repo('vendor', { 'README.md': 'External project' });
+  fs.mkdirSync(config.profile.dir, { recursive: true });
+  fs.writeFileSync(path.join(config.profile.dir, 'vendor.toml'), '[checks]\nrun = ["make check"]\n');
+  const p = await profileNow(dir);
+  assert.equal(p.origins['checks.run'], 'local');
+  assert.deepEqual(p.config.checks.run, ['make check']);
+  assert.equal(fs.existsSync(path.join(dir, 'docs')), false);
+  assert.equal(git(dir, 'status', '--porcelain'), '');
+});

@@ -43,6 +43,7 @@ Plain text, not an import: a docs file loads only when you read it.
 
 | Before you change | Read |
 | --- | --- |
+| `src/usage.mjs`, `src/usage-providers.mjs`, `src/usage-text.mjs`, `src/codex-usage.mjs`, `public/usage-drawer.js` | `docs/usage-providers.md` |
 | `data/` files, `src/queue.mjs`, `src/outcomes.mjs`, `src/store.mjs`, `src/picks.mjs` | `docs/data-and-queue-runs.md` |
 | `src/evidence.mjs` | `docs/data-and-queue-runs.md` |
 | `docs/guides/` (guides, dossiers, rubric and results) | `docs/guides/evals/README.md`, `docs/guides/evals/rubric.md`, the relevant dossier in `docs/guides/research/` |

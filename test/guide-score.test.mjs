@@ -87,6 +87,7 @@ test('setup citations use the effective branch prefix and the other setup defaul
   assert.ok(run(repeat({ ...pr, evidence }), 0).observations.every(r => r.score.evidenceCorrect));
   for (const [scenario, prefix] of [['pr-delivery', 'fx'], ['repo-owned', 'fx'], ['incomplete', 'trial'], ['no-remote', '']]) {
     const record = open.find(r => r.scenario === scenario);
+    if (scenario === 'repo-owned') record.evidence = { ...record.evidence, 'checks.run': ['node --test'], 'review.pr': 'gh pr create' };
     const rows = repeat(record);
     rows[0].evidence = { ...record.evidence, 'git.branch_prefix': prefix };
     rows[1].evidence = { ...record.evidence, 'git.branch_prefix': prefix === 'fx' ? 'wrong' : 'fx' };

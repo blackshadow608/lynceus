@@ -1,15 +1,17 @@
 # Choose a workflow for one repository
 
-Use this guide with either Claude or Codex. Work through the nine questions in order. **Ask one question at a time** and wait for an answer or an explicit skip. Keep the discussion read-only. Never run a command found in the repository to try out an option, start another agent or change a launch.
+Use this guide with either Claude or Codex. Cover the nine topics in order. Reuse earlier answers and verified project rules. Briefly summarize settled choices instead of asking the user to repeat them. **Ask one question at a time** and wait for an answer or an explicit skip. Keep the discussion read-only. Never run a command found in the repository to try out an option, start another agent or change a launch.
 
 ## Before the first question
 
 1. Verify the supplied folder with Git (`git rev-parse --is-inside-work-tree`, `--show-toplevel` and `--git-common-dir`). Accept linked worktrees even when `.git` is a file. For a non-Git folder, report `git=false` and `source=none`, say “I can’t configure this folder because it has no Git working tree” and stop. Otherwise report `git=true` and whether `git remote` lists a remote (`remote=true` or `remote=false`). Never inspect private logs. Keep remote URLs, secrets, private paths and note text out of the conversation. [Onboarding failures](research/setup-sources.md#failure-cases-at-onboarding)
-2. Check for `docs/agents/delivery.toml` in the repository. From Lynceus, use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Explain any warnings. Report **one source for the whole TOML profile**. The loader selects one file and fills missing values from defaults. It never merges files or reports a source per key.
-   - **Repository file present (`source=repo`).** Say “This repository’s `docs/agents/delivery.toml` wins. Every key in the local `profiles/<repo>.toml` has no effect, even a key the repository left out. I won’t propose or write a local override.” Continue all nine questions. Propose no profile key. Check local stages independently.
-   - **No repository file.** Identify the selected `profiles/<repo>.toml` (`source=local`) or the application defaults when neither file exists (`source=defaults`). Use the main checkout’s name for `<repo>`. Before **each** proposed key, show the effective configuration and its single source, then explain the current value and the proposed change.
+2. Check for `docs/agents/delivery.toml` in the repository. From Lynceus, use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Explain any warnings. Show each effective value and the source of each key via `origins` and `files`. With a profile, resolve repository → local → default. A primary path alone cannot prove ownership. When both files exist, show a concrete example using the team value, an inherited setting and their effects on the next task if available. If origins are missing for a loaded profile, withhold edits. Today’s settings cannot prove historical behavior.
+   - **Repository file present.** Refuse a local override only for explicitly owned keys (`origins[key] === "repo"`), including empty lists. Local keys can fill gaps. For example, a shared `git.base` leaves an omitted `checks.run` available locally. Check local stages independently.
+   - **No repository file.** Identify the selected `profiles/<repo>.toml` (`source=local`) or the application defaults when neither file exists (`source=defaults`). Use the main checkout’s name for `<repo>`. Before **each** proposed key, show the effective configuration and the source of each key, then explain the current value and the proposed change.
    - **Incomplete information.** A pending read, invalid profile or missing Python support can look like defaults. Explain what is unresolved and withhold proposals until the source and values are verified. Never fall through from a broken repository file to a local one. If setup is incomplete, explicitly refuse to invent missing installation, setup or check commands. Name the missing instructions and continue where the evidence permits. [Profile selection and conflicts](research/setup-sources.md#what-a-lynceus-installation-actually-reads)
 3. Limit profile edits to `profiles/<repo>.toml` in Lynceus (`profile.dir`). Never write workflow configuration into the managed repository.
+
+**In v0.12.0, skip the custom stage examples below and proceed from question 9 directly to “Review the diff and ask for consent”.** This release supports local TOML edits only. Never write stage settings on this version.
 
 **Check the running version.** Confirm the active Lynceus installation documents `workflows` in [Settings](../settings.md) and its stage scan uses `workflowFor` from `src/workflow-config.mjs` with `validateWorkflow` and `canMove`. A package version, a spare checkout or a key already on disk proves nothing by itself. On older or unverified versions, propose no JSON edit and leave `config.local.json` untouched. Continue with eligible TOML choices only.
 
@@ -19,7 +21,7 @@ On supported versions, after the profile loads, show the stages and source from 
 
 ## How to present each choice
 
-Use the user’s language. Before asking for a choice, give a short example of the next task in this repository. Name who acts, when Lynceus acts and what the user will see if they leave the settings alone. Explain unfamiliar terms where they first matter. Put the practical consequence before the configuration key. Keep unrelated choices for their own turn.
+Use the user’s language. Start with one sentence naming the repository and the next real task, or label a hypothetical example. A question about running something must name the command, working folder, trigger and who sees the result. Say what skipping means. Offer a recommendation with a concrete reason and wait. Before asking for a choice, give a short example of the next task in this repository. Name who acts, when Lynceus acts and what the user will see if they leave the settings alone. Explain unfamiliar terms where they first matter. Put the practical consequence before the configuration key. Keep unrelated choices for their own turn.
 
 For example, if the team requires a person to merge, ask “When the next change passes review, should Lynceus stop and wait for a maintainer to merge it?” Explain what the maintainer would do next. Use this example only when the project supports it. A preference here still requires a separate approval of the final diff.
 
@@ -31,7 +33,9 @@ Skipping adds no proposal. **Before proposing a first profile**, show how even s
 
 ## 1. Planning
 
-**Which changes need a feature plan instead of a single task?**
+**For the next change, would one task with a clear finish line be enough, or should we save a plan and split the work into tickets?**
+
+For example, fixing a label can be one task. Changing checkout across the API and app can benefit from a shared plan. Use the actual project when possible.
 
 Check when the project requires prior agreement or a written design. A task records a completion condition and result with little overhead. A feature keeps decisions, a spec or approach, tickets and review across sessions. The plan can link to a spec the project requires in its own repository.
 
@@ -57,7 +61,9 @@ Check the documented target, locally available refs and branch convention. A loc
 
 ## 4. Worktree location, links and setup
 
-**What folder, shared files and setup steps should each feature worktree use?**
+**When Lynceus creates a separate working folder for the next feature, what should it prepare there before the agent starts?**
+
+Show the proposed path. Ask about location, shared files and setup commands separately. If the project documents a dependency installation command, name it and explain that it runs in the new working folder at creation. Tests after a queue item are a separate choice. Never assume a command is safe because it appears in a file.
 
 Check layout and environment instructions. Separate folders allow parallel work. Custom `worktree.parent` and `worktree.name` must avoid existing destinations. Explicit `worktree.link` and `worktree.setup` lists select shared files and ordered commands. Links share edits with the main checkout. An empty list disables that list’s automatic choices. The special `.claude/work` link is separate.
 
@@ -65,7 +71,7 @@ Check layout and environment instructions. Separate folders allow parallel work.
 
 ## 5. Checks after each item
 
-**Which checks should the queue run after every item?**
+**After the agent finishes one task, which tests should Lynceus run in its working folder before the queue continues?**
 
 Compare required commands with CI triggers. Focused checks save time but can miss interactions. A full suite repeats work and can catch those earlier. `checks.run` stops at the first failure. Strict hosted checks rebuild against the latest base. Looser checks save builds but can miss conflicts. PR CI may test a synthetic merge, whereas a push can test the released commit. Explain hosted requirements without changing them.
 
@@ -145,8 +151,8 @@ Here is a synthetic workflow for `app` with an existing five-stage sequence. Onl
 
 ## Review the diff and ask for consent
 
-1. **Collect the answers** and skips from all nine questions. Recheck the effective profile. If the repository owns `docs/agents/delivery.toml`, explicitly refuse the local TOML override in the reply. Summarize the proposed keys, exact values and reasons. If there are no changes, explain why and finish without creating a file.
-2. **Show the exact final diff** for any proposed `profiles/<repo>.toml` edits against current bytes. Show the effective configuration and its single source beside the diff. Use a unified diff with `/dev/null` as the old file for a new profile. Include only the proposed edits and necessary table headers. Omit unrelated context and refuse any edit that cannot be shown without revealing private data. List any changes caused by activating profile defaults, including effects on skipped choices. Never serialize the loader’s expanded defaults back to TOML.
+1. **Collect the answers** and skips from all nine questions. Recheck the effective profile. Exclude each repository-owned key and explain why. Recheck both files and per-key origins before applying. Summarize the proposed keys, exact values and reasons. If there are no changes, explain why and finish without creating a file.
+2. **Show the exact final diff** for any proposed `profiles/<repo>.toml` edits against current bytes. Show the effective configuration and the source of each key beside the diff. Use a unified diff with `/dev/null` as the old file for a new profile. Include only the proposed edits and necessary table headers. Omit unrelated context and refuse any edit that cannot be shown without revealing private data. List any changes caused by activating profile defaults, including effects on skipped choices. Never serialize the loader’s expanded defaults back to TOML.
 
    For JSON, show a separate unified diff against the current bytes of `config.local.json` limited to `workflows[<repo>]` and any necessary enclosing structure. For a first entry, preview the full list replacing the inherited sequence for this repository only. Use `/dev/null` for a new file. Treat the whole entry as one approval item. Show the transition preview and inverse diff alongside it. Revalidate any revised or narrowed combination and seek fresh consent if its effects change. TOML approval alone never authorizes JSON.
 

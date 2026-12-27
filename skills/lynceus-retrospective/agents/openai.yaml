@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lynceus Retrospective"
+  short_description: "Explain why the queue paused this week"
+  default_prompt: "Use $lynceus-retrospective to explain why the queue paused this week."

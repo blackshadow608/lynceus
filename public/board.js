@@ -24,7 +24,7 @@ export function newFeatureWorktreeLine(b, helpers) {
   if (!b.gitRepos.includes(repo)) return `<code>${esc(b.projectsDir)}/${esc(repo)}</code> has no git folder: only the note is made.`;
   const p = b.wtPlans?.[repo], at = (x) => esc(String(x || '').replaceAll('{slug}', slug || '<name>'));
   if (!p) return `Also makes the git worktree <code>${esc(b.projectsDir)}/${esc(repo)}-${esc(slug || '<name>')}</code> on branch <code>${esc(branchOf(slug || '<name>'))}</code>, from the branch its main checkout is on, and runs its setup command (if one is set). The tool never merges.`;
-  const src = p.profile.reading ? 'profile: reading…' : p.profile.error ? `the profile failed (${esc(p.profile.error)}): defaults` : p.profile.source ? `profile <code>${esc(p.profile.source)}</code>` : 'no profile: defaults';
+  const src = p.profile.reading ? 'profile: reading…' : p.profile.error ? `the profile failed (${esc(p.profile.error)}): defaults` : p.profile.source ? `profile <code>${esc(p.profile.source)}</code>${p.profile.local ? ` + <code>${esc(p.profile.local)}</code>` : ''}` : 'no profile: defaults';
   const setup = p.setup ? `runs <code>${esc(p.setup)}</code>` : p.setupDefault ? 'runs the default setup (direnv, uv, when needed)' : 'runs no setup command';
   return `Also makes the git worktree <code>${at(p.folder)}</code> on branch <code>${at(p.branch)}</code>, from <code>${esc(p.base || '?')}</code>, and ${setup} (${src}). The tool never merges.`;
 }
@@ -32,7 +32,7 @@ export function newFeatureWorktreeLine(b, helpers) {
 // One feature = two lines. Line 1: name and where it lives. Line 2: the next step.
 // Right side: where it is in the pipeline, how much is done, what waits for you, when it last moved.
 export function boardRow(f, helpers) {
-  const { esc, enc, plain, STATES, agentsPill, failedPill, stepLine, ago } = helpers;
+  const { esc, enc, plain, plural, STATES, agentsPill, failedPill, stepLine, ago } = helpers;
   const p = f.progress;
   const doc = f.kind === 'doc';
   const at = f.stages.findIndex((s) => s.state === 'current');

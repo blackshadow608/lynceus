@@ -9,3 +9,6 @@ plugin-staging/*
 !plugin-staging/README.md
 plugin-managed/
 profiles/
+
+# Local review pages and private owner feedback
+.lavish/

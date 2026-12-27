@@ -3,7 +3,8 @@
 The profile of a repo: its own rules as settings (base branch, worktree, checks, review, deliver, monitor, done). Describes `src/profile.mjs`, `profile-loader/`, `docs/agents/delivery.toml`, `profiles/`. How the pages and the queue use it: `docs/worktrees.md`.
 
 - **One clone is enough.** The loader is in this repo: `profile-loader/delivery_config.py` (Python standard library only, `tomllib`). Node has no TOML parser (zero dependencies), so `src/profile.mjs` runs `python <loader> --json <dir>` and reads `{ source, warnings, config }`.
-- **Which file:** the repo's own `docs/agents/delivery.toml` first, else `profiles/<repo>.toml` of this repo (`profile.dir`, gitignored: the user's own profiles for repos that keep none; `<repo>` is the folder name of the main checkout, so a worktree finds it). No file: the defaults (`worktreeSetup` in `config.local.json`, `checks` in `workflow.json`, `branchPrefix` of the settings); this answer never fails, also on a machine with no `git config user.name` (the loader's own default prefix is then empty). `profile.loader`, `profile.dir` and `profile.python` can be set in `config.local.json` (`docs/settings.md`).
+- **Which value applies?** For each key in a section, use the repository’s explicit value in `docs/agents/delivery.toml`, then the value in the local Lynceus file `profiles/<repo>.toml`, then the profile default. The folder is configurable via `profile.dir`. Linked worktrees use the main checkout’s name for the local file and their own version of the repository file. Arrays, including arrays of tables, replace the whole value. Empty lists and valid empty strings count as explicit values.
+- **No file:** the defaults (`worktreeSetup` in `config.local.json`, `checks` in `workflow.json`, `branchPrefix` of the settings); this answer never fails, also on a machine with no `git config user.name` (the loader's own default prefix is then empty). `profile.loader`, `profile.dir` and `profile.python` can be set in `config.local.json` (`docs/settings.md`).
 - **The tool's own profile** is `docs/agents/delivery.toml` of this repo: it is read from a fresh clone with no `config.local.json`, and it is the example below.
 - **Python 3.11 or newer.** The loader raises on an older Python (no `tomllib`). With no `profile.python` the tool uses the first of `python3.14`, `python3.13`, `python3.12`, `python3.11`, `python3` on the PATH that is new enough. An older Python (set by hand, or only the system `python3` 3.9 is there) gives the warning "needs Python 3.11 or newer" and the defaults; the loader is not called, nothing is blocked.
 - **A stale profile warns.** A `# source: <file>:<line> "<words>"` comment names the repo rule a value was copied from; the loader warns when that file is gone or the line no longer holds the words. The page shows the warnings in an amber box, it never blocks (`docs/worktrees.md`).
@@ -14,11 +15,28 @@ The profile of a repo: its own rules as settings (base branch, worktree, checks,
 
 The [setup guide](guides/workflow-setup.md) calls `await profileForGuide(dir)` from `src/profile.mjs` after confirming a Git checkout. It waits for `profileNow` at the checkout root and returns the same `source`, `config`, `warnings` and `error` plus `localProfileNotice`. It runs no additional command and writes nothing.
 
-- A repository-owned `docs/agents/delivery.toml` sets the notice. The entire local file has no effect, even for omitted keys. Continue the discussion without proposing any profile key.
-- Otherwise the notice is null. A selected local file supplies the whole profile. The loader fills in missing keys, so a value equal to a default cannot tell us whether the user set it.
+- Read `origins[key]` and `files` to identify repository, local and default values. The notice lists only keys explicitly set by the repository.
 - With a successful read and `source: null`, `config` contains loader defaults. For current behavior use the checkout branch and the application fallbacks in `treeSettings` and `checksOf`. Show the effects of activating profile defaults before asking to create a file. A loader error or missing Python support leaves the source unverified.
 
 The guide previews a diff against the current local TOML and asks for explicit approval before applying any edit. It never writes to the managed repository. TOML selection has no effect on which JSON entry supplies stages. Only [versions with repository workflows](guides/workflow-setup.md#before-the-first-question) can support a separately approved `workflows[<repo>]` edit in Lynceus’s local settings. Run `node --test test/guide-setup.test.mjs` for the scratch profile reads and the consent rules in the guide text.
+
+## Keep a third-party checkout untouched
+
+For a project checked out as `shop`, put the following in the gitignored `profiles/shop.toml` inside Lynceus. No file in the project needs editing.
+
+```toml
+[git]
+branch_prefix = "ec"
+
+[checks]
+run = ["npm test"]
+```
+
+If the repository sets only `git.base = "main"`, the new branch starts from main, uses the local prefix and runs the local check after each queue item. If the repository adds `checks.run = []`, checks stop while the prefix remains local. Removing the key brings back the local command.
+
+Before upgrading, review local commands and delivery settings previously hidden by a repository file. These can now apply to omitted keys, including `worktree.setup`, `checks.run`, `review.pr` and `deliver.merge`. Open **Rules → Repo profiles** and expand the checkout to see the file paths, effective values and sources. Reading this page runs no configured commands.
+
+The loader’s JSON keeps `source` as the primary file for compatibility. `files` maps layers to paths and `origins` maps dotted keys to `repo`, `local` or `default`. The standalone `DELIVERY_CONFIG` override still selects only its named file. Both files contribute citation warnings. If the secondary local file is invalid, Lynceus warns and ignores that file as a unit so valid repository checks stay active. A failed primary file follows the existing loader error path.
 
 ## Keys the tool reads
 

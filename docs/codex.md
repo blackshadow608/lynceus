@@ -10,7 +10,7 @@ The app caches recommendations under its local data directory, keyed by feature,
 
 ## Usage
 
-Header percentages show remaining capacity. Click a provider to inspect window reset times, data age and local session and token counts. Lynceus requests Codex account windows from `account/rateLimits/read` when the server starts and every five minutes. Open the usage panel or choose **Refresh** to request an update, subject to a 30-second cooldown. On failure check the source and age before relying on a rollout log. An available weekly window does not imply a five-hour allowance. Some accounts only report a weekly window. Missing data is distinct from zero remaining. Counts are limited to indexed sessions. A percentage does not establish a fixed token budget, so a remaining token count may be unavailable.
+Header percentages show remaining capacity. Click a provider to inspect window reset times, data age and local session and token counts. Lynceus requests Codex account windows from `account/rateLimits/read` when the server starts and every five minutes. Open the usage panel or choose **Refresh** to request an update, subject to a 30-second cooldown. After a successful read, failures retain the previous observation until reset, including on legacy clients. Only unidentified clients without a prior account reading may fall back to rollout logs. See [usage providers](usage-providers.md). An available weekly window does not imply a five-hour allowance. Some accounts only report a weekly window. Missing data is distinct from zero remaining. Counts are limited to indexed sessions. A percentage does not establish a fixed token budget, so a remaining token count may be unavailable.
 
 ## What it does
 
@@ -68,3 +68,5 @@ Header percentages show remaining capacity. Click a provider to inspect window r
 - Fixtures: `test/fixtures/codex/` (`rollout-terminal.jsonl`, `rollout-failed.jsonl`, `protocol.json`).
 - **No `test/*.test.mjs` file uses the stub or the fixtures today** (found by grep). So `npm test` does not cover Codex. Not clear from the code how the stub was meant to be run, beyond its header comment.
 - A real Codex start costs money and acts in a repo: use the stub, and set `LYNCEUS_PROJECTS` to a scratch folder.
+
+Authentication failures from both ChatGPT and Codex accounts suppress rollout fallback through failed retries. An account reply containing only model buckets shows no account allowance.

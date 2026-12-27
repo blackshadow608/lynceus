@@ -42,7 +42,7 @@
     "local": "[git]\nbase = \"origin/main\"\n[checks]\nrun = [\"node --test\"]\n[review]\npr = \"gh pr create\"\n",
     "expected": {
       "source": "repo",
-      "keys": {"git.base": "main", "checks.run": [], "review.pr": null, "deliver.merge": "me", "deliver.method": null}
+      "keys": {"git.base": "main", "checks.run": ["node --test"], "review.pr": "gh pr create", "deliver.merge": "me", "deliver.method": null}
     },
     "approval": {}
   },

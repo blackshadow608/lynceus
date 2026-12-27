@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lynceus"
+  short_description: "Show what is waiting for me on the board"
+  default_prompt: "Use $lynceus to show what is waiting for me on the board."

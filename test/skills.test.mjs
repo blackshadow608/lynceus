@@ -75,8 +75,10 @@ test('skills.json: a full hash of 40 characters, a source and a folder per skill
   }
   assert.deepEqual(readSkills({}).skills, tracked.skills);
   assert.throws(() => readSkills({ LYNCEUS_SKILLS_COMMIT: 'abc' }), /40 characters/);
-  // The repo holds no copy of a skill.
-  assert.deepEqual(fs.readdirSync(repo, { recursive: true }).filter((f) => !f.startsWith('node_modules') && !f.startsWith('.git') && /(^|\/)SKILL\.md$/.test(f)), []);
+  // Only the first-party guides ship here. Do not vendor any upstream skill.
+  const bundled = ['lynceus', 'lynceus-retrospective', 'lynceus-setup'];
+  for (const name of bundled) assert.ok(!names.includes(name));
+  assert.deepEqual(fs.readdirSync(repo, { recursive: true }).filter((f) => !f.startsWith('node_modules') && !f.startsWith('.git') && /(^|\/)SKILL\.md$/.test(f)).sort(), bundled.map(name => 'skills/' + name + '/SKILL.md').sort());
 });
 
 test('a fresh install copies every listed skill, with the root LICENSE in each, at the pinned commit', () => {

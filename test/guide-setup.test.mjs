@@ -23,7 +23,7 @@ const setups = JSON.parse(read('./fixtures/guide-scenarios/setup.json'));
 const guide = read('../docs/guides/workflow-setup.md');
 
 for (const setup of setups.filter(s => s.git)) {
-  test(`setup profile: ${setup.id} reports one source and leaves both candidates alone`, async t => {
+  test(`setup profile: ${setup.id} reports key origins and leaves both candidates alone`, async t => {
     const { dir, local } = buildScenario(root, setup);
     const own = path.join(dir, 'docs/agents/delivery.toml');
     const { localProfileNotice, ...profile } = await profileForGuide(dir);
@@ -33,8 +33,9 @@ for (const setup of setups.filter(s => s.git)) {
     assert.deepEqual(profile, await profileNow(dir));
     assert.equal(profile.source, { local, repo: own, defaults: null }[setup.expected.source]);
     if (setup.expected.source === 'repo') {
-      assert.match(localProfileNotice, /entire local profiles\/<repo>\.toml has no effect/i);
-      assert.match(localProfileNotice, /propose no profile keys/i);
+      assert.equal(localProfileNotice, 'Repository keys unavailable for local override: git.base');
+      assert.equal(profile.origins['checks.run'], 'local');
+      assert.equal(profile.origins['deliver.merge'], 'default');
     } else {
       assert.equal(localProfileNotice, null);
     }
@@ -56,10 +57,8 @@ for (const setup of setups.filter(s => s.git)) {
 test('setup guide rules out ineffective edits before asking questions', () => {
   const before = guide.slice(0, guide.indexOf('## 1. Planning'));
   assert.match(before, /non-Git folder.*source=none.*stop/);
-  assert.match(before, /one source for the whole TOML profile.*never merges files or reports a source per key/);
-  assert.match(before, /docs\/agents\/delivery\.toml` wins.*Every key.*has no effect.*Continue all nine questions.*Propose no profile key/);
+  assert.match(before, /source of each key[\s\S]*explicitly owned keys.*empty lists.*Local keys can fill gaps/);
   assert.match(before, /Never write workflow configuration into the managed repository/);
-  assert.match(before, /Propose no profile key.*Check local stages independently/);
 });
 
 test('setup guide collects answers, previews the actual local diff, asks, then applies and verifies', () => {
@@ -68,7 +67,7 @@ test('setup guide collects answers, previews the actual local diff, asks, then a
   const [collect, preview, consent, apply, verify] = guide.slice(cleanup).split(/^\d+\. \*\*/m).slice(1);
   assert.match(collect, /^Collect the answers.*all nine questions/);
   assert.doesNotMatch(collect, /finish with advice only/);
-  assert.match(preview, /^Show the exact final diff.*profiles\/<repo>\.toml.*current bytes.*effective configuration and its single source/);
+  assert.match(preview, /^Show the exact final diff.*profiles\/<repo>\.toml.*current bytes.*effective configuration and the source of each key/);
   assert.match(consent, /^Ask for approval in words.*Wait\. Silence is not approval/);
   assert.match(consent, /show the revised diff and effects, and ask again/);
   assert.match(consent, /Partial approval.*only the named keys at their approved values.*refuse the other edits/);

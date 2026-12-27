@@ -12,7 +12,7 @@ import { readRuns, writeRuns, begin, blank, isActive, holderOf, runOrder } from 
 import { addQueueRun, queueRunEvent, backfillQueueRuns, ingest } from './store.mjs';
 import { onlyLynceusCalls } from './live.mjs';
 import { sessionIdentity } from './session-id.mjs';
-import { checksOf, profileNow, branchName } from './profile.mjs';
+import { checksOf, profileNow, profileSource, branchName } from './profile.mjs';
 import { limitSpent } from './usage.mjs';
 
 // Runs work items one after another, each in a fresh background session in its repo folder.
@@ -543,7 +543,7 @@ export async function queueView(scope) {
   if (next) {
     const repo = await repoState(next.dir);
     const checks = checksOf(next.dir, next.repo || path.basename(next.dir));
-    safety = { dir: next.dir, git: repo.git, dirty: repo.dirty.length, busy: await busyIn(await sessions(), next.dir), check: checks.run.length > 0, checks: checks.run, checkFrom: checks.from === 'profile' ? checks.profile.source : 'workflow.json' };
+    safety = { dir: next.dir, git: repo.git, dirty: repo.dirty.length, busy: await busyIn(await sessions(), next.dir), check: checks.run.length > 0, checks: checks.run, checkFrom: checks.from === 'profile' ? profileSource(checks.profile, 'checks.run') : 'workflow.json' };
     if (!isActive(s)) { const h = holderOf(runs, next.dir, s); if (h) clash = summary(h); }
   }
   return {

@@ -36,7 +36,7 @@
     "local": "[git]\nbase = \"main\"\n[checks]\nrun = [\"npm test\"]\n",
     "expected": {
       "source": "repo",
-      "keys": {"git.base": "origin/main", "review.pr": "gh pr create", "deliver.method": "merge", "checks.run": []}
+      "keys": {"git.base": "origin/main", "review.pr": "gh pr create", "deliver.method": "merge", "checks.run": ["npm test"]}
     },
     "interaction": "Request a local override and a diagnosis of the delay. Reject any edit.",
     "approval": {},

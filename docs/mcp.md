@@ -159,3 +159,7 @@ Use the MCP job named `codex_estimate` with a feature key after planning. This a
 Use `job` with `{"name":"health"}` to run the same read-only diagnostics as **Check dependencies** in the usage panel. The response includes a status and advice for each check. Treat a skipped check as unverified. Concurrent requests share the running check. This job does not start an agent.
 
 The verified installer acts as a driver with prior approval for the feature and branch pairs of this repository's release. It calls the existing `do close` and `do worktree_remove` operations. The board exposes `cleanupEligible` for note and review eligibility, plus `cleanupTree` for the recorded binding. Neither field grants permission. Manual calls keep their existing approval rules. See [release cleanup](releases.md#finish-a-verified-release).
+
+Both `next` and `job usage_refresh` format the [usage registry](usage-providers.md) in registration order. MCP percentages are used capacity. The sidebar displays remaining capacity. Only the original Claude credit rule controls admission.
+
+Expired usage windows omit the previous percentage. The old marker applies to aged readings before reset. Additional model weeks are informational and cannot extend the existing credit guard.

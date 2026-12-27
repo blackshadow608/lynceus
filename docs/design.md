@@ -8,6 +8,7 @@ The application uses local CSS and native controls. Load shared tokens and compo
 
 | File | Owns | Takes |
 | --- | --- | --- |
+| `public/repo-profiles.js` | Read-only setting values and sources in Rules | `repoProfiles(profiles, { esc, head, opened })` |
 | `public/board.js` | The Board: `boardRow`, `boardView`, the "New feature" form text (`newFeatureWarnings`, `newFeatureWorktreeLine`, `slugOf`) | `boardRow(f, helpers)`, `boardView(b, ui, helpers)` — `ui` is `{ addingFeature, chip }` read from `current`; `helpers` is the formatting, badge and profile-warning functions, plus `formRepo`/`formTitle` to read the live new-feature form |
 | `public/usage-drawer.js` | Pure HTML for the usage header and the "Provider usage limits" drawer body (meters, provider detail, the dependency report) | `usageHeaderHtml`, `usageWarnHtml`, `usageDrawerBodyHtml`, `healthReportHtml`, each `(data…, { esc, clock })`. `app.js` keeps the state (`usage`, `healthReport`, `healthRunning`), the DOM writes (`showUsage`, `renderUsageDrawer`) and the fetches (`loadUsage`, `checkDependencies`, `refreshUsagePanel`) |
 | `public/plugin-tasks.js` | The task list of a plugin's note | `pluginTasks(data, { esc, plain, more })` |
@@ -62,3 +63,11 @@ Use one 27px page title and 16px section headings, both at weight 650. Body text
 ## Verification
 
 Follow [Board QA](board-qa.md). Use a scratch vault, real browser clicks, keyboard navigation and a long project name. Check both themes. Refresh each route and test an empty list, a failed check and an interrupted request. Use only fixture data in documentation screenshots.
+
+## Compact account limits
+
+Use one provider button per row in the 192 px sidebar. Show the smallest fresh remaining percentage and its window. Stable adapter order breaks ties. Use the same selection in the narrow header, even when only a weekly limit exists. Show full details on activation, preserve the provider across refreshes and return focus by ID. The panel supports keyboard and touch and requires no hover. See [usage adapters](usage-providers.md).
+
+The usage dialog makes background navigation inert until dismissal. It shows the selected provider’s exhausted windows and source errors. Keep the model name in the details and use 7d for its compact weekly label.
+
+Opening usage from another drawer starts a new focus cycle. A delayed save from an earlier panel must not close that dialog or change its focus.

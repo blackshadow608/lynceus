@@ -18,6 +18,8 @@ A session of another provider (an external executor, `docs/executors.md`) runs n
 
 Both adapters record `runs.feature_key` as `repo:<repo>`, with a distinct item for each guide. This keeps the session out of unrelated feature worktrees and prevents a second start of the same open guide even across providers. A read of Rules or MCP discovery only prepares data.
 
+When both profile files supply settings, the prompt names the repository file and limits the local file to the inherited keys. See [Repo profiles](profiles.md).
+
 ## Read-only Claude Code probes
 
 These named exceptions use CLI protocols that the model prompt queue cannot represent. They must never send a user prompt or start a model turn.
@@ -31,3 +33,5 @@ The last two probes may run concurrently inside the time-limited diagnostics chi
 ## Launch adapters
 
 `startSession` in `src/model.mjs` owns shared checks and task claims. `src/executors.mjs` selects the launch adapter and applies the same queue restrictions to readiness and dispatch. Only Claude supports queued starts. See [Extending Lynceus](extensions.md) for the adapter contract and lifecycle checklist.
+
+The sidebar uses the same safe-mode Claude probe and response validation as diagnostics. See [usage providers](usage-providers.md) for intervals, optional collectors, error states and adding another adapter.

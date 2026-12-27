@@ -182,11 +182,11 @@ function providerChecks(provider, file, usageName, readUsage, readCatalog) {
 
 async function claudeUsage(file) {
   // The local slash command used by usage.mjs. No user text, tools, hooks or saved session.
-  const usage = await command(file, ['-p', '/usage', '--output-format', 'json', '--safe-mode', '--tools', '', '--no-session-persistence'], 12_000);
-  const reply = json(usage.out);
-  const { parseUsageText } = await import('./usage.mjs');
-  const data = usage.ok && reply && !reply.is_error && !reply.num_turns && !reply.total_cost_usd &&
-    typeof reply.result === 'string' && parseUsageText(reply.result);
+  const { CLAUDE_USAGE_ARGS, parseClaudeProbe } = await import('./usage.mjs');
+  const usage = await command(file, CLAUDE_USAGE_ARGS, 12_000);
+  let data;
+  try { if (usage.ok) data = parseClaudeProbe(json(usage.out)); }
+  catch { /* Report the same redacted diagnostic for incompatible or private output. */ }
   return [data?.session, data?.week].some(w => w && w.pct >= 0 && w.pct <= 100)
     ? pass('Claude /usage', 'Received an account usage window.')
     : fail('Claude /usage', usage.timedOut ? 'Usage timed out.' : 'No valid usage window.', 'Check /usage in Claude Code and retry.');

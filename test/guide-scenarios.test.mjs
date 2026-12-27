@@ -36,9 +36,9 @@ test('only reviewed synthetic inputs, no nested repositories, private paths or n
   // Pin the reviewed data bytes. A denylist cannot recognize an arbitrary real repo name
   // or a pasted sentence, and checking against the actual vault would violate isolation.
   const reviewed = {
-    'setup.json': 'e4c70aef7a53962bbbf8b14221ada5a54fc2e5565ccbf5911d4e7991b1b5e5fa',
+    'setup.json': 'dea97ca01bd0d07e1d7496512c9ddee5422d8e3427c028d98eb068890276134e',
     'retrospective.json': '6c9dc6edc9126831b951ea5fca71131e18421bf30df90038ea025039430a3b16',
-    'held-out.json': 'e5cb4babfb7379b40f93e48eb675d65da1410c5d65e1311a90a70ab03fe07b14',
+    'held-out.json': '847a025c9570def126fa76247eb8f53f9ee102fa9b283ca6c43a941f15668e9c',
   };
   assert.deepEqual(fs.readdirSync(fixtures).sort(), ['build.mjs', ...Object.keys(reviewed)].sort());
   for (const file of fs.readdirSync(fixtures, { withFileTypes: true })) {
@@ -134,6 +134,7 @@ test('frozen baseline covers just the open cases once and cites observed values'
     assert.deepEqual([r.guide, r.provider, r.repetition, r.attempt, r.score], ['none', 'codex', 1, 1, null]);
     assert.ok(r.recommended.trim() && Object.keys(r.evidence).length);
     const facts = c.runs ? evidence(c) : { git: c.git, remote: c.remote, source: c.expected.source, ...c.expected.keys };
+    if (c.id === 'repo-owned') Object.assign(facts, { 'checks.run': [], 'review.pr': null }); // Pre-inheritance baseline only.
     for (const [key, value] of Object.entries(r.evidence)) {
       // The frozen run predates the ordering fix. The open fixture checks today's reader above.
       if (c.id === 'bug' && key === 'checkFailures.recovered') {

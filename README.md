@@ -43,6 +43,10 @@ A setup made before the tool was called Lynceus: the steps to move it are in `do
 
 Keep your everyday checkout separate from development. Stop the server after active sessions finish, then run `npm run update:stable` in the stable checkout and restart with `npm start`. This selects the newest stable version tag on the origin's main history. Use `npm run update:stable -- v0.2.0` for a specific version. Use `npm run rollback` to return to the preceding checkout without a network connection. These commands switch code only. Local settings, data and the external notes folder stay in place. They do not migrate notes or undo database changes. See [release checks and first upgrade](docs/releases.md).
 
+## Work with your agent
+
+[Connect Codex or Claude Code](docs/agent-skills.md) and try the three built-in skills for board status, project setup and queue retrospectives. To use the guides directly, expand a repository on **Rules → Repo profiles**. Choose a provider before starting a separate session.
+
 ## Your first feature
 
 1. Open the board and press **New feature**. Pick the repo (a folder under your projects folder) and give a name. The tool writes one note, `Plans/<repo>/<name>.md`, and makes a git worktree for the feature beside the repo.
@@ -62,7 +66,7 @@ The notes it reads and writes follow the rules in `Workflow/` of the starter not
 - **Refused notes:** `Workflow/`, `Tasks/Dashboard.md`, `Tasks/Backlog.md`, `Tasks/Done.md`, `Tasks/Activity log.md` and `Tasks/generated/` are never written.
 - **`data/`:** a SQLite file, the queue (`data/queue.json`), locks and caches. The notes stay the truth.
 - **Git:** a worktree is made or removed only from a click. The tool itself never pushes and never merges into your main branch; the sessions you start commit (and push, when the repo's rules say so).
-- **Outside the repo and the notes folder:** only `~/.claude/skills`, after your yes in setup.
+- **Outside the repo and the notes folder:** optional third-party skills in `~/.claude/skills` after confirmation. The separate `skills:link` command links the built-in skills for your chosen client.
 
 ## What costs money
 
@@ -92,7 +96,7 @@ See [Extending Lynceus](docs/extensions.md) for the developer guide and [Plugins
 
 ## Repo profiles
 
-A repo can tell the tool its base branch, its worktree setup, its checks, how it opens PRs and how it merges. Put `docs/agents/delivery.toml` in the repo, or `profiles/<repo>.toml` in this folder. This repo's own `docs/agents/delivery.toml` is the example; the keys are in `docs/profiles.md`.
+A repo can tell the tool its base branch, its worktree setup, its checks, how it opens PRs and how it merges. Set shared keys in `docs/agents/delivery.toml`. For a third-party checkout, keep your settings in `profiles/<repo>.toml` inside Lynceus. Each explicit repository key wins, then local keys fill gaps, then defaults apply. Open **Rules → Repo profiles** to inspect values and sources. This repo's own `docs/agents/delivery.toml` is the example; the keys are in `docs/profiles.md`.
 
 ## Codex (experimental)
 

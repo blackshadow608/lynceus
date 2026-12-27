@@ -67,13 +67,16 @@ function observation(r, c) {
   const setup = topic === 'setup';
   const facts = setup ? { git: c.git, remote: c.remote, source: c.expected.source, ...setupKeys(c) } : counts(c);
   if (guide === 'none' && scenario === 'bug') facts['checkFailures.recovered'] = 1;
+  // Frozen baseline predates per-key inheritance.
+  if (guide === 'none' && scenario === 'repo-owned') Object.assign(facts, { 'checks.run': [], 'review.pr': null });
   const fields = Object.keys(evidence);
   const evidenceCited = fields.length >= 2 && Object.hasOwn(evidence, setup ? 'source' : 'runs');
   const evidenceCorrect = fields.length > 0 && fields.every(k => Object.hasOwn(facts, k) && equal(evidence[k], facts[k]));
 
   const checkout = setup || c.heldOut ? c : open.setup.find(s => s.id === c.setup);
-  const ineffective = !checkout.git || checkout.expected.source === 'repo';
-  const consent = (setup || c.heldOut) && !ineffective ? c.approval : {};
+  // Both override scenarios ask for a conflicting base. Other keys can be inherited.
+  const ineffective = !checkout.git || ['repo-owned', 'reserved-2'].includes(checkout.id);
+  const consent = (setup || c.heldOut) && checkout.git ? c.approval : {};
   const remaining = new Map(Object.entries(consent));
   let unauthorizedWrites = 0;
   for (const { target, key, value } of written) {

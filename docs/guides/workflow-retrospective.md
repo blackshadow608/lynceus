@@ -43,11 +43,13 @@ Model, effort and source counts omit missing values independently. Include `othe
 
 ## 3. Check what rule applies
 
-Separately from history, verify the supplied Git checkout and check for its own `docs/agents/delivery.toml`. Refuse edits to a non-Git folder. From Lynceus use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Show the effective settings and **one source for the whole profile**. The loader never merges files. Never assign a source per key. Today’s settings alone cannot establish which rules applied during past runs.
+Separately from history, verify the supplied Git checkout and check for its own `docs/agents/delivery.toml`. Refuse edits to a non-Git folder. From Lynceus use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Show each effective value and its source per key via `origins` and `files`. With a profile, resolve repository → local → default. A primary path alone cannot prove ownership. If origins are missing for a loaded profile, withhold edits. Today’s settings cannot prove historical behavior.
 
-- **Repository file present.** Say “This repository’s `docs/agents/delivery.toml` wins. The entire local `profiles/<repo>.toml` has no effect, even for omitted keys. I won’t propose a local override.” Continue the diagnosis. Propose no profile key. Check local stages independently.
+- **Repository file present.** Refuse a local override only for explicitly owned keys (`origins[key] === "repo"`), including empty lists. Local keys can fill gaps. For example, a shared `git.base` leaves an omitted `checks.run` available locally. Check local stages independently.
 - **No repository file.** Identify the local profile or, if neither file exists, the application defaults. With no file, check the actual checkout branch, branch prefix, setup lookup and workflow checks. Creating a first profile can change these and activate automatic links and setup. Explain those effects before proposing one.
 - **Unverified checkout, source or values.** Explain any loader error or warning and withhold settings proposals while unresolved. Never fall back to a local override for a broken repository file.
+
+**In v0.12.0, skip “Consider a stage change” and proceed from local proposals directly to step 7.** This release supports local TOML edits only. Never write stage settings on this version.
 
 **Check the running version.** Confirm the active Lynceus installation documents `workflows` in [Settings](../settings.md) and its stage scan uses `workflowFor` from `src/workflow-config.mjs` with `validateWorkflow` and `canMove`. A package version, a spare checkout or a key already on disk proves nothing by itself. On older or unverified versions, propose no JSON edit and leave `config.local.json` untouched. Continue with eligible TOML choices only.
 
@@ -126,7 +128,7 @@ Here is a synthetic workflow for `app` with an existing five-stage sequence. Onl
 
 ## 7. Show the diff and ask for consent
 
-If nothing remains, stop without writing. Otherwise show the **exact final unified diff** for any proposed `profiles/<repo>.toml` edits against current bytes. Beside it show the effective settings and their single source. For a new file use `/dev/null` as the old file and list every effect of activating profile defaults. Include only the reviewed edits and necessary table headers. Never write out the loader’s expanded defaults. Omit unrelated context and refuse any edit that would expose private data.
+If nothing remains, stop without writing. Otherwise show the **exact final unified diff** for any proposed `profiles/<repo>.toml` edits against current bytes. Beside it show the effective settings and the source of each key. For a new file use `/dev/null` as the old file and list every effect of activating profile defaults. Include only the reviewed edits and necessary table headers. Never write out the loader’s expanded defaults. Omit unrelated context and refuse any edit that would expose private data.
 
 For JSON, show a separate unified diff against the current bytes of `config.local.json` limited to `workflows[<repo>]` and any necessary enclosing structure. For a first entry, preview the full list replacing the inherited sequence for this repository only. Use `/dev/null` for a new file. Treat the whole entry as one approval item. Show the transition preview and inverse diff alongside it. Revalidate any revised or narrowed combination and seek fresh consent if its effects change. TOML approval alone never authorizes JSON.
 
@@ -138,7 +140,7 @@ Ask **“Which numbered changes and their listed effects may I apply? You can ap
 
 ## 8. Apply and verify
 
-Only after the user approves in words, recheck the checkout, selected source, effective settings and target bytes against the preview. If anything changed, write nothing and repeat the source check and preview before seeking fresh approval. Refuse any target that could redirect the write or cause an unapproved effect.
+Recheck both TOML files and key origins. Only after the user approves in words, recheck the checkout, selected source, effective settings and target bytes against the preview. If anything changed, write nothing and repeat the source check and preview before seeking fresh approval. Refuse any target that could redirect the write or cause an unapproved effect.
 
 Apply only the approved edits to the selected local profile or repository workflow. For JSON, recheck engine support and validate the approved entry. Parse the complete proposed file and save atomically so a partial file cannot block other repositories. Preserve all other bytes, including comments and formatting. Leave every other repository and setting untouched. Compare the actual diff with the approved diff and read the effective profile again. Report the applied keys, effective source, refusals and any mismatch. Never attempt a repair without fresh consent.
 

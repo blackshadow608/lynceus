@@ -16,7 +16,7 @@ Evidence reviewed on 2026-12-26. The [source register](#source-register) identif
 
 **Installation and repository settings have different precedence.** Setup collects the vault, projects location, branch prefix, editor and port. It preserves unrelated keys, copies missing starter files and leaves MCP registration to the user. Skills are optional. Local JSON overrides tracked defaults by key, then supported environment overrides apply. The editor, for example, is an installation setting. (L1, L2, L3)
 
-**One profile supplies the entire TOML configuration.** In the standard Node launch, Lynceus clears the standalone loader’s `DELIVERY_CONFIG` override. The loader selects the repository’s `docs/agents/delivery.toml` if present, otherwise the ignored `profiles/<repo>.toml` in the configured profiles directory, using the main checkout’s name. It fills missing keys from schema defaults. With no file, Lynceus uses its own fallbacks. The two TOML files never merge. (L4, L5, L6)
+**Each explicit repository key wins.** Local values fill gaps, then schema defaults apply. Lists replace entire lists, including empty ones. Without either file the application uses its own fallbacks. (L4, L5, L6)
 
 ### A silent conflict, worked through
 
@@ -25,7 +25,7 @@ Synthetic example with a valid Git identity. The repository’s `docs/agents/del
 | Setting | Effective result | Reason | Sources |
 | --- | --- | --- | --- |
 | Base | `main` | The repository owns the selected file. | L5, L6 |
-| Item checks | Empty list | Even the local key the repository omitted is inert. The loader never reads it, so there is no conflicting-key warning. | L5, L6 |
+| Item checks | `npm test` | The repository omits this key, so the local list applies. | L5, L6 |
 | Editor | Local editor | The JSON reader handles this independently of profile selection. | L2, L3 |
 | Same inputs without the repository file | `origin/main` and `npm test`, same editor | The whole local profile now applies. A successful load still says nothing about whether that remote ref exists. | L2, L5–L8 |
 

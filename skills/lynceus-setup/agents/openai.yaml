@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lynceus Setup"
+  short_description: "Configure lynceus for this project"
+  default_prompt: "Use $lynceus-setup to configure Lynceus for this project."

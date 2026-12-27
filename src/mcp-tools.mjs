@@ -1,3 +1,4 @@
+import { usageText } from './usage-text.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.mjs';
@@ -221,8 +222,6 @@ function taskLines(rows) {
 
 // ---- next -------------------------------------------------------------------
 
-export const meterText = (m) => (m.none ? `${m.label}: no data` : `${m.label} ${m.pct}%${m.stale ? ' (old)' : ''}${m.resetsAt && !m.stale ? `, resets ${when(new Date(m.resetsAt).toISOString())}` : ''}`);
-
 // A sentence start; a tool name (queue_op …) keeps its spelling.
 const cap = (t) => (t.startsWith('queue_op') ? t : t[0].toUpperCase() + t.slice(1));
 // A `do` call, with the page button that does the same.
@@ -356,7 +355,7 @@ async function nextText(key) {
   if (mine.length > 8) lines.push(`  … ${mine.length - 8} more: "tasks ${key}"`);
 
   const u = usageView();
-  lines.push(`Usage: ${u.meters.map(meterText).join(' · ')}${u.full.length ? ` — FULL: ${u.full.join(', ')}` : ''}`);
+  lines.push(usageText(u));
   lines.push(...stepLines(f, f.steps));
   const started = rows.filter((r) => r.state === 'working' && r.item && !onlyLynceusCalls(r.id)).length;
   lines.push('', ...doNow(f, f.steps, { running: runs.find((r) => r.status === 'running'), paused: runs.find((r) => r.status === 'paused') }, waiting, started).map((l) => `Do now: ${l}`));

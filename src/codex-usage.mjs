@@ -1,3 +1,4 @@
+import { retryDelay } from './usage-providers.mjs';
 import fs from 'node:fs';
 import readline from 'node:readline';
 import zlib from 'node:zlib';
@@ -8,20 +9,40 @@ const WEEK_MINUTES = 7 * 24 * 60;
 
 // The keyed account bucket wins over the single-bucket response of older clients.
 // Primary can be weekly. A missing duration says nothing about the window.
-export function parseCodexAccountLimits(raw, at = Date.now()) {
+function accountBucket(raw) {
   const buckets = raw?.rateLimitsByLimitId;
   const legacy = raw?.rateLimits;
   // Older single-bucket clients can omit limitId. Never infer the account
   // from an unnamed summary when other metered buckets are present.
   const limits = buckets?.codex ?? (legacy?.limitId === 'codex' ||
     (legacy?.limitId == null && !Object.keys(buckets ?? {}).length) ? legacy : null);
+  return limits && (limits.limitId == null || limits.limitId === 'codex') ? limits : null;
+}
+
+function validWindow(w) {
+  return Number.isFinite(w?.windowDurationMins) && w.windowDurationMins > 0 &&
+    Number.isFinite(w.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100;
+}
+
+// A valid model-specific response says nothing about account-wide capacity.
+function modelOnly(raw) {
+  const buckets = raw?.rateLimitsByLimitId;
+  const entries = buckets && typeof buckets === 'object' && !Array.isArray(buckets) ? Object.entries(buckets) : [];
+  if (!entries.length && raw?.rateLimits?.limitId) entries.push([raw.rateLimits.limitId, raw.rateLimits]);
+  return !accountBucket(raw) && entries.length > 0 && entries.every(([name, bucket]) =>
+    name && name !== 'codex' && bucket && (bucket.limitId == null || bucket.limitId === name) &&
+    [bucket.primary, bucket.secondary].some(validWindow));
+}
+
+export function parseCodexAccountLimits(raw, at = Date.now()) {
+  const limits = accountBucket(raw);
   const result = {};
-  if (!limits || (limits.limitId != null && limits.limitId !== 'codex')) return result;
+  if (!limits) return result;
   for (const window of [limits.primary, limits.secondary]) {
-    if (!window) continue;
+    if (!validWindow(window)) continue;
     const { usedPercent: pct, windowDurationMins: minutes, resetsAt } = window;
     const key = minutes === SESSION_MINUTES ? 'session' : minutes === WEEK_MINUTES ? 'week' : null;
-    if (!key || !Number.isFinite(pct) || pct < 0 || pct > 100) continue;
+    if (!key) continue;
     const reset = Number.isFinite(resetsAt) && resetsAt > 0 ? resetsAt * 1000 : null;
     result[key] = { pct, resetsAt: reset, at, source: 'Codex account' };
   }
@@ -129,26 +150,50 @@ export function observedSessionStats(sessions, now = Date.now()) {
 export function createLocalUsageCache({ readSessions, readAccount, readLimits = readCodexRateLimits,
   now = Date.now, intervalMs = MINUTE, forcedMs = 30_000 }) {
   let last = null, lastAttempt = -Infinity, error = null, running = null;
-  let account = null, accountAttempt = -Infinity;
+  let allowLogFallback = true;
+  let account = null, accountAttempt = -Infinity, failures = 0, accountId;
   const files = new Map();
 
   async function refreshAccount() {
+    let state = 'unavailable';
     try {
       const raw = await readAccount();
       const at = now();
+      if (raw?.accountId && raw.accountId !== accountId) {
+        accountId = raw.accountId;
+        files.clear();
+        account = null;
+        if (last) last.limits = {};
+      }
       const limits = parseCodexAccountLimits(raw, at);
-      if (limits.session || limits.week) {
+      const bucket = accountBucket(raw);
+      const validAccount = bucket && ([bucket.primary, bucket.secondary].some(validWindow) ||
+        (bucket.primary === null && bucket.secondary === null));
+      if (validAccount || modelOnly(raw)) {
+        allowLogFallback = false;
+        failures = 0;
         account = { limits, at, error: null };
         return;
       }
-    } catch { /* RPC errors can contain private account information. */ }
-    account = { limits: null, at: account?.at ?? null, error: 'Could not read Codex account limits.' };
+    } catch (error) {
+      if (['missing', 'signed-out'].includes(error?.state)) state = error.state;
+    }
+    failures++;
+    if (state === 'signed-out') allowLogFallback = false;
+    if (!allowLogFallback && account?.state === 'signed-out' && state === 'unavailable') state = 'signed-out';
+    if (state !== 'unavailable') {
+      files.clear();
+      if (last) last.limits = {};
+    }
+    const keep = state === 'unavailable' && account?.limits;
+    account = { limits: keep ? account?.limits : null, at: account?.at ?? null, state,
+      error: state === 'missing' ? 'Check the Codex CLI path.' : state === 'signed-out' ? 'Sign in to Codex.' : 'Could not read Codex account limits.' };
   }
 
   function refresh({ force = false } = {}) {
     if (running) return running;
     const start = now();
-    const accountDue = readAccount && start - accountAttempt >= (force ? forcedMs : 5 * MINUTE);
+    const accountDue = readAccount && start - accountAttempt >= (force ? forcedMs : retryDelay(5 * MINUTE, failures));
     if (!accountDue && start - lastAttempt < (force ? forcedMs : intervalMs)) return Promise.resolve();
     lastAttempt = start;
     running = Promise.resolve().then(async () => {
@@ -160,7 +205,9 @@ export function createLocalUsageCache({ readSessions, readAccount, readLimits = 
       const at = now();
       const stats = observedSessionStats(sessions, at);
       last = { ...last, at, stats };
-      if (account?.limits) {
+      // Rollouts carry no reliable owner identity. Never mix them into an identified account.
+      if (!allowLogFallback || accountId || ['signed-out', 'missing'].includes(account?.state)) {
+        last.limits = {};
         error = null;
         return;
       }

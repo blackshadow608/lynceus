@@ -81,6 +81,64 @@ try {
   if (!await page.locator('#drawer :focus').count()) failures.push('Usage drawer lost focus');
   await page.keyboard.press('Escape');
   if (!await usage.evaluate((el) => document.activeElement === el)) failures.push('Usage did not regain focus');
+  // The account only reports a week. Keep this visible even on the smallest header.
+  const weeklyOnly = async route => {
+    const data = await (await page.request.get(new URL('/api/usage', board).href)).json();
+    data.providers.codex = { label: 'Codex', state: 'ready', meters: [
+      { key: 'session', label: 'Session', none: true },
+      { key: 'week', label: 'Week', at: Date.now(), pct: 17, remainingPct: 83, source: 'fixture' },
+    ] };
+    await route.fulfill({ json: data });
+  };
+  await page.route('**/api/usage', weeklyOnly);
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 750 });
+  await page.reload();
+  const codex = page.locator('#usage [data-provider="codex"]');
+  await codex.getByText('83%', { exact: true }).waitFor();
+  await codex.getByText('7d', { exact: true }).waitFor();
+  await codex.press('Space');
+  await page.locator('.usage-details h2').filter({ hasText: /^Codex$/ }).waitFor();
+  await page.locator('.usage-details').getByText('Not reported', { exact: true }).waitFor();
+  if (!await page.locator('#drawer[aria-modal="true"]').count() || !await page.locator('.shell').evaluate(el => el.inert))
+    failures.push('Usage dialog did not isolate the background');
+  await page.keyboard.press('Shift+Tab');
+  if (!await page.locator('#usage-health:focus').count()) failures.push('Usage focus left the panel');
+  await activate(page.locator('#drawer-close'));
+  if (!await codex.evaluate(el => document.activeElement === el)) failures.push('Wrong provider regained focus');
+  if (await page.locator('.shell').evaluate(el => el.inert)) failures.push('Usage left navigation inert');
+  // Hold a simulated comment write while usage replaces an already open task drawer.
+  await page.locator('[data-nav="tasks"]').click();
+  await page.locator('[data-nt="open"]').first().click();
+  let releaseSave;
+  const pending = new Promise(resolve => { releaseSave = resolve; });
+  const delayedSave = async route => { await pending; await route.fulfill({ json: { ok: true } }); };
+  await page.route('**/api/act', delayedSave);
+  await page.locator('#drawer-body').evaluate(body => {
+    const button = document.createElement('button');
+    button.dataset.setcomment = 'done';
+    button.id = 'fixture-comment';
+    button.textContent = 'Save fixture';
+    body.prepend(button);
+  });
+  const saving = page.waitForRequest('**/api/act');
+  await page.locator('#fixture-comment').click();
+  await saving;
+  await codex.press('Enter');
+  if (!await page.locator('#drawer-close:focus').count()) failures.push('Replacing a panel did not focus Close');
+  const saved = page.waitForResponse('**/api/act');
+  releaseSave();
+  await saved;
+  await page.getByText('Saved to the round note', { exact: true }).waitFor();
+  if (!await page.locator('#drawer[aria-modal="true"]:visible').count()) failures.push('Late save hid usage');
+  await page.keyboard.press('Escape');
+  if (!await codex.evaluate(el => document.activeElement === el) || await page.locator('.shell').evaluate(el => el.inert))
+    failures.push('Replacing a drawer broke usage dismissal');
+  await page.unroute('**/api/act', delayedSave);
+  await page.locator('[data-nav="board"]').click();
+  await page.unroute('**/api/usage', weeklyOnly);
+  await page.setViewportSize(original);
+  await page.reload();
   const nav = page.getByRole('link', { name: 'Queue', exact: true });
   await nav.focus();
   const queueResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/tasks');

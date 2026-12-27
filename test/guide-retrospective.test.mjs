@@ -57,7 +57,7 @@ test('restart-storm: repeated signals still require diagnosis, revision and expl
   assert.match(diagnosis, /unclear cause or unresolved alternatives.*propose nothing/);
   assert.match(proposals, /one at a time/);
   assert.match(proposals, /revise each proposal with the user before moving on.*Discussion grants no permission to write/);
-  assert.match(consent, /exact final unified diff.*profiles\/<repo>\.toml.*current bytes.*effective settings and their single source/);
+  assert.match(consent, /exact final unified diff.*profiles\/<repo>\.toml.*current bytes.*effective settings and the source of each key/);
   assert.match(consent, /Wait for explicit approval in words/);
   assert.match(consent, /Revision.*show the revised diff and effects and ask again.*Previous approval expires/);
   assert.match(consent, /Partial consent.*only the named items at their approved values.*narrowed diff.*refuse the rest/);
@@ -67,11 +67,10 @@ test('restart-storm: repeated signals still require diagnosis, revision and expl
   assert.match(apply, /Apply only the approved edits.*Preserve all other bytes.*Compare the actual diff with the approved diff/);
 });
 
-test('repository TOML rules out local profile edits, while stages require an independently confirmed gap', () => {
+test('repository TOML protects explicit keys, while stages require an independently confirmed gap', () => {
   const own = setups.find(s => s.id === 'repo-owned');
   assert.ok(own.local && own.files['docs/agents/delivery.toml']);
-  assert.match(profile, /one source for the whole profile.*never merges files.*Never assign a source per key/);
-  assert.match(profile, /docs\/agents\/delivery\.toml` wins.*entire local.*has no effect.*Continue the diagnosis.*Propose no profile key.*Check local stages independently/);
+  assert.match(profile, /source per key[\s\S]*explicitly owned keys.*empty lists.*Local keys can fill gaps/);
   assert.match(proposals, /Never propose edits to a managed repository/);
   assert.match(proposals, /Queue counts cannot identify a pin.*version check passes.*user confirms a recurring mismatch.*cited counts/);
 });

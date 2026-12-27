@@ -1,3 +1,4 @@
+import { repoProfiles } from './repo-profiles.js';
 import { filterList } from './list-filter.js';
 import { createHealthCheck } from './health-check.js';
 import { pluginTasks } from './plugin-tasks.js';
@@ -634,7 +635,7 @@ function profileLine(p) {
   if (p.reading) return `<p class="meta">Profile of ${esc(p.repo)}: reading…</p>`;
   if (p.error) return `<p class="meta"><span class="badge b-needs-me">profile failed</span> ${esc(p.repo)}: ${esc(p.error)}. Defaults are used: <code>worktreeSetup</code> in <code>config.local.json</code>, <code>checks</code> in <code>workflow.json</code>.</p>`;
   if (!p.source) return `<p class="meta">No profile: defaults. ${esc(p.repo)} has no <code>docs/agents/delivery.toml</code> and no <code>${esc(p.repo)}.toml</code> in the profiles folder, so the worktree and the queue's checks use <code>worktreeSetup</code> in <code>config.local.json</code> and <code>checks</code> in <code>workflow.json</code>.</p>`;
-  return `<p class="meta">Repo profile of ${esc(p.repo)}: <code>${esc(p.source)}</code>${p.warnings ? ` <span class="badge b-needs-me">${plural(p.warnings, 'warning')}</span>` : ''}. The worktree and the queue's checks follow it.</p>`;
+  return `<p class="meta">Repo profile of ${esc(p.repo)}: <code>${esc(p.source)}</code>${p.local ? ` + <code>${esc(p.local)}</code>` : ''}${p.warnings ? ` <span class="badge b-needs-me">${plural(p.warnings, 'warning')}</span>` : ''}. See <a href="#/rules">Rules</a> for each setting’s source.</p>`;
 }
 
 function worktreePanel(f) {
@@ -1107,6 +1108,7 @@ async function boardTaskAct(el) {
   if (body.action === 'moveTask' && !body.to) { msg.textContent = 'Pick the note to move the task to first.'; msg.hidden = false; return; }
   if (body.action === 'due' && d.to === 'set' && !body.to) { msg.textContent = 'Pick a date first.'; msg.hidden = false; return; }
   msg.hidden = true;
+  const generation = aiCheck.gen;
   let out;
   try { out = await post('/api/act', { ...body, file: p.file, line: p.line }); } catch (e) {
     // The refusal stays in the panel: nothing was written.
@@ -1116,6 +1118,7 @@ async function boardTaskAct(el) {
   }
   current.text = null;
   await load(false);
+  if (generation !== aiCheck.gen || drawer.hidden) return;
   const fresh = body.action === 'deleteTask' ? null : findTaskRow(current.data, out.file || p.file, out.line);
   if (fresh) { openBoardTask(fresh); toast(body.action === 'moveTask' ? `Moved to ${fresh.file}` : 'Saved to the note'); } else { drawer.hidden = true; toast(body.action === 'deleteTask' ? 'Task deleted' : 'Saved to the note'); }
 }
@@ -1317,7 +1320,7 @@ function queueView(q) {
     ${ok(s.git, 'git: every item gets a checkpoint', 'no git: one item per run, no undo')}
     ${s.git ? ok(!s.dirty, 'no uncommitted changes', `${plural(s.dirty, 'uncommitted change')}: commit them first`) : ''}
     ${ok(!s.busy.length, 'no other session in this folder', `another session works here: ${s.busy.join(', ')}`)}
-    ${s.check ? `<span class="badge b-done" title="From ${esc(s.checkFrom || '')}: ${esc((s.checks || []).join(' ; '))}">✓ check runs after each item</span>` : `<span class="badge b-blocked" title="No [checks] run in the repo profile, and no checks entry in workflow.json">no check set</span>`}</div>` : '';
+    ${s.check ? `<span class="badge b-done" title="From ${esc(s.checkFrom || '')}: ${esc((s.checks || []).join(' ; '))}">✓ check runs after each item</span>` : `<span class="badge b-blocked" title="No checks configured. See Rules for the source.">no check set</span>`}</div>` : '';
   const cur = run.current;
   let status;
   if (run.status === 'running') {
@@ -1371,21 +1374,6 @@ function queueView(q) {
 // Inside Workflow/, a link [[01 Places]] or [[README]] means the file next to it.
 const ruleLinks = (text) => text.replace(/\[\[(\d\d [^\]|/]+|README)(\|[^\]]+)?\]\]/g, '[[Workflow/$1$2]]');
 
-// Each repo's profile (Workflow P21), read by the workflow loader: the worktree and the queue's checks follow it.
-function profilesSection(p) {
-  if (!p) return '';
-  const row = (r) => `<div class="row bar">
-    <div class="txt wrap" style="flex-basis:220px"><b>${esc(r.repo)}</b>
-      <div class="meta mono">${esc(r.reading ? 'profile: reading…' : r.error || r.source || 'no profile: defaults')}</div></div>
-    ${r.warnings ? `<span class="meta">${r.warnings} warning${r.warnings > 1 ? 's' : ''}</span>` : ''}
-    <span class="badge ${r.error ? 'b-failed' : r.source ? 'b-done' : 'b-todo'} fixed">${r.reading ? 'reading' : r.error ? 'failed' : r.source ? 'profile' : 'defaults'}</span>
-    <div class="bar">${r.guides.map((g) => `<button type="button" class="btn small" data-guide="${esc(g.guide)}" data-repo="${esc(r.repo)}" aria-label="${esc(g.item)} for ${esc(r.repo)}">${esc(g.item)} ›</button>`).join('')}</div>
-  </div>`;
-  return `<section>${head('Repo profiles', p.repos.length, '<span class="meta">Read-only. A repo\'s own <code>docs/agents/delivery.toml</code>, else <code>&lt;repo&gt;.toml</code> in the profiles folder.</span>')}
-    <p class="meta">"Make worktree", "New feature" and the queue's check after each item follow the profile. No profile: <code>worktreeSetup</code> in <code>config.local.json</code> and <code>checks</code> in <code>workflow.json</code>.${p.dir ? ` Profiles folder: <code>${esc(p.dir)}</code>.` : ''}</p>
-    ${p.repos.length ? `<div class="card">${p.repos.map(row).join('')}</div>` : '<p class="meta">No git repo under the projects folder.</p>'}</section>`;
-}
-
 function openGuide({ repo, guide }) {
   const form = current.data.profiles.repos.find((r) => r.repo === repo).guides.find((g) => g.guide === guide);
   current.start = { ...form, provider: '' };
@@ -1416,7 +1404,7 @@ function rulesView(d) {
     ${d.files.length ? '' : '<p class="empty" id="no-rules">No rules yet: the notes folder has no <code>Workflow/</code> folder. Run <code>npm run setup</code>.</p>'}
     <div class="card">${d.entries.map(entry).join('')}</div>
     ${bad ? `<p class="meta">${bad} place${bad > 1 ? 's' : ''} without a pointer: see <code>Workflow/07 Gaps.md</code>.</p>` : ''}</section>
-  ${profilesSection(d.profiles)}
+  ${repoProfiles(d.profiles, { esc, head, opened })}
   ${d.files.map((f) => `<section>${head(esc(f.name), '')}<div class="card"><article class="md">${md(ruleLinks(f.text).replace(/^# .*\n/, ''))}</article></div></section>`).join('')}`;
 }
 
@@ -1717,7 +1705,7 @@ function parseRoute() {
   if (pathPart === '/plugins') return { nav: 'plugins', url: '/api/plugins', render: pluginListView, live: true };
   if (pathPart === '/manage-plugins') return { nav: 'plugins', url: '/api/plugin-manager', render: pluginManagerView, live: true };
   if (pathPart.startsWith('/plugins/')) { let name = pathPart.slice(9); try { name = decodeURIComponent(name); } catch { /* a bad %-escape: the server says not found */ } return { nav: 'plugins', url: `/api/plugin?name=${enc(name)}`, render: pluginPageView, live: true, pluginPage: name }; }
-  if (pathPart === '/rules') return { nav: 'rules', url: '/api/rules', render: rulesView, live: false };
+  if (pathPart === '/rules') return { nav: 'rules', url: '/api/rules', render: rulesView, live: true };
   if (pathPart === '/board-tasks') return { nav: 'tasks', url: '/api/board-tasks', render: boardTasksView, live: true };
   if (pathPart === '/tasks' || pathPart === '/queue') return { nav: 'queue', url: '/api/tasks', render: tasksView, live: true };
   return { nav: 'board', url: '/api/board', render: boardViewPage, live: true };
@@ -1818,16 +1806,30 @@ async function load(fresh) {
 }
 
 let drawerOpener;
+function usageModal(active) {
+  document.querySelector('.shell').inert = active;
+  document.querySelector('.skip-link').inert = active;
+  if (active) {
+    drawer.setAttribute('role', 'dialog');
+    drawer.setAttribute('aria-modal', 'true');
+  } else {
+    drawer.removeAttribute('role');
+    drawer.removeAttribute('aria-modal');
+  }
+}
+
 function dismissDrawer() {
-  if (drawer.hidden) return;
+  if (drawer.hidden && !drawer.hasAttribute('aria-modal')) return;
   drawer.hidden = true;
+  usageModal(false);
   if (drawerOpener?.isConnected) drawerOpener.focus({ preventScroll: true });
   drawerOpener = null;
 }
 
 function showDrawer(title, metaHtml, bodyHtml) {
-  const opening = drawer.hidden;
+  const opening = drawer.hidden || title === 'Provider usage limits';
   if (opening) drawerOpener = document.activeElement;
+  usageModal(title === 'Provider usage limits');
   current.taskPanel = null;
   aiReset();
   document.getElementById('drawer-title').textContent = title;
@@ -1932,7 +1934,7 @@ function reopenPanel(panel) {
   else if (kind === 'btask') {
     const [file, line] = rest.join(':').split('|').map(decodeURIComponent);
     const row = findTaskRow(current.data, file, line);
-    if (row) openBoardTask(row); else drawer.hidden = true;
+    if (row) openBoardTask(row); else dismissDrawer();
   }
   else if (kind === 'comment') openComment(rest.join(':'));
   else if (kind === 'doc') { docCache.clear(); openDoc(rest.join(':')); }
@@ -2008,7 +2010,7 @@ async function codexAnswer(decision) {
   answer.busy = true;
   try {
     await post('/api/reply', { id, turnId, requestId, token, answers, decision });
-    if (answer.id === id) { drawer.hidden = true; toast('Answer sent'); current.text = null; await load(false); }
+    if (answer.id === id && !drawer.hasAttribute('aria-modal')) { dismissDrawer(); toast('Answer sent'); current.text = null; await load(false); }
   } catch (e) { toast(e.message, true); } finally { answer.busy = false; }
 }
 
@@ -2162,7 +2164,9 @@ async function doAct(el) {
     if (!details?.trim()) return;
     body.value = current.checksAsOf + ' pass ' + details.trim();
   }
+  const generation = aiCheck.gen;
   try { await post('/api/act', { action: d.act, ...body }); } catch (e) { toast(e.message, true); return; }
+  if (generation !== aiCheck.gen) return;
   Object.assign(current, { answering: null, addingDecision: false, addingTask: false, editing: null, stageOpen: null, confirmDelete: null, text: null });
   drawer.hidden = true;
   docCache.clear();
@@ -2508,8 +2512,14 @@ document.addEventListener('click', (e) => {
   else if ((el = hit('[data-summary]'))) {
     post('/api/summary', { doc: current.data.summary.doc }).then(() => { current.text = null; return load(false); }).catch((err) => toast(err.message, true));
   } else if ((el = hit('[data-setcomment]'))) {
+    const generation = aiCheck.gen;
     post('/api/act', { action: 'task', file: el.dataset.file, line: el.dataset.line, to: el.dataset.setcomment })
-      .then(() => { drawer.hidden = true; current.text = null; return load(false); }).then(() => toast('Saved to the round note'), (err) => toast(err.message, true));
+      .then(() => {
+        if (generation !== aiCheck.gen || drawer.hidden) return;
+        dismissDrawer();
+        current.text = null;
+        return load(false);
+      }).then(() => toast('Saved to the round note'), (err) => toast(err.message, true));
   } else if ((el = hit('[data-pr-read]'))) {
     if (!el.disabled) readPr(el);
   } else if ((el = hit('[data-drop]'))) {
@@ -2592,7 +2602,7 @@ document.addEventListener('click', (e) => {
     answerSend(el.dataset.sendText ? [el.dataset.sendText] : [], text);
   } else if ((el = hit('[data-herdr]'))) {
     post('/api/herdr', { id: el.dataset.herdr }).then((out) => toast(out.text), (err) => toast(err.message, true));
-  } else if ((el = hit('[data-usage]'))) usagePanel();
+  } else if ((el = hit('[data-usage]'))) usagePanel(el.dataset.provider);
   else if ((el = hit('[data-merge]'))) {
     el.disabled = true;
     post('/api/queue', { op: 'merge', branch: el.dataset.merge, scope: current.data.scope })
@@ -2699,7 +2709,7 @@ document.addEventListener('click', (e) => {
   }
   else if ((el = hit('[data-doc]'))) openDoc(el.dataset.doc);
   else if (e.target.id === 'drawer-close' || e.target.id === 'drawer-close2') dismissDrawer();
-  else if (!drawer.hidden && !hit('#drawer') && document.contains(e.target)) drawer.hidden = true;
+  else if (!drawer.hidden && !hit('#drawer') && document.contains(e.target)) dismissDrawer();
 });
 document.addEventListener('toggle', (e) => {
   const k = e.target.dataset?.k;
@@ -2734,6 +2744,14 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'answer-text') { e.preventDefault(); document.querySelector('[data-send-text]')?.click(); return; }
+  if (e.key === 'Tab' && !drawer.hidden && document.getElementById('usage-refresh')) {
+    const controls = [...drawer.querySelectorAll('button:not(:disabled), a[href], [tabindex="0"]')];
+    const edge = e.shiftKey ? controls[0] : controls.at(-1);
+    if (document.activeElement === edge) {
+      e.preventDefault();
+      (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+    }
+  }
   if (e.key === 'Escape') {
     const menu = app.querySelector('.feature-toolbar details[open]');
     if (drawer.hidden && menu) { menu.open = false; menu.querySelector('summary').focus(); }
@@ -2747,7 +2765,7 @@ document.addEventListener('keydown', (e) => {
 // A reload can interrupt a pending fetch. A failed navigation must never leave
 // controls from the previous route under the newly selected tab.
 async function navigate() {
-  drawer.hidden = true;
+  dismissDrawer();
   pm.confirm = null; pm.trustAck = false;
   const route = location.hash;
   app.setAttribute('aria-busy', 'true');
@@ -2769,7 +2787,7 @@ navigate();
 // which stay here as the page's own live state, next to the DOM writes and the fetches.
 
 let usage = null;
-let usageError = '', usageRefreshing = false;
+let usageError = '', usageRefreshing = false, selectedProvider;
 const health = createHealthCheck(() => post('/api/health', {}), renderUsageDrawer);
 
 function showUsage() {
@@ -2777,10 +2795,11 @@ function showUsage() {
   const buttons = [...box.querySelectorAll('[data-usage]')];
   const opener = buttons.indexOf(drawerOpener);
   const focused = buttons.indexOf(document.activeElement);
-  box.innerHTML = usageHeaderHtml(usage, { esc, clock });
+  box.innerHTML = usageHeaderHtml(usage, { esc, clock }, !!usageError);
   const updated = box.querySelectorAll('[data-usage]');
-  if (opener >= 0) drawerOpener = updated[opener];
-  if (focused >= 0) updated[focused]?.focus({ preventScroll: true });
+  const replacement = i => [...updated].find(b => b.dataset.provider === buttons[i].dataset.provider) || updated[0];
+  if (opener >= 0) drawerOpener = replacement(opener);
+  if (focused >= 0) replacement(focused)?.focus({ preventScroll: true });
   if (usageError) box.title = usageError;
   else box.removeAttribute('title');
 }
@@ -2818,11 +2837,11 @@ function renderUsageDrawer() {
   if (drawer.hidden || document.getElementById('drawer-title').textContent !== 'Provider usage limits') return;
   const refreshing = usageRefreshing || usage?.refreshing || usage?.index?.refreshing;
   const check = document.getElementById('usage-health');
-  if (check) check.disabled = health.running;
+  if (check) check.setAttribute('aria-disabled', String(health.running));
   const button = document.getElementById('usage-refresh');
-  button.disabled = !!refreshing;
+  button.setAttribute('aria-disabled', String(!!refreshing));
   button.textContent = refreshing ? 'Refreshing…' : 'Refresh';
-  document.getElementById('drawer-body').innerHTML = usageDrawerBodyHtml(usage, usageError, health.report, health.running, { esc, clock });
+  document.getElementById('drawer-body').innerHTML = usageDrawerBodyHtml(usage, usageError, health.report, health.running, { esc, clock }, selectedProvider);
 }
 
 async function refreshUsagePanel() {
@@ -2834,11 +2853,14 @@ async function refreshUsagePanel() {
   finally { usageRefreshing = false; showUsage(); renderUsageDrawer(); }
 }
 
-function usagePanel() {
+function usagePanel(provider) {
+  selectedProvider = provider;
   health.clear();
-  showDrawer('Provider usage limits', '<span>Account usage remaining</span><button type="button" class="btn small" id="usage-refresh">Refresh</button><button type="button" class="btn small" id="usage-health">Check dependencies</button>', '');
+  showDrawer('Provider usage limits', '<button type="button" class="btn small" id="usage-refresh">Refresh</button><button type="button" class="btn small" id="usage-health">Check dependencies</button>', '');
   document.getElementById('usage-health').addEventListener('click', checkDependencies);
-  document.getElementById('usage-refresh').addEventListener('click', refreshUsagePanel);
+  document.getElementById('usage-refresh').addEventListener('click', e => {
+    if (e.currentTarget.getAttribute('aria-disabled') !== 'true') refreshUsagePanel();
+  });
   renderUsageDrawer();
   // Opening the panel requests fresh numbers, using the same throttled cache as Refresh.
   refreshUsagePanel();
