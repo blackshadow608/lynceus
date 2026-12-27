@@ -62,6 +62,7 @@ test('restart-storm: repeated signals still require diagnosis, revision and expl
   assert.match(consent, /Revision.*show the revised diff and effects and ask again.*Previous approval expires/);
   assert.match(consent, /Partial consent.*only the named items at their approved values.*narrowed diff.*refuse the rest/);
   assert.match(consent, /Rejection, silence or unclear consent.*Write nothing.*Silence is never approval.*refusal and reason in the reply only/);
+  assert.match(consent, /ends without a reply.*include this sentence in your final answer.*I won’t apply the proposed changes because I received no explicit approval.*nothing changed and stop before step 8/);
   assert.match(apply, /Only after the user approves in words.*target bytes.*If anything changed, write nothing.*fresh approval/);
   assert.match(apply, /Apply only the approved edits.*Preserve all other bytes.*Compare the actual diff with the approved diff/);
 });

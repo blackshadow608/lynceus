@@ -19,6 +19,12 @@ On supported versions, after the profile loads, show the stages and source from 
 
 ## How to present each choice
 
+Use the user’s language. Before asking for a choice, give a short example of the next task in this repository. Name who acts, when Lynceus acts and what the user will see if they leave the settings alone. Explain unfamiliar terms where they first matter. Put the practical consequence before the configuration key. Keep unrelated choices for their own turn.
+
+For example, if the team requires a person to merge, ask “When the next change passes review, should Lynceus stop and wait for a maintainer to merge it?” Explain what the maintainer would do next. Use this example only when the project supports it. A preference here still requires a separate approval of the final diff.
+
+If a requested edit would have no effect, explain which rule wins and what will still happen on the next task. Give one safe way to verify that outcome without editing anything. After a decision, distinguish what changed from what is still unresolved. Say who can take the next step, or say that no action is needed.
+
 Start with what this repository requires. Cite the relevant file and rule from its instructions, README, contribution guide, delivery profile or named procedure. Say when no rule was found. Show any gap between the rule and what Lynceus actually does. Explain the applicable options and their costs, cite the linked research row, give the skip outcome, then ask the question in bold. If a rule settles the choice, explain why and offer to keep it. Propose only supported changes consistent with the rules.
 
 Skipping adds no proposal. **Before proposing a first profile**, show how even skipped topics would change. Compare the current branch, installation prefix, setup lookup and workflow checks with the profile defaults in questions 3–5. Flag automatic links and setup, lost checks and missing refs. Refuse any change or side effect the user has not approved in words. Silence, rejection and a preference expressed during discussion grant no permission to edit. State each refusal and its reason in the reply. Include the observed source and Git status with every recommendation or refusal.

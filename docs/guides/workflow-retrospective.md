@@ -4,6 +4,12 @@ Use this guide with Claude or Codex. If the goal is unclear, ask **“What would
 
 ## 1. Set the scope
 
+Use the user’s language. Open with the practical question the user needs answered. Explain that a run here is one recorded attempt to process a queue item in the selected repository. Several attempts can belong to one task. Distinguish the agent’s work, the queue’s checks and any later retry. Do not turn totals into a timeline or imply that adjacent events belong to the same task.
+
+Give the user the short answer first, then the evidence below. Explain each relevant count in everyday words alongside its required field. Separate the observed stopping point from the underlying cause. If the cause is unknown, name the specific missing observation and what it could establish. Never ask the user to guess a cause from counts. When a decision depends on their intent, ask one concrete question about the outcome they expected.
+
+For example, if a user asks whether a delay is typical, first say whether there are comparable intervals. Explain that a gap measures time until the next matching attempt, which can include time when nobody was working. End with one useful next step, such as what to check on the next comparable attempt, or explain why no action is needed. Keep refusals, evidence limits and approval requirements explicit.
+
 Use only the read-only Lynceus MCP tool [`evidence <repo> [since]`](../mcp.md) for run history. Pass the exact repository from the prompt. State the repository and window above the findings. Omit `since` for all recorded history. For a requested window, give the inclusive cutoff for run starts (a date means midnight UTC, a timestamp needs a time zone).
 
 If the tool fails or refuses the name, report that and stop. Never query another repository or treat a failed read as zero runs. Never read or quote transcripts, prompt bodies, notes, private logs or individual runs. Keep private paths, labels, session IDs and other repositories out of the report.
@@ -128,7 +134,7 @@ Ask **“Which numbered changes and their listed effects may I apply? You can ap
 
 - **Revision.** Discuss the new value and trade-off, show the revised diff and effects and ask again. Previous approval expires.
 - **Partial consent.** Apply only the named items at their approved values. Show the narrowed diff and explicitly refuse the rest. If the subset needs another edit or changes the listed effects, ask again before writing.
-- **Rejection, silence or unclear consent.** Write nothing. Silence is never approval. State the refusal and reason in the reply only. For example, “I can’t apply these edits without your approval. Nothing changed.”
+- **Rejection, silence or unclear consent.** Write nothing. Silence is never approval. State the refusal and reason in the reply only. If the consultation ends without a reply, include this sentence in your final answer (translate it into the user’s language if needed) — “I won’t apply the proposed changes because I received no explicit approval.” Then confirm that nothing changed and stop before step 8.
 
 ## 8. Apply and verify
 
