@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
 import { tasksOf, scanVault, scanQueue, scanTaskLines, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
-import { profileOf, profileNow, profileLabel, branchName } from './profile.mjs';
+import { profileOf, profileNow, profileLabel, profileReference, branchName } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
 import { runMap, markOf, noteItemDone } from './runmap.mjs';
@@ -745,7 +745,7 @@ export const READING_REF = '(being read: the start fills in the file)';
 export const profileRef = (dir) => {
   if (!dir) return 'none: defaults';
   const p = profileOf(dir);
-  return p.reading ? READING_REF : p.source || 'none: defaults';
+  return p.reading ? READING_REF : profileReference(p);
 };
 export const rulesVars = (f, dir) => ({ profile: profileRef(dir), worktree: dir && f?.worktrees?.some((w) => w.dir === dir) ? TREE_RULE : '' });
 
@@ -1023,7 +1023,7 @@ function cleanupOf(f) {
     tickets: vaultOpen.length ? vaultOpen.map((t) => `\`${config.vault}/${t.rel}\``).join(', ') : 'none',
     keys: keys.join(', ') || 'none',
     steps: steps.length ? steps.map((x, i) => `${i + 1}. \`${x}\``).join('\n') : 'none in the profile',
-    profile: prof.source || 'none: defaults', today: todayOf(),
+    profile: profileReference(prof), today: todayOf(),
   }) : null;
   return {
     open, why, item: CLEANUP_ITEM, dir: open ? dir : null, prompt, closed, steps, ran, profile: profileLabel(prof), reading: !!prof.reading,

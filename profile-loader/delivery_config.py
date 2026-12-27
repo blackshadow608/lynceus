@@ -1,13 +1,9 @@
 """Load and validate the repo profile: the per-repo settings Lynceus reads for every step.
 
-Every delivery script calls `load(path)` with any path inside the repo. The profile is the first
-file found of:
-
-1. $DELIVERY_CONFIG, when set (the tests point a real repo at a fixture this way);
-2. the repo's own `docs/agents/delivery.toml`;
-3. `profiles/<repo>.toml` in the Lynceus repo that holds this script ($DELIVERY_PROFILES overrides
-   the folder; Lynceus sets it from `profile.dir`), where <repo> is the main checkout's folder
-   name, so a worktree `<repo>-<slug>` finds its main repo's profile.
+Every delivery script calls `load(path)` with any path inside the repo. For each section key, use the repository's
+docs/agents/delivery.toml, then profiles/<main checkout>.toml (DELIVERY_PROFILES selects the
+folder), then the built-in default. Lists replace as a unit. DELIVERY_CONFIG isolates a single
+file for tests, including the no-file case.
 
 A `profiles/` profile on a Python without `tomllib` (< 3.11) gives the defaults and one stderr line;
 the repo's own file or $DELIVERY_CONFIG there raises ConfigError, and so does any profile for
@@ -15,8 +11,8 @@ the repo's own file or $DELIVERY_CONFIG there raises ConfigError, and so does an
 
 No file, or a missing key within it, falls back to a generic default that works in a bare repo:
 origin/main, no ticket pattern, plain git worktree add, no test rules, no checks, no PR step,
-the human merges. An unknown key raises ConfigError naming it, dotted to the section it was found
-in (e.g. "git.bogus").
+the human merges. A bad secondary local file is ignored with a warning so repository
+checks still apply. Errors in the primary file raise ConfigError.
 
 Sections: git, ticket, adr, worktree, notes, prune, pr (prepare-pr's inputs) and, for the whole
 flow, checks (commands to prove the work), review (the step that opens the PR), deliver (who
@@ -27,7 +23,7 @@ merges, how), monitor (how to see the change work in production), done (cleanup 
     config.git.base            # "origin/main" unless overridden
     config.git.branch_prefix   # resolved: "initials" becomes real initials, everything else verbatim
 
-`uv run python delivery_config.py --json [dir]` prints the resolved config, the file it came from and
+`uv run python delivery_config.py --json [dir]` prints the resolved config, input files, per-key origins and
 `warnings`: the profile's `# source: <file>:<line> "<words>"` comments that no longer hold in the repo.
 """
 
@@ -192,23 +188,54 @@ def _defaults(repo_root: Path) -> Config:
 
 
 def load_with_source(start: str | Path, strict: bool = False) -> tuple[Config, Path | None]:
-    """The config and the profile file it was read from; None when only defaults apply.
-    `strict` is for a check that must read the profile it reports (`--json`):
-    without `tomllib` any profile raises ConfigError instead of falling back to defaults."""
+    """Keep the original API: source is the highest-priority file, if any."""
+    config, files, _, _ = _resolve(start, strict)
+    return config, next(iter(files.values()), None)
+
+
+def _resolve(start: str | Path, strict: bool):
     repo_root = find_repo_root(Path(start))
-    config_path = find_profile(repo_root)
-    if config_path is None:
-        return _defaults(repo_root), None
+    files = _profile_files(repo_root)
+    if not files:
+        return _defaults(repo_root), {}, {}, []
+    config_path = next(iter(files.values()))
     if tomllib is None:
         version = sys.version.split()[0]
         if not strict and not os.environ.get("DELIVERY_CONFIG") and config_path.parent == _profiles_dir():
             print(f"delivery_config: {config_path} needs Python 3.11 or newer (this is {version}); "
                   f"using defaults", file=sys.stderr)
-            return _defaults(repo_root), None
+            return _defaults(repo_root), {}, {}, []
         raise ConfigError(f"reading {config_path} needs Python 3.11 or newer — this is {version}")
-    with config_path.open("rb") as f:
-        raw = tomllib.load(f)
-    return _build(raw, repo_root, config_path), config_path
+    raw, origins, warnings = {}, {}, []
+    for layer, file in files.items():
+        try:
+            with file.open("rb") as f:
+                data = tomllib.load(f)
+            # Validate the optional lower layer independently. A broken personal file
+            # must never discard valid repository checks or supply partial commands.
+            if layer == "local" and "repo" in files:
+                validation = dict(data)
+                if isinstance(data.get("git", {}), dict):
+                    # Only the winning prefix needs Git identity to resolve "initials".
+                    git = validation["git"] = dict(data.get("git", {}))
+                    if "branch_prefix" not in git or (git["branch_prefix"] == "initials"
+                                                      and "branch_prefix" in raw.get("git", {})):
+                        git["branch_prefix"] = ""
+                _build(validation, repo_root, file)
+        except (ConfigError, ValueError, OSError) as exc:
+            if layer != "local" or "repo" not in files:
+                raise ConfigError(f"{file}: {exc}") from exc
+            warnings.append(f"Ignored local profile {file}: {exc}")
+            continue
+        for section, values in data.items():
+            if not isinstance(values, dict):
+                raise ConfigError(f"{section}: expected a table in {file}")
+            target = raw.setdefault(section, {})
+            for key, value in values.items():
+                if key not in target:
+                    target[key] = value
+                    origins[f"{section}.{key}"] = layer
+    return _build(raw, repo_root, config_path), files, origins, warnings
 
 
 SOURCE_RE = re.compile(r'^\s*#\s*source:\s*(?P<file>\S+?):(?P<first>\d+)(?:-(?P<last>\d+))?\s+"(?P<words>.*)"\s*$')
@@ -258,16 +285,17 @@ def _squash(text: str) -> str:
 
 
 def find_profile(repo_root: Path) -> Path | None:
-    """The first existing profile file of the lookup order in the module docstring.
-    A DELIVERY_CONFIG that names no file means defaults, not a fall-through."""
+    """Highest-priority file for callers that only need the primary path."""
+    return next(iter(_profile_files(repo_root).values()), None)
+
+
+def _profile_files(repo_root: Path) -> dict[str, Path]:
     override = os.environ.get("DELIVERY_CONFIG")
     if override:
-        return Path(override) if Path(override).is_file() else None
-    own = repo_root / CONFIG_RELPATH
-    if own.is_file():
-        return own
-    mine = _profiles_dir() / f"{main_repo_name(repo_root)}.toml"
-    return mine if mine.is_file() else None
+        return {"override": Path(override)} if Path(override).is_file() else {}
+    candidates = {"repo": repo_root / CONFIG_RELPATH,
+                  "local": _profiles_dir() / f"{main_repo_name(repo_root)}.toml"}
+    return {layer: file for layer, file in candidates.items() if file.is_file()}
 
 
 def _profiles_dir() -> Path:
@@ -528,13 +556,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("dir", nargs="?", default=".", help="any path inside the repo")
     args = parser.parse_args(argv)
     try:
-        config, source = load_with_source(args.dir, strict=True)
+        config, files, origins, warnings = _resolve(args.dir, strict=True)
     except ConfigError as e:
         print(f"delivery_config: {e}", file=sys.stderr)
         return 1
-    warnings = source_warnings(source, find_repo_root(Path(args.dir))) if source else []
-    out = {"source": str(source) if source else None, "warnings": warnings,
-           "config": dataclasses.asdict(config)}
+    root = find_repo_root(Path(args.dir))
+    for file in files.values():
+        try:
+            warnings.extend(source_warnings(file, root))
+        except (OSError, UnicodeError) as exc:
+            warnings.append(f"{file}: {exc}")
+    paths = {layer: str(file) for layer, file in files.items()}
+    values = dataclasses.asdict(config)
+    for section, fields in values.items():
+        for key in fields:
+            origins.setdefault(f"{section}.{key}", "default")
+    out = {"source": next(iter(paths.values()), None), "files": paths,
+           "origins": origins, "warnings": warnings, "config": values}
     print(json.dumps(out, indent=2))
     return 0
 

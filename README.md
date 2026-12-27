@@ -92,7 +92,7 @@ See [Extending Lynceus](docs/extensions.md) for the developer guide and [Plugins
 
 ## Repo profiles
 
-A repo can tell the tool its base branch, its worktree setup, its checks, how it opens PRs and how it merges. Put `docs/agents/delivery.toml` in the repo, or `profiles/<repo>.toml` in this folder. This repo's own `docs/agents/delivery.toml` is the example; the keys are in `docs/profiles.md`.
+A repo can tell the tool its base branch, its worktree setup, its checks, how it opens PRs and how it merges. Set shared keys in `docs/agents/delivery.toml`. For a third-party checkout, keep your settings in `profiles/<repo>.toml` inside Lynceus. Each explicit repository key wins, then local keys fill gaps, then defaults apply. Open **Rules → Repo profiles** to inspect values and sources. This repo's own `docs/agents/delivery.toml` is the example; the keys are in `docs/profiles.md`.
 
 ## Codex (experimental)
 

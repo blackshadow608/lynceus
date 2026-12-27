@@ -8,6 +8,7 @@ The application uses local CSS and native controls. Load shared tokens and compo
 
 | File | Owns | Takes |
 | --- | --- | --- |
+| `public/repo-profiles.js` | Read-only setting values and sources in Rules | `repoProfiles(profiles, { esc, head, opened })` |
 | `public/board.js` | The Board: `boardRow`, `boardView`, the "New feature" form text (`newFeatureWarnings`, `newFeatureWorktreeLine`, `slugOf`) | `boardRow(f, helpers)`, `boardView(b, ui, helpers)` — `ui` is `{ addingFeature, chip }` read from `current`; `helpers` is the formatting, badge and profile-warning functions, plus `formRepo`/`formTitle` to read the live new-feature form |
 | `public/usage-drawer.js` | Pure HTML for the usage header and the "Provider usage limits" drawer body (meters, provider detail, the dependency report) | `usageHeaderHtml`, `usageWarnHtml`, `usageDrawerBodyHtml`, `healthReportHtml`, each `(data…, { esc, clock })`. `app.js` keeps the state (`usage`, `healthReport`, `healthRunning`), the DOM writes (`showUsage`, `renderUsageDrawer`) and the fetches (`loadUsage`, `checkDependencies`, `refreshUsagePanel`) |
 | `public/plugin-tasks.js` | The task list of a plugin's note | `pluginTasks(data, { esc, plain, more })` |

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config, ROOT, workflow } from './config.mjs';
-import { profileOf, profileLabel, profilesDir } from './profile.mjs';
+import { profileOf, profileLabel, profilesDir, checksOf, treeSettings } from './profile.mjs';
 import { gitRepos, homeShort } from './worktree.mjs';
 
 // The workflow rules are read-only here: `Workflow/` is in NO_WRITE (src/vault.mjs).
@@ -97,12 +97,45 @@ function entryPoints() {
   return out;
 }
 
+// Only Rules needs the full list. With no TOML, reflect the actual worktree
+// and queue fallbacks instead of the loader's inactive profile defaults.
+function profileRow(projects, repo) {
+  const dir = path.join(projects, repo);
+  const profile = profileOf(dir);
+  const row = { repo, ...profileLabel(profile, homeShort), values: [] };
+  if (row.reading) return row;
+  const files = Object.entries(profile.files || {});
+  row.files = Object.fromEntries(files.map(([layer, file]) => [layer, homeShort(file)]));
+  const values = new Map();
+  for (const [section, fields] of Object.entries(profile.config || {})) {
+    for (const [field, value] of Object.entries(fields)) {
+      const key = `${section}.${field}`;
+      const origin = profile.origins?.[key] || (profile.source ? 'loader' : 'default');
+      values.set(key, { key, value, origin });
+    }
+  }
+  if (!profile.source) {
+    const tree = treeSettings({ projects, repo, slug: '{slug}', profile });
+    const check = checksOf(dir, repo, profile);
+    const set = (key, value, origin = 'default') => values.set(key, { key, value, origin });
+    set('git.base', 'Current branch');
+    set('git.branch_prefix', config.branchPrefix, 'settings');
+    set('worktree.parent', '..');
+    set('worktree.name', '{repo}-{slug}');
+    set('worktree.link', []);
+    set('worktree.setup', tree.setup, tree.setup.length ? 'settings' : 'default');
+    set('checks.run', check.run, check.run.length ? 'workflow' : 'default');
+  }
+  row.values = [...values.values()];
+  return row;
+}
+
 // The repo profile of every main checkout under the projects folder (Workflow P21), read through the loader.
 export function profilesList(projects = config.projectsDir) {
   const dir = profilesDir();
   return {
     dir: dir ? homeShort(dir) : null,
-    repos: gitRepos(projects).map((repo) => ({ repo, ...profileLabel(profileOf(path.join(projects, repo)), homeShort) })),
+    repos: gitRepos(projects).map((repo) => profileRow(projects, repo)),
   };
 }
 

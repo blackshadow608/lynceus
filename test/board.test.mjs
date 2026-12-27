@@ -55,3 +55,9 @@ test('slugOf matches the slug rule of src/write.mjs', () => {
   assert.equal(slugOf('  Fix   the Login Bug!! '), 'fix-the-login-bug');
   assert.equal(slugOf('a'.repeat(80)), 'a'.repeat(60));
 });
+
+test('Board renders a feature waiting for the owner', () => {
+  const html = boardRow({ title: 'Review', key: 'app/demo', repo: 'app', needsMe: 2,
+    stages: [{ state: 'current' }], progress: { total: 0 } }, helpers);
+  assert.match(html, /2 items wait for you/);
+});

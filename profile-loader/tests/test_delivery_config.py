@@ -301,7 +301,7 @@ def test_no_toml_parser_is_only_a_problem_when_a_config_exists(tmp_path, monkeyp
         load(make_repo(tmp_path / "configured", '[git]\nbase = "origin/master"\n'))
 
 
-# ---------- profile lookup: repo file, else profiles/<repo>.toml, else defaults ----------
+# ---------- profile lookup: repo keys, then profiles/<repo>.toml, then defaults ----------
 
 def git_repo(path: Path) -> Path:
     subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
@@ -685,3 +685,36 @@ def test_json_without_tomllib_fails_for_a_profiles_folder(tmp_path, profiles, mo
 def test_an_empty_source_quote_is_a_bad_source_comment(tmp_path):
     [warning] = warnings_for(tmp_path, '# source: RULES.md:1 ""', "foo\n")
     assert "the quote is empty" in warning
+
+
+def test_key_inheritance_preserves_explicit_empty_values_and_whole_arrays(tmp_path, profiles):
+    repo = make_repo(tmp_path / "mix", '[git]\nbranch_prefix = ""\n[checks]\nrun = []\n'
+                     '[review]\npr = ""\n[monitor]\ntools = ["server"]\n')
+    (profiles / "mix.toml").write_text('[git]\nbase = "main"\nbranch_prefix = "local"\n'
+                                       '[checks]\nrun = ["old"]\n[review]\npr = "open"\n'
+                                       '[monitor]\ntools = ["local"]\nsuccess = "ready"\n')
+    cfg = load(repo)
+    assert cfg.git.base == "main" and cfg.git.branch_prefix == ""
+    assert cfg.checks.run == () and cfg.review.pr is None
+    assert cfg.monitor.tools == ("server",) and cfg.monitor.success == "ready"
+
+
+@pytest.mark.parametrize("bad", ['[checks', '[checks]\nrun = "bad"', 'wrong = true'])
+def test_bad_local_file_cannot_disable_repo_checks(tmp_path, profiles, bad):
+    repo = make_repo(tmp_path / "mix", '[checks]\nrun = ["required"]\n')
+    (profiles / "mix.toml").write_text(bad)
+    out = json.loads(subprocess.check_output([sys.executable, SCRIPT, "--json", repo]))
+    assert out["config"]["checks"]["run"] == ["required"]
+    assert out["origins"]["checks.run"] == "repo"
+    assert "Ignored local profile" in out["warnings"][0]
+
+
+def test_worktree_inherits_main_checkout_local_keys(tmp_path, profiles):
+    repo = git_repo(tmp_path / "app")
+    tree = tmp_path / "app-feature"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(tree)], check=True)
+    (tree / "docs/agents").mkdir(parents=True)
+    (tree / "docs/agents/delivery.toml").write_text('[git]\nbase = "main"\n')
+    (profiles / "app.toml").write_text('[git]\nbranch_prefix = "local"\n')
+    cfg = load(tree)
+    assert cfg.git.base == "main" and cfg.git.branch_prefix == "local"

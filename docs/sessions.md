@@ -12,6 +12,8 @@ How `claude -p` is used, with the two exceptions that run by themselves. Describ
 
 A session of another provider (an external executor, `docs/executors.md`) runs no `claude -p` call at all: it has no model pick, no feature summary of its own and no usage meter here. `src/live.mjs` routes every state lookup (`liveOf`, `agentOf`, `agentByPrefix`) by the session id's own provider, so only a bare id is looked up in Claude's list.
 
+When both profile files supply settings, the prompt names the repository file and limits the local file to the inherited keys. See [Repo profiles](profiles.md).
+
 ## Read-only Claude Code probes
 
 These named exceptions use CLI protocols that the model prompt queue cannot represent. They must never send a user prompt or start a model turn.

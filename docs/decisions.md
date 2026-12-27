@@ -108,3 +108,5 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-26 Keep signed-out state across unsuccessful probes and accept valid model-only Codex replies without account windows — why: a subsequent timeout cannot reauthorize cached collector or log data.
 - 2026-12-26 Keep extra model quotas informational and isolate malformed adapter timestamps — why: additional display data must not expand the historical credit guard or break other MCP results.
 - 2026-12-26 Check the drawer generation before applying delayed saves and focus the selected usage trigger on dismissal — why: a replaced panel must not close a newer modal or leave navigation inert.
+- 2026-12-27 Resolve each profile key from repository, local Lynceus profile, then defaults and show its source on Rules — why: owners can fill gaps without modifying shared checkouts. Explicit lists replace whole lists, including empty ones. Ignore a malformed secondary file with a warning so repository checks survive.
+- 2026-12-27 Pass the existing plural helper into Board rows with pending owner items — why: rendering the count otherwise leaves the Board stuck on loading.

@@ -1,3 +1,4 @@
+import { repoProfiles } from './repo-profiles.js';
 import { filterList } from './list-filter.js';
 import { createHealthCheck } from './health-check.js';
 import { pluginTasks } from './plugin-tasks.js';
@@ -634,7 +635,7 @@ function profileLine(p) {
   if (p.reading) return `<p class="meta">Profile of ${esc(p.repo)}: reading…</p>`;
   if (p.error) return `<p class="meta"><span class="badge b-needs-me">profile failed</span> ${esc(p.repo)}: ${esc(p.error)}. Defaults are used: <code>worktreeSetup</code> in <code>config.local.json</code>, <code>checks</code> in <code>workflow.json</code>.</p>`;
   if (!p.source) return `<p class="meta">No profile: defaults. ${esc(p.repo)} has no <code>docs/agents/delivery.toml</code> and no <code>${esc(p.repo)}.toml</code> in the profiles folder, so the worktree and the queue's checks use <code>worktreeSetup</code> in <code>config.local.json</code> and <code>checks</code> in <code>workflow.json</code>.</p>`;
-  return `<p class="meta">Repo profile of ${esc(p.repo)}: <code>${esc(p.source)}</code>${p.warnings ? ` <span class="badge b-needs-me">${plural(p.warnings, 'warning')}</span>` : ''}. The worktree and the queue's checks follow it.</p>`;
+  return `<p class="meta">Repo profile of ${esc(p.repo)}: <code>${esc(p.source)}</code>${p.local ? ` + <code>${esc(p.local)}</code>` : ''}${p.warnings ? ` <span class="badge b-needs-me">${plural(p.warnings, 'warning')}</span>` : ''}. See <a href="#/rules">Rules</a> for each setting’s source.</p>`;
 }
 
 function worktreePanel(f) {
@@ -1319,7 +1320,7 @@ function queueView(q) {
     ${ok(s.git, 'git: every item gets a checkpoint', 'no git: one item per run, no undo')}
     ${s.git ? ok(!s.dirty, 'no uncommitted changes', `${plural(s.dirty, 'uncommitted change')}: commit them first`) : ''}
     ${ok(!s.busy.length, 'no other session in this folder', `another session works here: ${s.busy.join(', ')}`)}
-    ${s.check ? `<span class="badge b-done" title="From ${esc(s.checkFrom || '')}: ${esc((s.checks || []).join(' ; '))}">✓ check runs after each item</span>` : `<span class="badge b-blocked" title="No [checks] run in the repo profile, and no checks entry in workflow.json">no check set</span>`}</div>` : '';
+    ${s.check ? `<span class="badge b-done" title="From ${esc(s.checkFrom || '')}: ${esc((s.checks || []).join(' ; '))}">✓ check runs after each item</span>` : `<span class="badge b-blocked" title="No checks configured. See Rules for the source.">no check set</span>`}</div>` : '';
   const cur = run.current;
   let status;
   if (run.status === 'running') {
@@ -1373,15 +1374,6 @@ function queueView(q) {
 // Inside Workflow/, a link [[01 Places]] or [[README]] means the file next to it.
 const ruleLinks = (text) => text.replace(/\[\[(\d\d [^\]|/]+|README)(\|[^\]]+)?\]\]/g, '[[Workflow/$1$2]]');
 
-// Each repo's profile (Workflow P21), read by the workflow loader: the worktree and the queue's checks follow it.
-function profilesSection(p) {
-  if (!p) return '';
-  const row = (r) => `<div class="row"><b>${esc(r.repo)}</b><span class="txt one mono">${esc(r.reading ? 'profile: reading…' : r.error || r.source || 'no profile: defaults')}</span>${r.warnings ? `<span class="meta">${r.warnings} warning${r.warnings > 1 ? 's' : ''}</span>` : ''}<span class="badge ${r.error ? 'b-failed' : r.source ? 'b-done' : 'b-todo'} fixed">${r.reading ? 'reading' : r.error ? 'failed' : r.source ? 'profile' : 'defaults'}</span></div>`;
-  return `<section>${head('Repo profiles', p.repos.length, '<span class="meta">Read-only. A repo\'s own <code>docs/agents/delivery.toml</code>, else <code>&lt;repo&gt;.toml</code> in the profiles folder.</span>')}
-    <p class="meta">"Make worktree", "New feature" and the queue's check after each item follow the profile. No profile: <code>worktreeSetup</code> in <code>config.local.json</code> and <code>checks</code> in <code>workflow.json</code>.${p.dir ? ` Profiles folder: <code>${esc(p.dir)}</code>.` : ''}</p>
-    ${p.repos.length ? `<div class="card">${p.repos.map(row).join('')}</div>` : '<p class="meta">No git repo under the projects folder.</p>'}</section>`;
-}
-
 function rulesView(d) {
   const bad = d.entries.filter((e) => !e.points).length;
   const entry = (e) => `<div class="row"><span class="txt one">${esc(e.name)} <span class="meta mono">${esc(e.file)}</span></span><span class="badge ${e.points ? 'b-done' : 'b-failed'} fixed">${!e.found ? 'not found' : e.points ? 'points to Workflow' : 'no pointer'}</span></div>`;
@@ -1390,7 +1382,7 @@ function rulesView(d) {
     ${d.files.length ? '' : '<p class="empty" id="no-rules">No rules yet: the notes folder has no <code>Workflow/</code> folder. Run <code>npm run setup</code>.</p>'}
     <div class="card">${d.entries.map(entry).join('')}</div>
     ${bad ? `<p class="meta">${bad} place${bad > 1 ? 's' : ''} without a pointer: see <code>Workflow/07 Gaps.md</code>.</p>` : ''}</section>
-  ${profilesSection(d.profiles)}
+  ${repoProfiles(d.profiles, { esc, head, opened })}
   ${d.files.map((f) => `<section>${head(esc(f.name), '')}<div class="card"><article class="md">${md(ruleLinks(f.text).replace(/^# .*\n/, ''))}</article></div></section>`).join('')}`;
 }
 
@@ -1691,7 +1683,7 @@ function parseRoute() {
   if (pathPart === '/plugins') return { nav: 'plugins', url: '/api/plugins', render: pluginListView, live: true };
   if (pathPart === '/manage-plugins') return { nav: 'plugins', url: '/api/plugin-manager', render: pluginManagerView, live: true };
   if (pathPart.startsWith('/plugins/')) { let name = pathPart.slice(9); try { name = decodeURIComponent(name); } catch { /* a bad %-escape: the server says not found */ } return { nav: 'plugins', url: `/api/plugin?name=${enc(name)}`, render: pluginPageView, live: true, pluginPage: name }; }
-  if (pathPart === '/rules') return { nav: 'rules', url: '/api/rules', render: rulesView, live: false };
+  if (pathPart === '/rules') return { nav: 'rules', url: '/api/rules', render: rulesView, live: true };
   if (pathPart === '/board-tasks') return { nav: 'tasks', url: '/api/board-tasks', render: boardTasksView, live: true };
   if (pathPart === '/tasks' || pathPart === '/queue') return { nav: 'queue', url: '/api/tasks', render: tasksView, live: true };
   return { nav: 'board', url: '/api/board', render: boardViewPage, live: true };
