@@ -214,9 +214,19 @@ test('a step that is not offered is refused with the reason of the step list, an
 });
 
 test('do plan: the planning session gets the resume brief of GET /api/brief, in the feature worktree, with the Claude planning recommendation', async () => {
+  // The two requests build separate briefs and may cross a minute boundary.
+  const minute = () => new Date().toLocaleString('sv-SE').slice(0, 16);
+  const start = minute();
   const brief = await page('/api/brief?key=app/tix');
+  const between = minute();
   const { s, text } = await startsLikeTheForm('app/tix', 'plan');
-  assert.equal(s.prompt, brief.prompt.trim());
+  const end = minute();
+  const stamp = /^Built (.+?) from the notes and the session logs\. Home note: /m;
+  const previewTime = brief.prompt.match(stamp)?.[1];
+  const launchTime = s.prompt.match(stamp)?.[1];
+  assert.ok([start, between].includes(previewTime), previewTime);
+  assert.ok([between, end].includes(launchTime), launchTime);
+  assert.equal(s.prompt, brief.prompt.trim().replace(stamp, line => line.replace(previewTime, launchTime)));
   assert.equal(s.model, 'opus');
   assert.match(text, /model opus, effort high/);
 });

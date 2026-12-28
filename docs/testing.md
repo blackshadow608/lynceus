@@ -65,3 +65,5 @@ For release cleanup run `node --test test/install-verified.test.mjs test/mcp-do.
 Run `node --test test/usage-adapters.test.mjs test/usage-drawer.test.mjs test/codex-direct.test.mjs test/provider-usage.test.mjs` for fixture-only account checks. The installation matrix uses disposable executable paths for both, either or neither CLI. The third provider proves rendering and MCP formatting independent of execution. A scratch process marked with NODE_TEST_CONTEXT or STUB_STATE skips implicit PATH probes. Supply explicit stubs.
 
 The provider suite covers both account login errors at the RPC boundary, failed probes after sign-out, expired MCP values, malformed adapter timestamps and multiple Claude model weeks.
+
+The planning test in `test/mcp-do.test.mjs` validates each generated brief timestamp against its own request window and compares the rest of the prompt exactly. The preview and launch may straddle a minute boundary.
