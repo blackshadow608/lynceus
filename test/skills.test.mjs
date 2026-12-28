@@ -101,7 +101,7 @@ test('no: nothing is installed, and the summary names the missing skills and the
   const r = run(['--yes', '--skills', 'no']);
   assert.equal(r.code, 0, r.err);
   assert.equal(fs.existsSync(path.join(r.home, '.claude')), false);
-  assert.match(r.out, /The skills are not installed/);
+  assert.match(r.out, /Skipped the optional third-party Claude skills/);
   assert.ok(r.out.includes(`These skills of the flow are not in ~/.claude/skills: ${names.join(', ')}.`), r.out);
   assert.ok(r.out.includes('npm run setup -- --yes --skills yes'));
   assert.ok(sectionOf(r.out, 'Left to do by hand (the steps above):').includes('5. Skills missing'));
@@ -163,7 +163,7 @@ test('a source that cannot be reached ends setup well with the missing list; exi
     assert.match(r.out, /The skills were not installed: .*Setup goes on\./);
     assert.ok(r.out.includes(`not in ~/.claude/skills: ${names.join(', ')}.`), r.out);
     assert.ok(r.out.includes('npm run setup -- --yes --skills yes'));
-    assert.match(r.out, /Next: npm run doctor, then npm start\n$/);
+    assert.match(r.out, /Next: npm run doctor, then npm run board:start \(background\) or npm start \(foreground\)\n$/);
     assert.equal(fs.existsSync(path.join(r.skills)), false);
     assert.deepEqual(fs.readdirSync(r.tmp), []);
     assert.ok(fs.existsSync(path.join(path.dirname(r.settings), 'vault/Workflow/README.md')), 'the rest of setup was done');

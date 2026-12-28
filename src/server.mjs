@@ -44,7 +44,7 @@ let commit = null;
 try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe', timeout: 2000 }).trim(); } catch { /* source archive */ }
 setBootCommit(commit);
 const routes = {
-  '/api/runtime': () => ({ commit, root: ROOT, vault: config.vault, data: config.dataDir }),
+  '/api/runtime': () => ({ pid: process.pid, commit, root: ROOT, vault: config.vault, data: config.dataDir }),
   '/api/board': () => board(),
   '/api/settings': () => ({ branchPrefix: config.branchPrefix, ticketKey: config.ticketKey, ticketKeyExample: config.ticketKeyExample }),
   // `steps`: what the feature offers now (`src/steps.mjs`); the page draws its step buttons and start form from it.

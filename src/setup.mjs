@@ -259,14 +259,14 @@ const SERVER = 'lynceus';
 const indent = (text) => text.split('\n').map((l) => (l ? `   ${l}` : l)).join('\n');
 
 function byHand({ port, vault, projectsDir }, missing = []) {
-  const url = `http://localhost:${port}/mcp`;
+  const url = `http://127.0.0.1:${port}/mcp`;
   const v = tilde(expand(vault));
   const steps = [
-    ['MCP registration for Claude Code', 'Register the MCP server for Claude Code. Run:', `claude mcp add --transport http -s user ${SERVER} ${url}`],
+    ['MCP registration for Claude Code', 'After board:check succeeds, check claude mcp get lynceus. If missing and authorized, run:', `claude mcp add --transport http -s user ${SERVER} ${url}`],
     ['Codex settings (optional)', 'Codex only (optional, experimental): add to ~/.codex/config.toml:', `[mcp_servers.${SERVER}]\nurl = "${url}"\ntool_timeout_sec = 300`],
     ['Allow rules (optional)', `Optional: let the read tools and the note tools run with no question. Add to "permissions.allow" in ~/.claude/settings.json:`,
       `${ALLOW_TOOLS.map((t) => `"mcp__${SERVER}__${t}"`).join(',\n')}\nThe tools that act (${ACT_TOOLS.join(', ')}) and wait are left out on purpose: each of their calls asks you.`],
-    ['Pointer in ~/.claude/CLAUDE.md', 'Tell Claude Code where the rules are. Add to ~/.claude/CLAUDE.md (and to ~/.codex/AGENTS.md if you use Codex):', [
+    ['Pointer in ~/.claude/CLAUDE.md', 'Optional reference only. Leave global instructions unchanged unless the user specifically asks. Suggested pointer for ~/.claude/CLAUDE.md or ~/.codex/AGENTS.md:', [
       '## Tasks, plans, handoffs',
       `- All workflow rules: ${v}/Workflow/README.md (the index). Read the file it names before you write a task, plan, spec, ticket or handoff.`,
       `- Issue tracker for /to-spec, /to-tickets, /implement and /code-review: local markdown in the vault. No GitHub issues, and no need to run /setup-matt-pocock-skills.`,
@@ -311,16 +311,20 @@ async function main() {
     skipped.push(...got.kept.map((n) => `${dir}/${n}/ (kept, already there)`));
     if (got.error) console.log(`The skills were not installed: ${got.error.replace(/\.?$/, '.')} Setup goes on.`);
     for (const f of got.failed) console.log(`The skill ${f.name} was not installed: ${f.why}.`);
-  } else console.log(`\nThe skills are not installed (${dir}). Setup goes on.`);
+  } else console.log(`\nSkipped the optional third-party Claude skills (${dir}). Setup goes on.`);
   const missing = missingSkills(Object.keys(wanted));
 
+  console.log('\nBuilt-in Lynceus skills are separate. See INSTALL.md before choosing a client.');
+  console.log('Codex: npm run skills:link -- codex    Claude Code: npm run skills:link -- claude');
+  console.log('Background board: npm run board:start then npm run board:check in another terminal.');
+  console.log('Before MCP registration, verify board:check lists your project. Use its exact endpoint and register only with permission.');
   const steps = byHand(answers, missing);
   console.log('\nLeft to do by hand (setup does not run these):\n');
   steps.forEach(([, what, text], i) => console.log(`${i + 1}. ${what}${text ? `\n\n${indent(text)}\n` : '\n'}`));
 
   const list = (items) => (items.length ? items.map((x) => `  ${x}`).join('\n') : '  nothing');
   console.log(`Summary\n\nMade:\n${list(made)}\n\nSkipped:\n${list(skipped)}\n\nLeft to do by hand (the steps above):\n${list(steps.map(([name], i) => `${i + 1}. ${name}`))}\n`);
-  console.log('Next: npm run doctor, then npm start');
+  console.log('Next: npm run doctor, then npm run board:start (background) or npm start (foreground)');
 }
 
 main().catch((e) => {

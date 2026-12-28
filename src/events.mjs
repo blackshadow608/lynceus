@@ -1,5 +1,6 @@
 import { existsSync, watch } from 'node:fs';
 import path from 'node:path';
+import { readdir, lstat } from 'node:fs/promises';
 import { config } from './config.mjs';
 import { sessionFiles } from './session-files.mjs';
 
@@ -69,7 +70,7 @@ function pollSessionLogs() {
   const signature = () => [...sessionFiles()].map((s) => JSON.stringify([s.id, s.file, s.mtime, s.size])).sort().join('\n');
   let previous = signature();
   logPoll = setInterval(() => {
-    if (!pages.size) return;
+    if (!pages.size && !listeners.size) return;
     const current = signature();
     if (previous !== current) notify();
     previous = current;
@@ -98,9 +99,49 @@ const followers = [];
 let quiet = null;
 export const onNotesChanged = (fn) => followers.push(fn);
 // A vault that is not set or not there yet is no error: no watcher starts, and the page says a restart is needed after setup.
-watchDir(config.vault, (n) => {
-  if (!n.endsWith('.md') || n.startsWith('.')) return false;
+function notesChanged() {
   clearTimeout(quiet);
   quiet = setTimeout(() => { for (const fn of followers) { try { fn(); } catch (e) { console.error(e.message); } } }, 2000);
   return true;
-});
+}
+
+let pollingNotes = false;
+function pollNotes() {
+  if (pollingNotes || !existsSync(config.vault)) return;
+  pollingNotes = true;
+  console.warn('Using periodic Markdown checks for automatic note updates.');
+  let previous;
+  let failed = false;
+  async function check() {
+    // Read metadata only. Never follow links out of the notes tree or compare a partial scan.
+    const files = [];
+    async function walk(dir) {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue;
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (entry.isFile() && entry.name.endsWith('.md')) {
+          const info = await lstat(file);
+          files.push(JSON.stringify([file, info.ino, info.size, info.mtimeMs, info.ctimeMs]));
+        }
+      }
+    }
+    try {
+      await walk(config.vault);
+      const current = files.sort().join('\n');
+      if (previous !== undefined && previous !== current) {
+        notesChanged();
+        notify();
+      }
+      previous = current;
+      failed = false;
+    } catch (error) {
+      if (!failed) console.warn('Markdown check incomplete, retrying:', error.code);
+      failed = true;
+    }
+    setTimeout(check, 3000).unref();
+  }
+  void check();
+}
+
+watchDir(config.vault, name => name.endsWith('.md') && !name.startsWith('.') && notesChanged(), pollNotes);

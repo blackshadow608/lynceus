@@ -1,5 +1,7 @@
 # Lynceus
 
+**Installing from a link?** Users and agents should follow [INSTALL.md](INSTALL.md) first. It covers the background board, built-in skills, MCP connection and project setup for Codex and Claude Code.
+
 A local board for agent work. For each feature it shows the stage, the plan, the tickets, what is done and what is left, the decisions and the agent sessions. It writes small edits to your Markdown notes (tick a task, answer a question) and starts Claude Code and Codex sessions individually or in a queue in the feature worktree.
 
 It runs on your machine, reads your notes and your session logs, and has no dependencies beyond Node.
@@ -13,29 +15,29 @@ Press `/` to search features. Open a card to see the next action, pending checks
 ## What you need
 
 - **Node 24** or newer.
-- **Claude Code** (`claude` on the PATH), logged in.
+- **Codex or Claude Code** for agent work. Sign into the client you use. Claude-specific features need Claude Code.
 - **git**.
 - Optional:
   - `gh`, for the pull request steps.
   - Python 3.11 or newer, to read repo profiles (without it the tool uses its defaults and says so).
   - [Obsidian](https://obsidian.md) with the community plugin **Tasks**, to use the task views of the starter notes (`Tasks/Dashboard.md`, `Backlog.md`, `Done.md`). The tool itself needs only the Markdown files.
-  - Codex (experimental, see below).
   - Herdr (a terminal workspace manager), for the "Open in Herdr" button (without it the button says "herdr is not installed.").
 
 ## Install
 
 ```bash
-git clone <this repo> && cd <this repo>
+git clone https://github.com/blackshadow608/lynceus && cd lynceus
 npm run setup     # five questions, then the files it made and the steps left to do by hand
 npm run doctor    # one line per check, each with its fix
-npm start         # http://localhost:4777
+npm run board:start  # use npm start for foreground development
+npm run board:check  # verify the running checkout and projects
 ```
 
 `npm run setup` asks for the notes folder (the "vault"), your projects folder, a branch prefix, an editor command and a port. Enter keeps the value shown. It writes `config.local.json` (ignored by git) and copies the starter notes (`vault-template/`) into the notes folder: it never overwrites a file that exists, and it lists what it skipped. After a yes it also installs the skills the flow calls into `~/.claude/skills` (see "Skills"). It shows, and does not run, the MCP registration, the allow rules and the pointer text for your global Claude instructions. You can run it again to change an answer.
 
 With the board running, click a usage meter and choose **Check dependencies**. You can also run `npm run health` in another terminal. It checks the board, MCP, vault, tools, provider accounts, usage windows, model settings and recent log samples. See [on-demand checks](docs/testing.md#on-demand-dependency-checks).
 
-Without questions: `npm run setup -- --vault ~/notes --projects ~/projects --yes` (flags in `docs/settings.md`).
+For a new board without third-party downloads use `npm run setup -- --vault ~/notes --projects ~/projects --skills no --yes` (flags in `docs/settings.md`).
 
 A setup made before the tool was called Lynceus: the steps to move it are in `docs/moving.md`.
 

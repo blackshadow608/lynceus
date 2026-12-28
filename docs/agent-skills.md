@@ -4,7 +4,7 @@ Start in the Lynceus installation you intend to keep. Your project can stay unto
 
 ## Connect once
 
-1. Follow [Install](../README.md#install) for a new copy. Run `npm run setup` from Lynceus to choose a notes folder, project parent folder, branch prefix, editor and port. The optional third-party Claude skills are separate. If the board already works, reuse it. Otherwise start it with `npm start` and leave it running.
+1. Follow [INSTALL.md](../INSTALL.md) for a new copy. Run `npm run setup` from Lynceus to choose a notes folder, project parent folder, branch prefix, editor and port. The optional third-party Claude skills are separate. If the board already works, reuse it. Otherwise use `npm run board:start` and verify with `npm run board:check` in a separate shell.
 2. Open [the local board](http://localhost:4777) and check that your project appears under **Rules → Repo profiles**. It should be a Git checkout directly under your configured projects folder. Substitute your port throughout if different.
 3. Link the skills for the client you use. Run the MCP registration command only if the client has no Lynceus connection yet. Check an existing connection before changing anything. The local MCP server can edit notes and launch paid sessions, so connect trusted clients only. Keep tool approval prompts enabled.
 
@@ -16,7 +16,7 @@ From the Lynceus folder run
 npm run skills:link -- codex
 codex mcp get lynceus
 # Only if missing
-codex mcp add lynceus --url http://localhost:4777/mcp
+codex mcp add lynceus --url http://127.0.0.1:4777/mcp
 ```
 
 Open a fresh chat in the target project. Type `$lynceus` and ask “What needs my attention? Read only.” For long waits see [MCP configuration](mcp.md) for the timeout.
@@ -29,7 +29,7 @@ From the Lynceus folder run
 npm run skills:link -- claude
 claude mcp get lynceus
 # Only if missing
-claude mcp add --transport http -s user lynceus http://localhost:4777/mcp
+claude mcp add --transport http -s user lynceus http://127.0.0.1:4777/mcp
 ```
 
 Start Claude Code in the target project. Check the connection with `/mcp`, then try `/lynceus What needs my attention? Read only.`

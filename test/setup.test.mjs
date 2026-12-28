@@ -69,10 +69,14 @@ test('a fresh run with flags writes the settings and every template file, and sh
   assert.equal(section(r.out, 'Made:').length, templateFiles.length + 2, 'the settings, the folder and each file');
   assert.deepEqual(section(r.out, 'Skipped:'), []);
 
-  assert.ok(r.out.includes(`claude mcp add --transport http -s user lynceus http://localhost:${port}/mcp`), r.out);
-  assert.ok(r.out.includes(`[mcp_servers.lynceus]\n   url = "http://localhost:${port}/mcp"\n   tool_timeout_sec = 300`), r.out);
+  assert.ok(r.out.includes(`claude mcp add --transport http -s user lynceus http://127.0.0.1:${port}/mcp`), r.out);
+  assert.ok(r.out.includes(`[mcp_servers.lynceus]\n   url = "http://127.0.0.1:${port}/mcp"\n   tool_timeout_sec = 300`), r.out);
   assert.match(r.out, /"mcp__lynceus__evidence"/);
   assert.ok(r.out.split('\n').some((l) => l.includes(`${first.vault}/Workflow/README.md`)), 'the pointer names the rules index');
+  assert.match(r.out, /npm run skills:link -- codex.*npm run skills:link -- claude/);
+  assert.match(r.out, /npm run board:check/);
+  assert.match(r.out, /Leave global instructions unchanged/);
+  assert.ok(r.out.indexOf('npm run board:check') < r.out.indexOf('claude mcp add'));
   assert.match(r.out, /Plans\/<repo>\/<feature>\/spec\.md/);
   assert.match(r.out, /Handoffs\/<repo>\//);
   // The pointer text answers what the skills ask for (the tracker, `.scratch/`):.
@@ -82,7 +86,7 @@ test('a fresh run with flags writes the settings and every template file, and sh
   assert.match(r.out, /no need to run \/setup-matt-pocock-skills/);
   assert.deepEqual(section(r.out, 'Left to do by hand (the steps above):'),
     ['1. MCP registration for Claude Code', '2. Codex settings (optional)', '3. Allow rules (optional)', '4. Pointer in ~/.claude/CLAUDE.md', '5. Skills missing']);
-  assert.match(r.out, /\n\nNext: npm run doctor, then npm start\n$/);
+  assert.match(r.out, /\n\nNext: npm run doctor, then npm run board:start \(background\) or npm start \(foreground\)\n$/);
   assert.deepEqual(snapshot(), before, 'no file under HOME was made or changed');
 });
 

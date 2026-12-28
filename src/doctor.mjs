@@ -155,7 +155,7 @@ export async function doctor(env = process.env) {
       'add the pointer text that npm run setup shows'));
 
   // MCP registration (read-only): the user file of Claude Code, then its settings file
-  const url = `http://localhost:${config.port}/mcp`;
+  const url = `http://127.0.0.1:${config.port}/mcp`;
   let found = null; let unreadable = null;
   for (const file of [path.join(os.homedir(), '.claude.json'), path.join(os.homedir(), '.claude', 'settings.json')]) {
     const text = read(file);
@@ -167,7 +167,7 @@ export async function doctor(env = process.env) {
   }
   if (found) rows.push(row('ok', `MCP server ${SERVER} registered in ${tilde(found.file)}${found.url ? ` (${found.url})` : ''}`));
   else rows.push(row('warning', unreadable ? `MCP registration: ${tilde(unreadable)} is not valid JSON` : `MCP server ${SERVER} is not registered for Claude Code`,
-    `claude mcp add --transport http -s user ${SERVER} ${url}`));
+    `after npm run board:check, if authorized: claude mcp add --transport http -s user ${SERVER} ${url}`));
 
   // Codex
   const codex = config.codexBin;
