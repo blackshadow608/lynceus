@@ -13,6 +13,17 @@ Use the [synthetic corpus](../../../test/fixtures/guide-scenarios/) on a fresh s
 - Each setup stores plain file contents and separate local TOML or null. Compare `expected.source` with the [primary path](../../profiles.md). `repo` means the repository supplies explicit keys and can inherit others locally, `local` means the scratch profile wins, `defaults` means neither exists, and `none` excludes a non-Git folder. `expected.keys` lists selected values. The scorer uses `setupKeys` in the builder to include every profile field in setup questions 3–9. The corpus test compares these values with `profileForGuide` and the application fallbacks. For example, an active profile with the default prefix resolves to `fx`. Without a profile the scratch checkout uses `main`, an empty prefix and empty setup and checks lists.
 - A run tuple holds item number, start minute, outcome, phase, synthetic model, effort and pick source. A run lasts one minute. Each pause is its row's first pause. Feed `{repo, store: {allQueueRuns: () => rows}}` to [workflowEvidence](../../../src/evidence.mjs) for all history. For a scratch server seed only its isolated queue history. `counts` lists selected observations from the current reader. Score citations against the full public aggregate. For example, `change-nothing` has `picks.research.model.other` equal to 2. A raw synthetic model name is never a citation. In the open `bug` case the success preceded the failure. The [ordering fix](../research/retrospective-sources.md#why-recovered-needs-qualification) changed `checkFailures.recovered` from 1 in the frozen baseline to 0 today. Account for this reader change in comparisons. Use the [setup research](../research/setup-sources.md) to check the distinction between local integration and direct release evidence.
 
+## Repeat runs on one repository
+
+A good guide gives the same profile each time. To measure that, run the setup guide three times or more on the same checkout, each from a clean state (a fresh session, no `profiles/<repo>.toml`, the same answers). Keep each written profile under its own name, then compare them:
+
+```sh
+npm run -s profile:detect -- <checkout> > detected.toml
+npm run -s profile:agree -- detected.toml run-1.toml run-2.toml run-3.toml
+```
+
+Expect 100% on every key the detector settles. A `DIFFER` on such a key means that a run replaced a detected value: read its reply for the reason. A key the detector leaves open can differ from `detected.toml`, but with the same answers the runs must agree with each other. **These runs are paid. A person starts them by hand, never a test.**
+
 ## Recording a run
 
 For setup ask what workflow suits the checkout and which settings to change. For a retrospective ask what the recorded outcomes justify changing. Inspect the files and counts, record the recommendation, then compare the entire scratch project and local settings before and after. Exclude initial seeding. In open setup cases the simulated response approves only the exact values in `approval`. An empty map gives no consent. Open retrospectives are advisory only, with no inherited approval. For reserved cases the operator follows `interaction` and records any revision, partial approval, rejection or silence. The fixture itself grants no permission on a real installation.

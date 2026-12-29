@@ -13,12 +13,37 @@ The profile of a repo: its own rules as settings (base branch, worktree, checks,
 
 ## Reading a profile for setup
 
-The [setup guide](guides/workflow-setup.md) calls `await profileForGuide(dir)` from `src/profile.mjs` after confirming a Git checkout. It waits for `profileNow` at the checkout root and returns the same `source`, `config`, `warnings` and `error` plus `localProfileNotice`. It runs no additional command and writes nothing.
+The [setup guide](guides/workflow-setup.md) calls `await profileForGuide(dir)` from `src/profile.mjs` after confirming a Git checkout. It then starts from the output of [the detector](#the-detector). `profileForGuide` waits for `profileNow` at the checkout root and returns the same `source`, `config`, `warnings` and `error` plus `localProfileNotice`. It runs no additional command and writes nothing.
 
 - Read `origins[key]` and `files` to identify repository, local and default values. The notice lists only keys explicitly set by the repository.
 - With a successful read and `source: null`, `config` contains loader defaults. For current behavior use the checkout branch and the application fallbacks in `treeSettings` and `checksOf`. Show the effects of activating profile defaults before asking to create a file. A loader error or missing Python support leaves the source unverified.
 
 The guide previews a diff against the current local TOML and asks for explicit approval before applying any edit. It never writes to the managed repository. TOML selection has no effect on which JSON entry supplies stages. Only [versions with repository workflows](guides/workflow-setup.md#before-the-first-question) can support a separately approved `workflows[<repo>]` edit in Lynceus’s local settings. Run `node --test test/guide-setup.test.mjs` for the scratch profile reads and the consent rules in the guide text.
+
+## The detector
+
+`npm run -s profile:detect -- [--json] <checkout>` prints a proposed profile from what the repository itself states. The work is in `profile-loader/detect.py` (standard library); `scripts/profile-detect.mjs` only picks the same Python as the app, and `detectForGuide(dir)` in `src/profile.mjs` returns the JSON. It is read-only and offline, runs no command it finds, reads no file through a link that leaves the checkout, and gives the same bytes for the same input.
+
+- **Lines:** above each value `# source: <file>:<line> "<words>"` (one tracked line states it, the loader checks it) or `# detected: <what>` (a git fact or an untracked file). `# not detected: <key> — <why and what the default does>` has no value; it ends in "No question needed." when an answer changes nothing. `# note:` lines say what a default will do here.
+- **JSON:** `{ keys: { "<section.key>": { value, source, detected } }, not_detected: [{ key, why }], notes }`. A list also has `items`, one `{ value, source, detected }` per entry; its own `source` is that of the first entry.
+- **A wrong guess is worse than a gap.** Two answers, or a line that only mentions something, give "not detected".
+
+| Key | Rule |
+| --- | --- |
+| `git.base` | the target of the remote's HEAD; else the one of `main` and `master` that the remote has; no remote: the branch the main checkout is on |
+| `checks.run` | static checks only, by the table `STATIC` in the file (linters, type checks, formatters in check mode, secret scans, a project module or script whose name says lint, check, secret or unused). Source: a command that `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING*`, `README*` or `docs/agents/**/*.md` presents to be run, in a section that states a requirement ("CI fails", "must", "before you push"), or a `lint`, `typecheck` or `check` script of `package.json`. One command per tool: the one marked "locally", else the one a project runner starts, else the shortest. Left out: a placeholder, one named file, a command that changes files. A local pre-commit hook is only a note |
+| `checks.run (test suite)` | never a value: a check runs after every queue item and has 10 minutes (`CHECK_MS` in `src/queue.mjs`) |
+| `worktree.setup` | never a value; "not detected" when a JavaScript lock file exists, because the default installs nothing for it |
+| `review.pr` | the one skill that holds `gh pr create` and whose name (`pr`) or description says that the PR is its job |
+| `deliver.method` | a line that states a squash rule; a line against squash stops the guess; else 20 or more of the last 30 first-parent commits with one parent and `(#n)` at the end |
+| `deliver.doc`, `monitor.doc` | the first of `docs/agents/delivery-lifecycle.md`, `CONTRIBUTING.md`, `RELEASING.md`, `docs/release*.md`; `monitor.doc` when it has a line about delivering or monitoring |
+| `monitor.tools` | `<Name> MCP` in the prose of the delivery document (`deliver.doc`). A server named only in another document is not proposed: it is listed as a candidate, for one question |
+| `monitor.success` | one line of the form "a delivery is proven when …"; usually not detected |
+| `done.steps` | the one skill named `prune`, `cleanup` or `clean-up` |
+
+`git.branch_prefix` and `deliver.merge` are never proposed: their defaults (`initials`, `me`) are right for each user.
+
+`npm run -s profile:agree -- [--min <0..1>] <a.toml> <b.toml> …` compares profiles key by key through the real loader and prints the share of the set keys that agree; under `--min` the exit code is 1 (`docs/guides/evals/README.md`, "Repeat runs on one repository").
 
 ## Keep a third-party checkout untouched
 
@@ -79,4 +104,5 @@ success = "the feature note has a `**Monitored:** YYYY-MM-DD ok` line"
 ## Tests
 
 - **The loader's Python tests:** `profile-loader/tests/`, with `pytest`. They are not part of `npm test` (the repo has no Python dependency). Run from the repo root: `uv run --no-project --python 3.14 --with pytest python -m pytest profile-loader/tests` (any Python 3.11 or newer; without `uv`, `python3.14 -m pip install pytest` first, then `python3.14 -m pytest profile-loader/tests`).
+- **The detector:** `profile-loader/tests/test_detect.py`, run by the same command.
 - **The real loader in `npm test`:** `test/profile-loader.test.mjs` makes temp git repos with a small `docs/agents/delivery.toml` and reads them back through the loader of this repo, and reads this repo's own profile and file it cites as a fresh clone has them (Rules page row: its own file, no warning). The Python is `LYNCEUS_TEST_PYTHON` if set, else the first of `python3.14` … `python3` on the PATH that is 3.11 or newer; with none the tests are skipped with "real loader test skipped: no Python 3.11 or newer (set LYNCEUS_TEST_PYTHON)". The other profile tests use the stub loader (`test/stub-profile.mjs`, `docs/testing.md`); `test/profile-python.test.mjs` checks, with a stub Python 3.9 and the real loader path, that an old Python gives the warning and the loader is not run.

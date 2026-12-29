@@ -1,0 +1,338 @@
+"""The profile detector on synthetic repositories: what it proposes, what it leaves open, and that the loader accepts it."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from delivery_config import load, source_warnings  # noqa: E402
+from detect import DetectError, classify, detect, main, to_json, to_toml  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def plain_git(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def make_repo(path: Path, files: dict[str, str], branch: str = "main", remote: str | None = "main") -> Path:
+    """`remote`: the one branch the remote has, seeded as a tracking ref; None = no remote."""
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", branch)
+    for name, text in files.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(text)
+    git(path, "add", "-A", "-f")
+    git(path, "commit", "-q", "--allow-empty", "-m", "first")
+    if remote:
+        git(path, "remote", "add", "origin", "https://example.invalid/shop.git")
+        git(path, "update-ref", f"refs/remotes/origin/{remote}", "HEAD")
+    return path
+
+
+def values(repo: Path) -> dict:
+    return {k: v["value"] for k, v in detect(repo).keys.items()}
+
+
+def missing(repo: Path) -> dict:
+    return {m["key"]: m["why"] for m in detect(repo).missing}
+
+
+def assert_loads_clean(repo: Path, tmp_path: Path, monkeypatch) -> None:
+    """Every proposed value survives the real loader, and every citation holds."""
+    profile = tmp_path / "proposal.toml"
+    proposal = detect(repo)
+    profile.write_text(to_toml(proposal))
+    monkeypatch.setenv("DELIVERY_CONFIG", str(profile))
+    config = load(repo)
+    for key, entry in proposal.keys.items():
+        section, name = key.split(".")
+        got = getattr(getattr(config, section), name)
+        assert (list(got) if isinstance(got, tuple) else got) == entry["value"], key
+    assert source_warnings(profile, repo) == []
+
+
+PYTHON_RULES = """# Shop
+
+## Static checks
+
+Each of these must pass before a merge.
+
+| Linter | Command |
+| --- | --- |
+| ruff | `uv run ruff check` |
+| secrets | `git ls-files > /tmp/list.txt && uv run -m tools.secret_scan /tmp/list.txt` |
+| unused | `uv run -m tools.unused` (locally: `uv run -m tools.unused python`; the full form is slow) |
+| one file | `uv run mypy <file>` |
+
+Never run `uv run flake8 .` here.
+
+## Tests
+
+Every change must pass the tests:
+
+```sh
+$ uv run pytest ./tests   # all of them
+uv run ruff format .
+```
+"""
+
+
+def test_python_repo_static_checks_in_the_suite_out(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {"AGENTS.md": PYTHON_RULES, "uv.lock": ""})
+    assert values(repo)["checks.run"] == [
+        "uv run ruff check",
+        "git ls-files > /tmp/list.txt && uv run -m tools.secret_scan /tmp/list.txt",
+        "uv run -m tools.unused python",
+    ]
+    why = missing(repo)["checks.run (test suite)"]
+    assert why.startswith("uv run pytest ./tests found at AGENTS.md:21; add it only after timing it")
+    assert "10 minutes" in why
+    assert any("uv sync --all-extras" in n for n in detect(repo).notes)
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_a_mentioned_tool_or_an_unrequired_command_is_no_check(tmp_path):
+    repo = make_repo(tmp_path / "shop", {"README.md": "# Shop\n\nCI fails on formatting, `ruff check`, and more.\n\n## Lint\n\nYou can try it:\n\n```\nuv run ruff check .\n```\n"})
+    assert "checks.run" not in values(repo)
+    assert "checks.run" in missing(repo)
+
+
+def test_several_commands_in_one_sentence(tmp_path):
+    repo = make_repo(tmp_path / "shop", {"CLAUDE.md": "Before a commit: `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`.\n"})
+    assert values(repo)["checks.run"] == ["uv run ruff check .", "uv run ruff format --check .", "uv run ty check"]
+
+
+def test_js_repo_scripts(tmp_path, monkeypatch):
+    package = json.dumps({"name": "shop", "scripts": {
+        "lint": "eslint .", "typecheck": "tsc --noEmit", "check": "npm run lint && npm test", "test": "vitest run",
+        "format": "prettier --write ."}}, indent=2)
+    repo = make_repo(tmp_path / "shop", {"package.json": package, "package-lock.json": "{}"})
+    proposal = detect(repo)
+    assert proposal.keys["checks.run"]["value"] == ["npm run lint", "npm run typecheck"]
+    assert proposal.keys["checks.run"]["source"] == {"file": "package.json", "line": 4, "words": '"lint": "eslint .",'}
+    assert missing(repo)["checks.run (test suite)"].startswith("npm test found at package.json:7")
+    assert "worktree.setup" in missing(repo)
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_a_script_that_changes_files_is_no_check(tmp_path):
+    repo = make_repo(tmp_path / "shop", {"package.json": '{\n "scripts": {\n  "lint": "eslint . --fix",\n  "test": "echo \\"Error: no test specified\\" && exit 1"\n }\n}\n'})
+    assert "checks.run" not in values(repo)
+    assert "checks.run (test suite)" not in missing(repo)
+
+
+@pytest.mark.parametrize(("command", "kind"), [
+    ("ruff check .", "static"), ("ruff check --fix .", None), ("ruff format .", None), ("black --check src", "static"),
+    ("black .", None), ("npx eslint .", "static"), ("node --check src/a.js", None), ("node --test", "suite"),
+    ("python -m pytest -q", "suite"), ("go vet ./...", "static"), ("go test ./pkg", "suite"), ("cargo clippy", "static"),
+    ("make lint", "static"), ("make test", "suite"), ("make check", "suite"), ("ruff check . && pytest", "suite"),
+    ("rm -rf build", None), ("ruff check . && rm -rf x", None), ("mypy {file}", None), ("eslint path/to/file", None),
+    ("scripts/lint.sh", "static"), ("scripts/deploy.sh", None), ("detect-secrets scan --baseline b", None),
+    ("docker compose up", None), ("npm run lint", None), ("ruff check 'x", None),
+])
+def test_classification_table(command, kind):
+    got = classify(command)
+    assert (got and got["kind"]) == kind
+
+
+# ---------- git ----------
+
+def test_base_of_a_master_only_remote(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {}, branch="master", remote="master")
+    assert values(repo)["git.base"] == "origin/master"
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_base_follows_the_remote_head(tmp_path):
+    repo = make_repo(tmp_path / "shop", {}, remote="develop")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    assert values(repo)["git.base"] == "origin/develop"
+
+
+def test_main_and_master_with_no_remote_head_is_a_question(tmp_path):
+    repo = make_repo(tmp_path / "shop", {})
+    git(repo, "update-ref", "refs/remotes/origin/master", "HEAD")
+    assert "git.base" not in values(repo)
+    assert "git.base" in missing(repo)
+
+
+def test_no_remote_uses_the_main_checkout_branch_also_from_a_worktree(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {}, branch="trunk", remote=None)
+    git(repo, "worktree", "add", "-q", "-b", "feature", str(tmp_path / "shop-feature"))
+    for checkout in (repo, tmp_path / "shop-feature"):
+        assert values(checkout)["git.base"] == "trunk"
+    assert "No question needed" in missing(repo)["review.pr"]
+    assert '"local"' in missing(repo)["deliver.method"]
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+# ---------- skills ----------
+
+PR_SKILL = "---\nname: open-pr\ndescription: Open a pull request.\n---\n\nRun `gh pr create --base main`.\n"
+
+
+def test_a_tracked_skill_that_is_not_linked_gets_a_note(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {"docs/agents/skills/open-pr/SKILL.md": PR_SKILL,
+                                         "docs/agents/skills/prune/SKILL.md": "---\nname: prune\n---\n"})
+    assert values(repo)["review.pr"] == "/open-pr"
+    assert values(repo)["done.steps"] == ["/prune"]
+    notes = "\n".join(detect(repo).notes)
+    assert "not linked at .claude/skills/open-pr" in notes and "not linked at .claude/skills/prune" in notes
+    (repo / ".claude/skills").mkdir(parents=True)
+    for name in ("open-pr", "prune"):
+        (repo / ".claude/skills" / name).symlink_to(repo / "docs/agents/skills" / name)
+    assert "not linked" not in "\n".join(detect(repo).notes)
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_a_skill_with_another_job_or_two_pr_skills_is_a_question(tmp_path):
+    other = "---\nname: refresh\ndescription: Refresh the catalog and land it as a PR.\n---\n`gh pr create`\n"
+    repo = make_repo(tmp_path / "one", {".claude/skills/refresh/SKILL.md": other})
+    assert "review.pr" not in values(repo)
+    assert "/refresh" in missing(repo)["review.pr"]
+    repo = make_repo(tmp_path / "two", {".claude/skills/open-pr/SKILL.md": PR_SKILL, ".claude/skills/draft-pr/SKILL.md": PR_SKILL})
+    assert "/draft-pr, /open-pr" in missing(repo)["review.pr"]
+    repo = make_repo(tmp_path / "never", {".claude/skills/open-pr/SKILL.md": "Never run `gh pr create`.\n"})
+    assert "no skill" in missing(repo)["review.pr"]
+
+
+def test_an_untracked_skill_is_detected_not_cited(tmp_path):
+    repo = make_repo(tmp_path / "shop", {})
+    (repo / ".claude/skills/open-pr").mkdir(parents=True)
+    (repo / ".claude/skills/open-pr/SKILL.md").write_text(PR_SKILL)
+    entry = detect(repo).keys["review.pr"]
+    assert entry["value"] == "/open-pr" and entry["source"] is None and "does not track" in entry["detected"]
+
+
+# ---------- deliver and monitor ----------
+
+def commits(repo: Path, subjects: list[str]) -> None:
+    for s in subjects:
+        git(repo, "commit", "-q", "--allow-empty", "-m", s)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def test_squash_from_a_document(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {"CONTRIBUTING.md": "# Contributing\n\nSquash merges hide a branch from git.\n\n"
+                                         "`main` accepts squash merges only.\n\nWe deliver from main and monitor the first run.\n"})
+    proposal = detect(repo)
+    assert proposal.keys["deliver.method"] == {
+        "value": "squash", "detected": None,
+        "source": {"file": "CONTRIBUTING.md", "line": 5, "words": "`main` accepts squash merges only."}}
+    assert proposal.keys["deliver.doc"]["value"] == "CONTRIBUTING.md"
+    assert proposal.keys["monitor.doc"]["source"]["line"] == 7
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_squash_from_history_needs_twenty_of_thirty(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {})
+    commits(repo, [f"Change {n} (#{n})" for n in range(19)] + ["direct"] * 5)
+    assert "19 of the last 25" in missing(repo)["deliver.method"]
+    commits(repo, ["One more (#99)"])
+    assert values(repo)["deliver.method"] == "squash"
+    assert "20 of the last 26" in detect(repo).keys["deliver.method"]["detected"]
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("text", ["Never squash a merge.", "We squash every merge.\nDo not squash a merge of a release branch."])
+def test_a_rule_against_squash_beats_the_history(tmp_path, text):
+    repo = make_repo(tmp_path / "shop", {"CONTRIBUTING.md": text + "\n"})
+    commits(repo, [f"Change {n} (#{n})" for n in range(30)])
+    assert "deliver.method" in missing(repo)
+
+
+def test_monitor_tools_and_success(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {
+        "AGENTS.md": "The Metrics MCP and the `runs` MCP answer it. The MCP is read-only. Our MCP servers are fast.\n\n"
+                     "```\nx mcp attach # Attach MCP to it\n```\n",
+        "docs/agents/ship.md": "A change is delivered when the first nightly run is green. Then close it.\n"})
+    assert "monitor.tools" not in values(repo)
+    why = missing(repo)["monitor.tools"]
+    assert "Metrics MCP (AGENTS.md:1), runs MCP (AGENTS.md:1)" in why and "No question needed" not in why
+    assert values(repo)["monitor.success"] == "change is delivered when the first nightly run is green"
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_monitor_tools_come_from_the_delivery_document_only(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {
+        "AGENTS.md": "Tickets go through the Tracker MCP.\n",
+        "CONTRIBUTING.md": "We deliver from main. After the deploy, read the first run with the Runs MCP.\n"})
+    assert values(repo)["monitor.tools"] == ["Runs MCP"]
+    assert "monitor.tools" not in missing(repo)
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+# ---------- the whole output ----------
+
+def test_nothing_detectable_is_valid_toml_with_no_value(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {"a.txt": "x"}, remote=None)
+    git(repo, "checkout", "-q", "--detach")
+    text = to_toml(detect(repo))
+    assert values(repo) == {}
+    assert [line for line in text.splitlines() if line and not line.startswith(("#", "["))] == []
+    for key in ("git.base", "checks.run", "review.pr", "deliver.method", "monitor.success", "done.steps"):
+        assert f"# not detected: {key} — " in text
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_same_input_same_bytes_and_no_write(tmp_path):
+    repo = make_repo(tmp_path / "shop", {"AGENTS.md": PYTHON_RULES, "docs/agents/skills/open-pr/SKILL.md": PR_SKILL})
+    before = sorted((str(p), p.stat().st_mtime_ns) for p in repo.rglob("*"))
+    assert to_toml(detect(repo)) == to_toml(detect(repo / "docs"))
+    assert to_json(detect(repo)) == to_json(detect(repo))
+    assert sorted((str(p), p.stat().st_mtime_ns) for p in repo.rglob("*")) == before
+
+
+def test_a_link_out_of_the_checkout_is_not_read_and_a_git_hook_does_not_run(tmp_path):
+    (tmp_path / "private.md").write_text("You must run `ruff check .` before a commit.\n")
+    repo = make_repo(tmp_path / "shop", {"README.md": "x\n"})
+    (repo / "AGENTS.md").symlink_to(tmp_path / "private.md")
+    git(repo, "add", "-A")
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {tmp_path}/ran\n")
+    hook.chmod(0o755)
+    git(repo, "config", "core.fsmonitor", str(hook))
+    (tmp_path / "ran").unlink(missing_ok=True)
+    assert "checks.run" not in values(repo)
+    assert not (tmp_path / "ran").exists()
+
+
+def test_quotes_control_characters_and_long_lines_stay_checkable(tmp_path, monkeypatch):
+    long = "You must run `ruff check \"a b\"` before a commit " + "and read on " * 60
+    repo = make_repo(tmp_path / "shop", {"AGENTS.md": f"{long}\n", "CLAUDE.md": "You must run `mypy \x07 .` before a commit.\n"})
+    assert values(repo)["checks.run"] == ['ruff check "a b"']
+    assert len(detect(repo).keys["checks.run"]["source"]["words"]) <= 160
+    assert_loads_clean(repo, tmp_path, monkeypatch)
+
+
+def test_cli(tmp_path, capsys):
+    repo = make_repo(tmp_path / "shop", {})
+    assert main(["--json", str(repo)]) == 0
+    assert set(json.loads(capsys.readouterr().out)) == {"keys", "not_detected", "notes"}
+    with pytest.raises(DetectError):
+        detect(tmp_path)
+    assert main([str(tmp_path)]) == 1
+    assert "no git working tree" in capsys.readouterr().err
+
+
+def test_a_decided_comment_is_accepted_by_the_loader(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "shop", {})
+    profile = tmp_path / "p.toml"
+    profile.write_text('[review]\n# decided: 2026-12-29 by the user in setup\npr = "/open-pr"\n')
+    monkeypatch.setenv("DELIVERY_CONFIG", str(profile))
+    assert load(repo).review.pr == "/open-pr"
+    assert source_warnings(profile, repo) == []

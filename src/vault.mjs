@@ -4,7 +4,7 @@ import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
 import { config, workflow, today as todayNow } from './config.mjs';
 import { worktreesOf } from './links.mjs';
-import { branchName } from './profile.mjs';
+import { featureBranch, profileOf } from './profile.mjs';
 import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, verifiedRelease, prFacts, prApproved, prMerged } from './stagegit.mjs';
 import { TASK, fenced, subLines, wordsOf, ownerOf, weekOf, priorityOf, dateOf, leadingKey, isTicketKey } from './markers.mjs';
 
@@ -227,13 +227,13 @@ const kvAll = (f, key) => f.kv.filter((k) => k.key.toLowerCase() === key).map((k
 
 // What the git and PR rules read, built once per feature and only when a rule asks.
 // `trees`: one entry per `## Worktrees` line (repo, main checkout, branch, remote). With no such line the feature's own
-// repo is the one tree (branch `<branchPrefix>-<slug>`): an old feature planted in the main checkout, or one whose worktree was
+// repo is the one tree (branch: `featureBranch` in src/profile.mjs, as "Make worktree" names it): an old feature planted in the main checkout, or one whose worktree was
 // removed, still needs its PR and its merge. A repo with no git folder has no tree; a feature already monitored ok or
 // closed was delivered, so a removed worktree line does not send it back. `prs`: the `**PR:**` lines.
 function deliveryOf(f, { delivered = false } = {}) {
   const one = (repo, branch) => {
     const main = mainOf(repo);
-    return { repo, main, branch: branch || (f.slug ? branchName(config.branchPrefix, f.slug) : null), remote: hasRemote(main) };
+    return { repo, main, branch: branch || (f.slug ? featureBranch(profileOf(main), f.slug) : null), remote: hasRemote(main) };
   };
   const trees = f.worktrees.length
     ? f.worktrees.map((w) => one(w.repo, w.branch))
