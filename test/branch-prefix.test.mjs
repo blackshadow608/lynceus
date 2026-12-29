@@ -15,7 +15,7 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-bran
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
 const servers = [];
 
-async function start(name, local) {
+async function start(name, local, profile) {
   const dir = path.join(root, name);
   const vault = path.join(dir, 'vault');
   const projects = path.join(dir, 'projects');
@@ -28,6 +28,7 @@ async function start(name, local) {
   fs.mkdirSync(path.join(vault, 'Plans/app/qp/issues'), { recursive: true });
   fs.writeFileSync(path.join(vault, 'Plans/app/qp.md'), '# Qp\n\n**Kind:** feature\n**Stage:** Build\n**Approach:** do it\n\n## Decisions\n\n## Tasks\n');
   fs.writeFileSync(path.join(vault, 'Plans/app/qp/issues/01-first.md'), '# 01 — First\n\n**Status:** ready-for-agent\n**Model:** haiku\n**Effort:** low\n\n## What to build\n\nThing.\n');
+  if (profile) fs.writeFileSync(path.join(dir, 'profiles/app.json'), JSON.stringify({ config: profile, warnings: [] }));
   const file = path.join(dir, 'local.json');
   fs.writeFileSync(file, JSON.stringify(local));
   const port = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -97,4 +98,11 @@ test('branchPrefix empty: the branch is the slug, and the queue branch is queue-
   assert.equal(feature, 'fresh-start');
   assert.match(queue, /^queue-\d{12}$/);
   assert.equal((await s.get('/api/settings')).branchPrefix, '');
+});
+
+test('a profile prefix wins over an empty setting, for the feature branch and the queue branch', async () => {
+  const s = await start('profile', {}, { git: { base: 'main', branch_prefix: 'zz' }, checks: { run: [] }, worktree: { link: [], setup: [] } });
+  const { feature, queue } = await names(s);
+  assert.equal(feature, 'zz-fresh-start');
+  assert.match(queue, /^zz-queue-\d{12}$/);
 });

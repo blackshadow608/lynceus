@@ -12,7 +12,7 @@ import { readRuns, writeRuns, begin, blank, isActive, holderOf, runOrder } from 
 import { addQueueRun, queueRunEvent, backfillQueueRuns, ingest } from './store.mjs';
 import { onlyLynceusCalls } from './live.mjs';
 import { sessionIdentity } from './session-id.mjs';
-import { checksOf, profileNow, profileSource, branchName } from './profile.mjs';
+import { checksOf, profileNow, profileSource, featureBranch } from './profile.mjs';
 import { limitSpent } from './usage.mjs';
 
 // Runs work items one after another, each in a fresh background session in its repo folder.
@@ -295,7 +295,9 @@ async function startNext(s) {
   if (repo.git && !workBranch) return stop(s, 'paused', `Not started: ${item.dir} is on no branch. Check out a work branch first.`);
   if (s.status !== 'running') return;
   if (DEFAULT_BRANCHES.includes(workBranch)) {
-    const name = branchName(config.branchPrefix, `queue-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`);
+    const profile = await profileNow(item.dir);
+    if (s.status !== 'running') return;
+    const name = featureBranch(profile, `queue-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`);
     const made = await run('git', ['checkout', '-b', name], item.dir);
     if (!made.ok) return stop(s, 'paused', `Could not make a work branch in ${item.dir}: ${made.err.slice(0, 200)}`);
     workBranch = name;

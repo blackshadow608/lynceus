@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
 import { guideLaunch } from './rules.mjs';
 import { tasksOf, scanVault, scanQueue, scanTaskLines, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
-import { profileOf, profileNow, profileLabel, profileReference, branchName } from './profile.mjs';
+import { profileOf, profileNow, profileLabel, profileReference, featureBranch } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
 import { runMap, markOf, noteItemDone } from './runmap.mjs';
@@ -1023,7 +1023,7 @@ function cleanupOf(f) {
     : trees.length ? 'remove the worktree first' : 'no folder for this repo under the projects folder';
   const prompt = open ? fillTpl(workflow().prompts?.cleanup, {
     title: f.title, path: `${config.vault}/${f.home}`, dir, vault: config.vault,
-    branch: branchName(config.branchPrefix, f.slug),
+    branch: featureBranch(prof, f.slug),
     tickets: vaultOpen.length ? vaultOpen.map((t) => `\`${config.vault}/${t.rel}\``).join(', ') : 'none',
     keys: keys.join(', ') || 'none',
     steps: steps.length ? steps.map((x, i) => `${i + 1}. \`${x}\``).join('\n') : 'none in the profile',

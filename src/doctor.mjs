@@ -139,7 +139,7 @@ export async function doctor(env = process.env) {
     const names = Object.keys(readSkills(env).skills);
     const missing = missingSkills(names);
     rows.push(missing.length
-      ? row('warning', `skills not in ${tilde(skillsDir())}: ${missing.join(', ')}`, 'run npm run setup -- --yes --skills yes')
+      ? row('warning', `skills not in ${tilde(skillsDir())}: ${missing.join(', ')}. A board step that calls one still runs, without the skill's procedure`, 'optional download: npm run setup -- --yes --skills yes')
       : row('ok', `${names.length} skills of the flow in ${tilde(skillsDir())}`));
   } catch (e) {
     rows.push(row('warning', `skills.json cannot be read: ${e.message}`, 'restore skills.json from the repo'));

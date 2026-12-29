@@ -65,7 +65,7 @@ test('setup guide collects answers, previews the actual local diff, asks, then a
   const cleanup = guide.indexOf('## 9. Cleanup steps');
   assert.ok(cleanup >= 0);
   const [collect, preview, consent, apply, verify] = guide.slice(cleanup).split(/^\d+\. \*\*/m).slice(1);
-  assert.match(collect, /^Collect the answers.*all nine questions/);
+  assert.match(collect, /^Collect the answers.*all nine topics/);
   assert.doesNotMatch(collect, /finish with advice only/);
   assert.match(preview, /^Show the exact final diff.*profiles\/<repo>\.toml.*current bytes.*effective configuration and the source of each key/);
   assert.match(consent, /^Ask for approval in words.*Wait\. Silence is not approval/);
@@ -75,4 +75,29 @@ test('setup guide collects answers, previews the actual local diff, asks, then a
   assert.match(apply, /^Apply only the approved edits.*after the user approves in words/);
   assert.match(apply, /If anything changed, write nothing.*fresh approval/);
   assert.match(verify, /^Verify and report.*unapproved key.*byte-for-byte.*every other repository’s profile.*untouched/);
+});
+
+test('setup guide starts from the detector and asks only about what it left open', () => {
+  const at = (text) => { const i = guide.indexOf(text); assert.ok(i >= 0, text); return i; };
+  assert.ok(at('npm run -s profile:detect -- <checkout root>') < at('## Settled by the repository'));
+  assert.ok(at('## Settled by the repository') < at('## 1. Planning'));
+  assert.match(guide, /Never replace a detector value.*both values and why/);
+  assert.match(guide, /one table.*key, value, source.*effect on the next task\. Ask no question for these rows/);
+  assert.match(guide, /Ask only about a `# not detected:` key.*topics 1 and 2/);
+  const { scripts } = JSON.parse(read('../package.json'));
+  assert.ok(scripts['profile:detect'] && scripts['profile:agree']);
+});
+
+test('setup guide decides checks.run by a rule and checks that a skill resolves before proposing it', () => {
+  const checks = guide.slice(guide.indexOf('## 5. Checks'), guide.indexOf('## 6. Review'));
+  assert.match(checks, /static checks the repository documents.*test suite goes in only when its runtime is known.*10 minutes.*CI or the PR step, and your reply says so/);
+  assert.match(guide, /Before you propose `review\.pr` or `done\.steps`.*resolves in this checkout.*exact fix.*separate step with its own approval.*which step will fail/);
+});
+
+test('setup guide writes the source of each value and runs the checks only after a separate yes', () => {
+  assert.match(guide, /Above each value write where it comes from: the detector’s `# source:` line unchanged.*`# detected:`.*`# decided: <YYYY-MM-DD> by the user in setup`/);
+  assert.match(guide, /Never run a command found in the repository.*only exception is the timing run after approval, with its own consent/);
+  const timing = guide.split('6. **Offer to time the checks**')[1];
+  assert.match(timing, /new question.*each command, the folder and the side effects.*only after an explicit yes.*Never edit the profile from the result.*goes back to the user as a question/);
+  assert.ok(guide.indexOf('5. **Verify and report.**') < guide.indexOf('6. **Offer to time the checks**'));
 });

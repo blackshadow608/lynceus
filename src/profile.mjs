@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { config, workflow } from './config.mjs';
+import { config, workflow, ROOT } from './config.mjs';
 
 const OWN = path.join('docs', 'agents', 'delivery.toml');
 const TIMEOUT = 15_000;
@@ -47,7 +47,7 @@ function pythonVersion(file) {
 const pythonTooOld = async (file) => { const v = await pythonVersion(file); return !!v && isOld(v); };
 const PICK_TTL = 60_000;
 let picked = null; // { at, file }: the Python picked from the PATH, looked at again after PICK_TTL
-async function pythonFile() {
+export async function pythonFile() {
   if (config.profile.python) return config.profile.python;
   if (!picked || Date.now() - picked.at > PICK_TTL) {
     let file = 'python3';
@@ -172,6 +172,21 @@ export async function profileForGuide(dir) {
   };
 }
 
+// What the repository itself states about its profile (`profile-loader/detect.py`, docs/profiles.md "The detector"):
+// read-only, no cache. `{ ok, text }`, `text` = the proposed TOML, or JSON with `json`, or the reason it failed.
+export async function detectText(dir, { json = false } = {}) {
+  const file = await pythonFile();
+  if (await pythonTooOld(file)) return { ok: false, text: `the profile detector ${PYTHON_OLD}` };
+  const args = ['-B', path.join(ROOT, 'profile-loader', 'detect.py'), ...(json ? ['--json'] : []), path.resolve(dir)];
+  return new Promise((resolve) => execFile(file, args, { timeout: TIMEOUT * 4, encoding: 'utf8', maxBuffer: 8e6 },
+    (e, out, err) => resolve(e ? { ok: false, text: String(err).trim() || (e.code === 'ENOENT' ? `${file} not found` : e.message) } : { ok: true, text: out })));
+}
+// The same as an object for the setup guide: `{ keys, not_detected, notes, error }`.
+export async function detectForGuide(dir) {
+  const r = await detectText(dir, { json: true });
+  return r.ok ? { ...JSON.parse(r.text), error: null } : { keys: {}, not_detected: [], notes: [], error: r.text };
+}
+
 // Fill the cache in the background at start, so the first page load has the answers.
 export async function warmProfiles(dirs) {
   await Promise.all(dirs.filter((dir) => !cache.has(dir)).map((dir) => read(dir)));
@@ -212,6 +227,10 @@ export const profileLabel = (p, short = (x) => x) => ({
 // prefix. A prefix that already ends with a dash gets no second one.
 export const branchName = (prefix, slug) => (prefix ? `${String(prefix).replace(/-+$/, '')}-${slug}` : slug);
 
+// The branch of a feature, the one rule for every place that names it: `git.branch_prefix` of a profile that applies,
+// else the `branchPrefix` setting. While the loader has not answered yet (`profileOf`), the setting holds.
+export const featureBranch = (profile, slug) => branchName(used(profile) ? profile.config.git?.branch_prefix ?? config.branchPrefix : config.branchPrefix, slug);
+
 // How the worktree of `repo` for `slug` is made. With a profile: `git.base`, `git.branch_prefix`,
 // `worktree.parent` + `worktree.name`, `worktree.link` and `worktree.setup` (null = the workflow
 // helper's defaults, filled in by `makeTree`). Without one: the old way, the branch the main checkout
@@ -219,7 +238,7 @@ export const branchName = (prefix, slug) => (prefix ? `${String(prefix).replace(
 export function treeSettings({ projects = config.projectsDir, repo, slug, profile = profileOf(path.join(projects, repo)) }) {
   const main = path.join(projects, repo);
   if (!used(profile)) {
-    return { from: profile.reading ? 'reading' : 'defaults', profile, main, folder: path.join(projects, `${repo}-${slug}`), branch: branchName(config.branchPrefix, slug), base: null, link: null, setup: config.worktreeSetup[repo] ? [config.worktreeSetup[repo]] : [] };
+    return { from: profile.reading ? 'reading' : 'defaults', profile, main, folder: path.join(projects, `${repo}-${slug}`), branch: featureBranch(profile, slug), base: null, link: null, setup: config.worktreeSetup[repo] ? [config.worktreeSetup[repo]] : [] };
   }
   const c = profile.config;
   const name = String(c.worktree?.name || '{repo}-{slug}').replaceAll('{repo}', repo).replaceAll('{slug}', slug);
@@ -227,7 +246,7 @@ export function treeSettings({ projects = config.projectsDir, repo, slug, profil
     from: 'profile', profile, main,
     // `resolve`, as the helper's `root / parent / name`: an absolute `parent` stays absolute.
     folder: path.resolve(main, c.worktree?.parent ?? '..', name),
-    branch: branchName(c.git?.branch_prefix ?? config.branchPrefix, slug),
+    branch: featureBranch(profile, slug),
     base: c.git?.base || null,
     link: Array.isArray(c.worktree?.link) ? c.worktree.link.map(String) : null,
     setup: Array.isArray(c.worktree?.setup) ? c.worktree.setup.map(String) : null,

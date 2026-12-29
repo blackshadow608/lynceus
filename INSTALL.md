@@ -72,6 +72,6 @@ A successful endpoint probe alone does not prove client registration. If the cli
 
 ## 6. Hand off to project setup
 
-Check both Git working trees against their initial state. Report the board URL, how to restart it, project visibility, skill links, MCP status and warnings. Separate recommendations from settings already saved.
+Check both Git working trees against their initial state. Report the board URL, how to restart it, project visibility, skill links, MCP status and warnings. Name each flow skill the doctor lists as missing and the board step that calls it: `/to-tickets` a planning session, `/implement` a build session of a ticket, `/code-review` a review session. Say that such a step still starts, but the agent then works without the skill’s procedure. Do not download the skills to silence the warning. Separate recommendations from settings already saved.
 
 When asked to choose a workflow, use [the setup guide](docs/guides/workflow-setup.md) in this chat. Read the actual project requirements. Explain one likely next task, who runs which checks and who merges. Reuse known answers. A local merge still requires any mandated human review. Keep that separate from the choice of who merges. Use documented keys such as `deliver.method = "local"` only after verifying them against the active profile schema. Ask one concrete unresolved question at a time. Show the exact local diff and get explicit consent before changing the workflow. No reply means no change.
