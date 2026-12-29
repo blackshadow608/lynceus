@@ -146,3 +146,4 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-29 Compare the profiles of repeated setup runs with `npm run profile:agree`, counting only keys that at least one file sets — why: keys at their default agree by themselves and would hide a difference.
 - 2026-12-29 A missing flow skill is reported with the board step that calls it, in the install report and by the doctor — why: the session does not fail, it works without the skill's procedure, so nobody notices.
 - 2026-12-29 The detector proposes `monitor.tools` only from the delivery document; an MCP server named in another document is listed as a candidate, for one question — why: a server named for tickets or for a glossary cannot show that a delivery worked.
+- 2026-12-29 Leave redirects, shell substitutions, failure-masking chains and unclassified package scripts out of proposed checks — why: a script name cannot prove a command preserves files or reports failures.

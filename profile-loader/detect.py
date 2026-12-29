@@ -270,13 +270,14 @@ def classify(command: str, scripts: dict[str, str] | None = None, depth: int = 0
     if not command or CONTROL.search(command) or PLACEHOLDER.search(command):
         return None
     kinds, keys, runner = [], [], False
-    for part in re.split(r"&&|\|\||[;|]", command):
+    # Only && propagates each failure. Leave shell expansion and redirection to manual review.
+    for part in command.split("&&"):
+        if any(c in part for c in "&;|<>`$()"):
+            return None
         try:
             tokens = shlex.split(part)
         except ValueError:
             return None
-        if ">" in tokens:
-            tokens = tokens[:tokens.index(">")]
         tool, args, by_runner = _unwrap(tokens)
         runner = runner or by_runner
         one = _package_script(tool, args, scripts or {}, depth) if tool in PACKAGE_MANAGERS else _tool(tool, args)
@@ -309,12 +310,16 @@ def _tool(tool: str, args: list[str]) -> tuple[str, str] | None:
 
 
 def _package_script(tool: str, args: list[str], scripts: dict[str, str], depth: int) -> tuple[str, str] | None:
+    if WRITES(args):
+        return None
     name = args[1] if args[:1] == ["run"] and len(args) > 1 else args[0] if args else ""
     if name in ("t", "tst"):
         name = "test"
     body = scripts.get(name)
     if body is None or depth > 5:
         return ("suite", "test") if name == "test" and "no test specified" not in (body or "") else None
+    if any(scripts.get(hook + name) for hook in ("pre", "post")):
+        return None
     inner = classify(body, scripts, depth + 1)
     if inner:
         return inner["kind"], inner["key"]
@@ -322,7 +327,7 @@ def _package_script(tool: str, args: list[str], scripts: dict[str, str], depth: 
         return None
     if name == "test":
         return "suite", "test"
-    return ("static", f"script {name}") if name in ("lint", "typecheck") else None
+    return None
 
 
 # ---------- the keys ----------

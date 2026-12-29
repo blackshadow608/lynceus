@@ -73,7 +73,7 @@ Each of these must pass before a merge.
 | Linter | Command |
 | --- | --- |
 | ruff | `uv run ruff check` |
-| secrets | `git ls-files > /tmp/list.txt && uv run -m tools.secret_scan /tmp/list.txt` |
+| secrets | `uv run -m tools.secret_scan .` |
 | unused | `uv run -m tools.unused` (locally: `uv run -m tools.unused python`; the full form is slow) |
 | one file | `uv run mypy <file>` |
 
@@ -94,7 +94,7 @@ def test_python_repo_static_checks_in_the_suite_out(tmp_path, monkeypatch):
     repo = make_repo(tmp_path / "shop", {"AGENTS.md": PYTHON_RULES, "uv.lock": ""})
     assert values(repo)["checks.run"] == [
         "uv run ruff check",
-        "git ls-files > /tmp/list.txt && uv run -m tools.secret_scan /tmp/list.txt",
+        "uv run -m tools.secret_scan .",
         "uv run -m tools.unused python",
     ]
     why = missing(repo)["checks.run (test suite)"]
@@ -141,6 +141,8 @@ def test_a_script_that_changes_files_is_no_check(tmp_path):
     ("make lint", "static"), ("make test", "suite"), ("make check", "suite"), ("ruff check . && pytest", "suite"),
     ("rm -rf build", None), ("ruff check . && rm -rf x", None), ("mypy {file}", None), ("eslint path/to/file", None),
     ("scripts/lint.sh", "static"), ("scripts/deploy.sh", None), ("detect-secrets scan --baseline b", None),
+    ("eslint . > report.txt", None), ("eslint . || true", None), ("eslint .; true", None),
+    ("eslint . $(echo src)", None), ("eslint . | true", None),
     ("docker compose up", None), ("npm run lint", None), ("ruff check 'x", None),
 ])
 def test_classification_table(command, kind):
@@ -336,3 +338,17 @@ def test_a_decided_comment_is_accepted_by_the_loader(tmp_path, monkeypatch):
     monkeypatch.setenv("DELIVERY_CONFIG", str(profile))
     assert load(repo).review.pr == "/open-pr"
     assert source_warnings(profile, repo) == []
+
+@pytest.mark.parametrize("scripts", [
+    {"lint": "eslint . && npm run build"},
+    {"lint": "eslint .", "prelint": "npm run build"},
+    {"lint": "eslint .", "postlint": "npm run build"},
+    {"lint": "npm run lint"},
+    {"typecheck": "tsc"},
+])
+def test_script_name_alone_does_not_make_a_check(scripts):
+    assert classify("npm run " + next(iter(scripts)), scripts) is None
+
+
+def test_forwarded_fix_flag_is_not_a_check():
+    assert classify("npm run lint -- --fix", {"lint": "eslint ."}) is None
