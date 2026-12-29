@@ -38,7 +38,8 @@ Start Claude Code in the target project. Check the connection with `/mcp`, then 
 
 | Goal | Codex | Claude Code | Try saying |
 | --- | --- | --- | --- |
-| Understand or drive feature work | `$lynceus` | `/lynceus` | What is blocking checkout/search? |
+| Understand feature work or run its next step | `$lynceus` | `/lynceus` | What is blocking checkout/search? |
+| Take a feature from plan to closed | `$lynceus-flow` | `/lynceus-flow` | Continue checkout/search. Ask me before the merge. |
 | [Configure a project](guides/workflow-setup.md) | `$lynceus-setup` | `/lynceus-setup` | Set up Lynceus for this project. Show what happens on the next change before asking me to decide. |
 | [Review queue history](guides/workflow-retrospective.md) | `$lynceus-retrospective` | `/lynceus-retrospective` | Why did the queue stop this week? Separate observations from possible causes. |
 
@@ -48,6 +49,6 @@ For a separate session, expand the repository on Rules and choose **Setup guide*
 
 ## Manage links
 
-`npm run skills:link -- codex claude` links all three folders from [skills](../skills) into [Codex user skills](https://learn.chatgpt.com/docs/build-skills) at `~/.agents/skills` and [Claude Code personal skills](https://code.claude.com/docs/en/skills) at `~/.claude/skills`. macOS and Linux are supported. Links follow updates in the same checkout. The command checks all destinations first and refuses conflicting files. It does not configure MCP or download dependencies. To uninstall, inspect the links with `ls -l` and use `unlink` on each Lynceus link you created. Leave other skills and the source folders intact.
+`npm run skills:link -- codex claude` links all four folders from [skills](../skills) into [Codex user skills](https://learn.chatgpt.com/docs/build-skills) at `~/.agents/skills` and [Claude Code personal skills](https://code.claude.com/docs/en/skills) at `~/.claude/skills`. macOS and Linux are supported. Links follow updates in the same checkout. The command checks all destinations first and refuses conflicting files. It does not configure MCP or download dependencies. To uninstall, inspect the links with `ls -l` and use `unlink` on each Lynceus link you created. Leave other skills and the source folders intact.
 
 If a fresh chat cannot see the board, run `npm run health` in Lynceus, confirm the configured port and check MCP in the client. If a guide is missing after an update, verify that the link still points to this installation. A guide can explain a missing dependency without launching another agent.

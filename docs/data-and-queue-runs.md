@@ -32,3 +32,5 @@ What `data/` holds, and how queue runs keep their pick and outcome. Describes `s
 - **Handoff.** A completed turn still goes through the normal note, branch, clean checkout and repository checks. Stop queue only ends scheduling. A live Codex turn still owns its worktree until it finishes or is interrupted separately.
 
 The queue preview names the file that supplied `checks.run`, including a local file that fills a missing repository key. An explicit empty list suppresses inherited checks. A retry after a failed check uses the original work branch. The queue remembers the required checks and compares them with the current profile or workflow before running the live commands. Switching branches, losing the profile, or removing a required check leaves the run paused. Restore the work branch and configuration before retrying. For an older run without saved evidence, inspect the work and stop the run before starting a new one.
+
+Queue status reads use `git --no-optional-locks status --porcelain`. Polling still reports uncommitted changes and leaves the index available for the active writer.

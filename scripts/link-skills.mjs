@@ -12,7 +12,7 @@ if (!selected.length || selected.some(c => !Object.hasOwn(clients, c))) {
 const plan = [];
 for (const client of selected) {
   const root = join(homedir(), clients[client], 'skills');
-  for (const name of ['lynceus', 'lynceus-setup', 'lynceus-retrospective']) {
+  for (const name of ['lynceus', 'lynceus-flow', 'lynceus-setup', 'lynceus-retrospective']) {
     const source = fileURLToPath(new URL('../skills/' + name, import.meta.url));
     accessSync(join(source, 'SKILL.md'));
     const target = join(root, name);
