@@ -16,7 +16,7 @@ test('local skills resolve the shipped guides, repeat safely and never overwrite
   assert.equal(run('codex', 'claude'), 0);
   assert.equal(run('claude', 'codex'), 0);
   for (const root of [codex, claude]) {
-    for (const name of ['lynceus', 'lynceus-setup', 'lynceus-retrospective']) {
+    for (const name of ['lynceus', 'lynceus-flow', 'lynceus-setup', 'lynceus-retrospective']) {
       const dir = fs.realpathSync(join(root, name));
       assert.equal(dir, fs.realpathSync(join('skills', name)));
       const text = fs.readFileSync(join(dir, 'SKILL.md'), 'utf8');

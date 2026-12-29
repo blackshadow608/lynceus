@@ -1,0 +1,4 @@
+interface:
+  display_name: "Lynceus flow"
+  short_description: "Take a feature from plan to closed"
+  default_prompt: "Use $lynceus-flow to continue the feature of this folder."

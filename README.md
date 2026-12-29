@@ -47,7 +47,7 @@ Keep your everyday checkout separate from development. Stop the server after act
 
 ## Work with your agent
 
-[Connect Codex or Claude Code](docs/agent-skills.md) and try the three built-in skills for board status, project setup and queue retrospectives. To use the guides directly, expand a repository on **Rules → Repo profiles**. Choose a provider before starting a separate session.
+[Connect Codex or Claude Code](docs/agent-skills.md) and try the four built-in skills for board status, feature work from plan to closed, project setup and queue retrospectives. To use the guides directly, expand a repository on **Rules → Repo profiles**. Choose a provider before starting a separate session.
 
 ## Your first feature
 
