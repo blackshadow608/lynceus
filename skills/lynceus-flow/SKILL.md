@@ -37,9 +37,9 @@ After each step call `next`. The step is done when the stage moved, or when `nex
 
 Check all four in one go, right before the merge, on the PR's **head commit**:
 
-1. Every review comment is read, inline ones too (`gh api repos/<owner>/<repo>/pulls/<n>/comments`), and fixed or answered on its thread.
+1. Every review comment is read, inline ones too (`gh api --paginate repos/<owner>/<repo>/pulls/<n>/comments`), and fixed or answered on its thread.
 2. CI passed on that commit and the branch is up to date. A bot reviewer can finish later than CI: wait for both.
-3. Every commit after the bot's review was reviewed, or the PR says it is not. An update from the base branch without conflicts needs CI only.
+3. Review every change since the bot's last reviewed commit. Record the reviewed head SHA. An update from the base branch without conflicts needs CI only.
 4. The user's yes covers this state. "Merge it when it is ready" covers the fixes and comments you have told them about. A comment they have not heard of, or a failed check, needs a new yes.
 
 If one fails, fix it and check again. Then merge with `--match-head-commit <sha>`.

@@ -1,6 +1,6 @@
 # Install Lynceus for a project
 
-Use this checklist when a person asks you to install Lynceus from a link. Work in their language. A complete installation has a reachable board, the intended project, three built-in skills and a verified connection for the chosen client. Project workflow choices come afterwards. Report any unfinished step by name.
+Use this checklist when a person asks you to install Lynceus from a link. Work in their language. A complete installation has a reachable board, the intended project, four built-in skills and a verified connection for the chosen client. Project workflow choices come afterwards. Report any unfinished step by name.
 
 ## 1. Locate the project and installation
 
@@ -32,14 +32,14 @@ Check the resulting ignored `config.local.json` and the vault's `Workflow/README
 
 ## 3. Link the built-in skills
 
-For an installation request, link the three bundled skills for the active client within the allowed home. This step works offline. The `--skills no` flag above only skips the optional third-party Claude bundle.
+For an installation request, link the four bundled skills for the active client within the allowed home. This step works offline. The `--skills no` flag above only skips the optional third-party Claude bundle.
 
 | Client | Run | Inspect |
 | --- | --- | --- |
 | Codex | `npm run skills:link -- codex` | `~/.agents/skills` |
 | Claude Code | `npm run skills:link -- claude` | `~/.claude/skills` |
 
-Verify that `lynceus`, `lynceus-setup` and `lynceus-retrospective` each resolve to a readable `SKILL.md` in this installation. Preserve conflicts. Discovery may require a new chat. See [skills and examples](docs/agent-skills.md).
+Verify that `lynceus`, `lynceus-flow`, `lynceus-setup` and `lynceus-retrospective` each resolve to a readable `SKILL.md` in this installation. Preserve conflicts. Discovery may require a new chat. See [skills and examples](docs/agent-skills.md).
 
 ## 4. Start and verify the board
 
