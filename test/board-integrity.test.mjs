@@ -466,6 +466,25 @@ test('stable update and offline rollback preserve notes, configuration and histo
 });
 
 // Separate feature worktrees make an accidental fallback to the main checkout visible.
+test('reading the queue leaves the worktree index untouched', async () => {
+  const scope = 'queue-app/index-read', dir = path.join(projects, 'queue-app-index-read');
+  git(queueDir, 'worktree', 'add', '-q', '-b', 'index-read', dir);
+  put('Plans/' + scope + '.md', featureNote('Index read') + '\n## Worktrees\n\n- queue-app: ' + dir + ' — branch index-read\n');
+  put('Plans/' + scope + '/issues/01.md', ticketNote('01'));
+  const file = path.join(dir, 'tracked.txt');
+  fs.writeFileSync(file, 'original');
+  git(dir, 'add', 'tracked.txt');
+  git(dir, 'commit', '-qm', 'Fixture');
+  const index = git(dir, 'rev-parse', '--git-path', 'index');
+  const before = fs.readFileSync(index);
+  fs.utimesSync(file, 1000000000, 1000000000);
+  const view = () => get('/api/queue?scope=' + encodeURIComponent(scope));
+  assert.equal((await view()).safety.dirty, 0);
+  assert.ok(before.equals(fs.readFileSync(index)), 'the queue refreshed the index');
+  fs.writeFileSync(file, 'changed');
+  assert.equal((await view()).safety.dirty, 1);
+});
+
 test('a mixed queue waits for Codex input between two Claude tickets in the same worktree', async () => {
   const scope = 'queue-app/mixed', dir = path.join(projects, 'queue-app-mixed');
   const baseCommit = git(queueDir, 'rev-parse', 'HEAD');
