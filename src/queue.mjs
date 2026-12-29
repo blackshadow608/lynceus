@@ -68,7 +68,7 @@ const run = (cmd, args, cwd, timeout = 180_000) => new Promise((resolve) => exec
 async function repoState(dir) {
   const head = await run('git', ['rev-parse', '--short', 'HEAD'], dir);
   if (!head.ok) return { git: false, head: null, dirty: [] };
-  const status = await run('git', ['status', '--porcelain'], dir);
+  const status = await run('git', ['--no-optional-locks', 'status', '--porcelain'], dir);
   return { git: true, head: head.out, dirty: status.out.split('\n').filter(Boolean) };
 }
 
