@@ -13,8 +13,10 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
 
-function scratch(name) {
+function scratch(t, name) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `lynceus-queue-mixed-${name}-`)));
+  // A final agents poll can rename state.json while the runner exits.
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const vault = path.join(root, 'vault');
   const projects = path.join(root, 'projects');
   const app = path.join(projects, 'app');
@@ -61,8 +63,7 @@ function action(env, scope, op, { branch = '', wait = false, tries = 200, extraE
 const ticket = (num, title, body) => `# ${num} — ${title}\n\n${body}\n\n## What to build\n\nFixture.\n`;
 
 test('a ready Codex ticket starts through the queue, keeps its note model and effort, and the queue finishes it', (t) => {
-  const { root, vault, app, env } = scratch('codex-happy');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { root, vault, app, env } = scratch(t, 'codex-happy');
   const file = path.join(vault, 'Plans/app/codex-happy/issues/01.md');
   fs.writeFileSync(file, ticket(1, 'First', '**Status:** ready\n**Provider:** codex\n**Model:** gpt-6.2-sol\n**Effort:** high'));
 
@@ -83,8 +84,7 @@ test('a ready Codex ticket starts through the queue, keeps its note model and ef
 });
 
 test('a writer arriving during Codex thread setup prevents turn dispatch', (t) => {
-  const { root, vault, app, env } = scratch('thread-writer');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { root, vault, app, env } = scratch(t, 'thread-writer');
   const file = path.join(vault, 'Plans/app/thread-writer/issues/01.md');
   fs.writeFileSync(file, ticket(1, 'First', '**Status:** ready\n**Provider:** codex'));
   const wrapper = path.join(root, 'codex-wrapper.mjs');
@@ -105,8 +105,7 @@ test('a writer arriving during Codex thread setup prevents turn dispatch', (t) =
 });
 
 test('a writer arriving during the final Codex trust read keeps the queue waiting without a turn', (t) => {
-  const { root, vault, app, env } = scratch('trust-writer');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { root, vault, app, env } = scratch(t, 'trust-writer');
   const file = path.join(vault, 'Plans/app/trust-writer/issues/01.md');
   const ready = ticket(1, 'First', '**Status:** ready\n**Provider:** codex');
   fs.writeFileSync(file, ready);
@@ -135,8 +134,7 @@ echo trusted
 });
 
 test('a provider start failure pauses the queue instead of continuing or starting a second session', (t) => {
-  const { root, vault, env } = scratch('codex-fail');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { root, vault, env } = scratch(t, 'codex-fail');
   const file = path.join(vault, 'Plans/app/codex-fail/issues/01.md');
   fs.writeFileSync(file, ticket(1, 'First', '**Status:** ready\n**Provider:** codex'));
   // `STUB_CODEX_MODE=fail-start` makes the stub reject `turn/start`: a provider that fails to start must pause
@@ -148,15 +146,13 @@ test('a provider start failure pauses the queue instead of continuing or startin
 });
 
 test('rejects a ticket whose provider is not registered: the queue starts nothing for it', (t) => {
-  const { root, vault, env } = scratch('ghost-provider');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { root, vault, env } = scratch(t, 'ghost-provider');
   fs.writeFileSync(path.join(vault, 'Plans/app/ghost-provider/issues/01.md'), ticket(1, 'First', '**Status:** ready\n**Provider:** ghost'));
   assert.throws(() => action(env, 'app/ghost-provider', 'start'), /No item is ready to start/);
 });
 
 test('Stop leaves a running Codex session alone, and a restart does not start a second one for the same item', (t) => {
-  const { root, vault, env } = scratch('codex-stop');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { root, vault, env } = scratch(t, 'codex-stop');
   const file = path.join(vault, 'Plans/app/codex-stop/issues/01.md');
   // `STUB_CODEX_MODE=slow`: the turn opens and never completes by itself, so it is still open when Stop (and
   // later the restart below) looks at it.
