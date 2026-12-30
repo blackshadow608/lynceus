@@ -193,7 +193,7 @@ export async function detectForGuide(dir) {
 
 // Fill the cache in the background at start, so the first page load has the answers.
 export async function warmProfiles(dirs) {
-  await Promise.all(dirs.filter((dir) => !cache.has(dir)).map((dir) => read(dir)));
+  await Promise.all(dirs.map(profileNow));
 }
 
 // For a test: wait for the reads that run now.

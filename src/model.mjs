@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
 import { guideLaunch } from './rules.mjs';
-import { tasksOf, scanVault, scanQueue, scanTaskLines, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
+import { tasksOf, scanVault, scanQueue, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
 import { profileOf, profileNow, profileLabel, profileReference, featureBranch } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';

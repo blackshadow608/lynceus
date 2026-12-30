@@ -196,6 +196,7 @@ test('a repo file the profile cites is part of the cache stamp: a moved rule sho
 test('the Rules page lists the profile of every main checkout, not its worktrees', async () => {
   await warmProfiles(fs.readdirSync(projects).map((n) => path.join(projects, n)).filter((d) => fs.existsSync(path.join(d, '.git'))));
   const list = profilesList(projects);
+  assert.ok(list.repos.every(row => !row.reading), 'warming refreshes stale profiles too');
   assert.equal(list.dir, profiles);
   const by = Object.fromEntries(list.repos.map((r) => [r.repo, r]));
   assert.equal(by.web.source, path.join(profiles, 'web.json'));
