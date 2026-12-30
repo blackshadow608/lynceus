@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { workState } from './work-state.mjs';
+import { activeWork, workState } from './work-state.mjs';
+import { canMove } from './workflow-config.mjs';
 import { attachEstimates } from './estimate-steps.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,8 +14,8 @@ import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
 import { runMap, markOf, noteItemDone } from './runmap.mjs';
 import { allSessions, allSeen, setSeen, sessionSource, allRuns, ingest } from './store.mjs';
 import { parseSession, subagentStep } from './sessions.mjs';
-import { findSessionById, matchesSessionId } from './session-id.mjs';
-import { codexLives } from './codex-runtime.mjs';
+import { findSessionById } from './session-id.mjs';
+import { STRONG, placeOf, startDirs } from './place.mjs';
 import { promptFor } from '../public/provider.js';
 import { fillPrompt } from '../public/swapbase.js';
 import { executorFor, queueRestriction, providerChoices } from './executors.mjs';
@@ -26,33 +27,14 @@ import { agentOf, agentByPrefix, liveOf } from './live.mjs';
 import { summaryOf } from './summary.mjs';
 import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
-import { linkContext, reasonsFor } from './links.mjs';
+import { reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
 import { codexTrustRevision, folderTrust, launchExecutable, launchFolder, preflightFor } from './preflight.mjs';
 
+export { startDirs };
+
 const ACTIVE_MS = 120_000;
-const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
-
-// The vault repo a working directory belongs to. Worktrees are named `<repo>-<suffix>`.
-function repoOf(cwd, repos) {
-  if (!cwd) return null;
-  const segs = cwd.split('/').filter(Boolean).reverse();
-  const byLen = [...repos].sort((a, b) => b.length - a.length);
-  for (const s of segs) for (const r of byLen) if (s === r || s.startsWith(r + '-')) return r;
-  return path.basename(cwd);
-}
-
 export { repoOfScope } from './repo-scope.mjs';
-
-// Map a file path to its vault-relative path. Repos reach the vault through the
-// `.claude/work` and `plans` symlinks, so those paths count too.
-function vaultRel(p, s) {
-  if (config.vault && p.startsWith(config.vault + '/')) return p.slice(config.vault.length + 1);
-  const w = p.match(/\/\.claude\/work\/(.+)$/);
-  if (w) return `Work/${s.repo}/${w[1]}`;
-  if (s.cwd && p.startsWith(s.cwd + '/plans/')) return `Plans/${s.repo}/${p.slice(s.cwd.length + 7)}`;
-  return null;
-}
 
 // What a working agent does now: its last tool call, or the step of its running subagent, whichever is newer.
 function doingOf(s) {
@@ -61,45 +43,15 @@ function doingOf(s) {
   return sub && (!own || (sub.ts || '') >= (own.ts || '')) ? sub : own;
 }
 
-function loadSessions(repos) {
-  const runs = allRuns();
-  const claudeRuns = Object.values(runs).filter((r) => r.provider === 'claude');
-  const indexed = allSessions();
-  // A turn can be working before its first log is indexed. The owning app-server
-  // is authoritative even when a test board watches a separate log directory.
-  const seen = new Set(indexed.map((s) => s.id));
-  const pending = new Set(codexLives().filter((l) => ['working', 'waiting'].includes(l.agent)).map((l) => l.id));
-  for (const run of Object.values(runs)) {
-    const id = run.session_id;
-    if (seen.has(id) || run.provider === 'claude') continue;
-    const external = run.provider !== 'codex';
-    if (!external && !pending.has(id)) continue;
-    // External commands have no transcript. Keep their saved launch record available
-    // even after a restart or removal of the local executor configuration.
-    indexed.push({
-      id, nativeId: run.native_id, provider: run.provider, cwd: run.cwd, model: run.model,
-      startTs: run.started_at, endTs: run.started_at, firstPrompt: run.prompt, prompts: 1,
-      tokens: { input: null, output: null }, activeMs: 0, toolCalls: 0, errors: 0,
-      filesRead: [], filesWritten: [], signals: [], subagents: [], tools: {}, skills: [], commands: [],
-      pendingLog: !external, external,
-    });
-  }
-  return indexed.map((s) => {
-    s.run = runs[s.id] || (s.provider === 'claude' && claudeRuns.find((r) => matchesSessionId(s.id, r.session_id))) || null;
-    s.repo = repoOf(s.cwd, repos);
-    s.refsW = s.filesWritten.map((p) => vaultRel(p, s)).filter(Boolean);
-    s.refsR = s.filesRead.map((p) => vaultRel(p, s)).filter(Boolean);
-    s.refsM = (s.filesMentioned || []).map((p) => vaultRel(p, s)).filter(Boolean);
-    // Claude falls back to recent log activity when its agents list is unavailable.
-    // Codex supports actions only when Lynceus owns the active turn.
-    s.live = s.external ? { kind: 'external', agent: s.run.status === 'finished' ? 'stopped' : 'unknown', canStop: false, canReply: false } : s.provider === 'codex' ? liveOf(s.id) : null;
-    const finished = s.codexTurn && (!s.live?.turnId || s.live.turnId === s.codexTurn.id) && s.codexTurn.status !== 'unknown';
-    const agent = s.live ? (s.live.agent === 'unknown' && finished ? 'stopped' : s.live.agent) : agentOf(s.id);
-    s.agent = agent === undefined && s.provider === 'claude' ? (Date.now() - s.mtime < ACTIVE_MS ? 'working' : null) : (agent ?? null);
-    s.active = s.agent === 'working';
-    s.doing = s.active ? doingOf(s) : null;
-    return s;
-  });
+function readActivity(s) {
+  // Claude falls back to recent log activity when its agents list is unavailable.
+  // Codex supports actions only when Lynceus owns the active turn.
+  s.live = s.external ? { kind: 'external', agent: s.run.status === 'finished' ? 'stopped' : 'unknown', canStop: false, canReply: false } : s.provider === 'codex' ? liveOf(s.id) : null;
+  const finished = s.codexTurn && (!s.live?.turnId || s.live.turnId === s.codexTurn.id) && s.codexTurn.status !== 'unknown';
+  const agent = s.live ? (s.live.agent === 'unknown' && finished ? 'stopped' : s.live.agent) : agentOf(s.id);
+  s.agent = agent === undefined && s.provider === 'claude' ? (Date.now() - s.mtime < ACTIVE_MS ? 'working' : null) : (agent ?? null);
+  s.active = s.agent === 'working';
+  s.doing = s.active ? doingOf(s) : null;
 }
 
 // A one-session round fix is saved with the item "Review round N: K comments";
@@ -130,9 +82,8 @@ const sessionBrief = (s, reasons) => ({
 const maxTs = (list) => list.filter(Boolean).sort().at(-1) || null;
 
 function progressOf(f) {
-  if (f.tickets.length) return { unit: 'tickets', done: f.tickets.filter((t) => t.state === 'done').length, total: f.tickets.filter((t) => t.state !== 'cancelled').length };
-  const live = f.tasks.filter((t) => t.state !== 'cancelled');
-  return { unit: 'tasks', done: live.filter((t) => t.state === 'done').length, total: live.length };
+  const { items, unit } = activeWork(f);
+  return { unit, done: items.filter(t => t.state === 'done').length, total: items.length };
 }
 
 // The item a session was started for is done (or dropped) in the notes. An item that is not found there is not done.
@@ -155,43 +106,25 @@ function itemDone(f, item) {
   return same.length > 0 && same.every((x) => closed(x) || (label != null && x.research?.phase && x.research.phase !== 'research'));
 }
 
-// The task lines of a feature's other notes (not its home note or a work note: those are `f.tasks`), by feature.
-// The same rows and owner rule as the Tasks page (`scanTaskLines`, `ownerOf`), so "Needs you" agrees everywhere.
-function noteTasksOf(vault) {
-  const owner = ownerOf(vault), byFile = new Map(), out = new Map();
-  for (const t of scanTaskLines()) (byFile.get(t.file) || byFile.set(t.file, []).get(t.file)).push(t);
-  for (const [file, lines] of byFile) {
-    const f = owner(file);
-    if (!f || file === f.home || f.workNotes.some((w) => w.rel === file)) continue;
-    out.set(f, [...(out.get(f) || []), ...lines]);
-  }
-  return out;
-}
-
 function load() {
-  const vault = scanVault();
-  const sessions = loadSessions(vault.repos);
+  const vault = scanVault({ withSessions: true });
+  const { sessions, ctx, forFeature } = vault.links;
   // Claude lists a session as "blocked" when its last reply asked something, even after the work is
   // finished. When its item is done in the notes, nothing waits for the user: it counts as stopped.
   // A run outside features (a task of the Inbox) is found in the note its prompt names.
   const byKey = new Map(vault.features.map((f) => [f.key, f]));
   for (const s of sessions) {
+    readActivity(s);
     if (s.agent === 'waiting' && s.run && (itemDone(byKey.get(s.run.feature_key), s.run.item) || noteItemDone(s.run))) { s.agent = 'stopped'; s.itemDone = true; }
   }
   const today = todayOf();
   const seen = allSeen();
   const linked = new Set();
-  const noteTasks = noteTasksOf(vault);
-  const ctx = linkContext(vault.features, { projects: config.projectsDir });
   for (const f of vault.features) {
-    f.sessions = [];
-    for (const s of sessions) {
-      const r = reasonsFor(s, f, ctx);
-      if (!r.length) continue;
-      f.sessions.push(sessionBrief(s, r));
-      if (r.some((x) => STRONG.includes(x))) linked.add(s.id);
-    }
-    f.sessions.sort((a, b) => (b.endTs || '').localeCompare(a.endTs || ''));
+    f.sessions = forFeature(f).map(({ session, reasons }) => {
+      if (reasons.some(x => STRONG.includes(x))) linked.add(session.id);
+      return sessionBrief(session, reasons);
+    });
     // An item a started session is working on is in progress, even when its line is not marked yet.
     const working = new Set(f.sessions.filter((s) => s.active && s.item).map((s) => s.item));
     for (const t of f.tickets) if (working.has(`${t.num} ${t.title}`) && (t.state === 'ready' || t.state === 'todo')) t.state = 'doing';
@@ -205,7 +138,6 @@ function load() {
     for (const t of f.tickets) t.needs = needs(t, 'ticket', today);
     for (const t of f.tasks) t.needs = needs(t, 'task', today);
     for (const r of f.rounds) for (const c of r.comments) c.needs = needs(c, 'comment', today);
-    f.noteTasks = noteTasks.get(f) || [];
     for (const t of f.noteTasks) t.needs = needs(t, 'task', today);
     const strong = f.sessions.filter((s) => s.reasons.some((x) => STRONG.includes(x)));
     f.lastActivity = maxTs([...f.docs.map((d) => d.mtime), ...strong.map((s) => s.endTs)]);
@@ -420,15 +352,29 @@ const checksOf = (f) => checkStatus(
   kvOf(f, /^rechecked$/i),
 );
 
+function stagesWithMoves(f) {
+  const from = f.stages.find((s) => s.state === 'current');
+  const blocked = f.workflowBlock;
+  return f.stages.map((s) => {
+    if (s === from) return { ...s, allowed: true };
+    if (!from) return { ...s, allowed: false, why: 'There is no current stage.' };
+    const move = canMove(f.stages, from.id, s.id);
+    if (blocked || !move.ok) return { ...s, allowed: false, why: blocked || move.why };
+    return { ...s, allowed: true };
+  });
+}
+
 const brief = (f) => {
   const checks = checksOf(f);
   const [tree] = f.worktrees;
   const agents = { working: linkedAgents(f, 'working'), waiting: linkedAgents(f, 'waiting') };
   return {
-    cleanupEligible: cleanupEligible(f),
+    cleanupEligible: !f.closeBlock && cleanupEligible(f),
     cleanupTree: tree ? { branch: tree.branch, dir: tree.dir } : null,
     workState: workState(f, agents),
-    key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: f.stages, stageSource: f.source, stageAhead: f.ahead,
+    key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: stagesWithMoves(f), stageSource: f.source, stageAhead: f.ahead,
+    workflowSource: f.workflowSource, workflowErrors: f.workflowErrors, stalePin: f.stalePin,
+    blockedPin: f.blockedPin, closeBlock: f.closeBlock,
     progress: f.progress, needsMe: f.needsMe, lastActivity: f.lastActivity, unseen: f.unseen,
     // Finished = the pipeline reached its last stage. `stageMoved` = a stage moved on by itself.
     finished: f.finished, stageMoved: f.moved,
@@ -499,18 +445,6 @@ function outputsOf(f, sessions) {
   return { files: [...files].map(([file, n]) => ({ path: file, sessions: n })).slice(0, 200), prs: [...prs] };
 }
 
-// Folders a new session can start in. A feature with worktrees: only those, its own repo first.
-// Else where its sessions ran before, then the repo folder.
-export function startDirs(f) {
-  if (f.worktrees?.length) return [...f.worktrees].sort((a, b) => (b.repo === f.repo) - (a.repo === f.repo)).map((w) => w.dir).filter((d) => fs.existsSync(d));
-  const counts = {};
-  for (const s of f.sessions) if (s.cwd && s.reasons.some((x) => STRONG.includes(x))) counts[s.cwd] = (counts[s.cwd] || 0) + 1;
-  const dirs = Object.entries(counts).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
-  const guess = path.join(config.projectsDir, f.repo);
-  if (!dirs.includes(guess)) dirs.push(guess);
-  return dirs.filter((d) => fs.existsSync(d)).slice(0, 5);
-}
-
 // The repo rules of the planning prompt: for the first folder the start form offers, and the rules of every folder
 // (the form swaps both when the folder changes, `swapRules`).
 export function planRules(key) {
@@ -518,19 +452,6 @@ export function planRules(key) {
   if (!f) return null;
   const dirs = startDirs(f);
   return { dir: dirs[0] || null, vars: rulesVars(f, dirs[0]), rules: Object.fromEntries(dirs.map((d) => [d, rulesVars(f, d)])) };
-}
-
-// Where a queue item of this feature runs; `repo` = the `repo:` line of a task (`**Repo:**` of a ticket), if any.
-// A feature with worktrees: its worktree of that repo (else of its own repo). Without: as before.
-// `why` = why there is no folder.
-function placeOf(f, repo) {
-  if (!f.worktrees?.length) {
-    const dir = repo ? path.join(config.projectsDir, repo) : startDirs(f)[0] || null;
-    return { dir, why: !dir ? 'no folder known for this feature' : !fs.existsSync(dir) ? 'folder not found' : null };
-  }
-  const w = f.worktrees.find((x) => x.repo === (repo || f.repo));
-  return !w ? { dir: null, why: `this feature has no worktree of ${repo || f.repo}` }
-    : !fs.existsSync(w.dir) ? { dir: null, why: `its worktree ${w.dir} is not there` } : { dir: w.dir, why: null };
 }
 
 // `visit: false` reads the feature without counting it as a visit (the resume brief).
@@ -569,12 +490,18 @@ export function feature(key, { visit = true } = {}) {
   };
 }
 
+// A signal needs the linked feature's stage names, without the rules, files or controls.
+const sessionStages = (f) => f.stages.map(({ id, label, aliases }) => ({ id, label, aliases }));
+
 export function sessions() {
   const { vault, sessions, ctx } = load();
   return sessions.map((s) => {
     const feats = vault.features.filter((f) => f.kind !== 'doc')
-      .map((f) => ({ key: f.key, title: f.title, reasons: reasonsFor(s, f, ctx) }))
-      .filter((f) => f.reasons.some((x) => STRONG.includes(x) || (s.provider === 'codex' && x === 'read')));
+      .flatMap((f) => {
+        const reasons = reasonsFor(s, f, ctx);
+        if (!reasons.some((x) => STRONG.includes(x) || (s.provider === 'codex' && x === 'read'))) return [];
+        return [{ key: f.key, title: f.title, reasons, stages: sessionStages(f) }];
+      });
     return { ...sessionBrief(s, []), features: feats };
   }).sort((a, b) => (b.endTs || '').localeCompare(a.endTs || ''));
 }
@@ -586,7 +513,10 @@ export async function session(id) {
   const src = s && sessionSource(s.id);
   if (!s || (!src && !s.pendingLog && !s.external)) return null;
   const { summary, steps } = src ? await parseSession(src, { provider: s.provider, withSteps: true }) : { summary: s, steps: [] };
-  const features = vault.features.map((f) => ({ key: f.key, title: f.title, kind: f.kind, reasons: reasonsFor(s, f, ctx) })).filter((f) => f.reasons.length);
+  const features = vault.features.flatMap((f) => {
+    const reasons = reasonsFor(s, f, ctx);
+    return reasons.length ? [{ key: f.key, title: f.title, kind: f.kind, reasons, stages: sessionStages(f) }] : [];
+  });
   return {
     ...sessionBrief(s, []), tokens: summary.tokens, tools: summary.tools, skills: summary.skills, commands: summary.commands,
     subagentList: summary.subagents, filesWritten: summary.filesWritten, filesRead: summary.filesRead, version: summary.version,
@@ -681,28 +611,36 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
   };
   validateTask();
   const featureOf = (vault) => vault?.features.find((f) => f.key === key);
-  const feature = key ? featureOf(scanVault()) : null;
+  const initial = key ? featureOf(scanVault()) : null;
   // Older tabs send only the item label. Honor an explicit provider in the ticket there too.
   if (key && item && !provider) {
     const label = researchOfItem(item) ?? item;
-    provider = feature?.tickets.find((t) => `${t.num} ${t.title}` === label)?.note.provider;
+    provider = initial?.tickets.find((t) => `${t.num} ${t.title}` === label)?.note.provider;
   }
   provider ||= 'claude';
   const start = executorFor(provider, callbacks.fromQueue);
-  const { dir, target } = launchFolder(cwd, feature?.worktrees);
+  const { dir, target } = launchFolder(cwd, initial?.worktrees);
   const executable = dryRun ? null : launchExecutable(provider, target);
   // Recheck after asynchronous preparation, including Codex model and thread setup.
   const validateLaunch = () => {
     const vault = callbacks.fromQueue ? load().vault : key ? scanVault() : null;
     callbacks.checkActive?.(vault);
     const current = featureOf(vault);
-    if (feature && !current) throw new Error('This feature is no longer in the vault.');
-    if (feature?.worktrees.length && !current.worktrees.length) throw new Error('The worktree assignment changed. Reload and try again.');
+    if (initial && !current) throw new Error('This feature is no longer in the vault.');
+    if (initial?.worktrees.length && !current.worktrees.length) throw new Error('The worktree assignment changed. Reload and try again.');
     if (launchFolder(dir, current?.worktrees).target !== target) throw new Error('The launch folder changed. Reload and try again.');
     if (executable && launchExecutable(provider, target)?.identity !== executable.identity) {
       throw new Error('The provider executable changed. Reload and try again.');
     }
     validateTask();
+    // A stage form can outlive a workflow edit or withdrawn evidence. Check again
+    // after any profile and duplicate-session waits, before dispatch.
+    const step = kind || (item === CLEANUP_ITEM ? 'cleanup' : item);
+    if (!callbacks.fromQueue && ['deliver', 'monitor', 'cleanup'].includes(step)) {
+      if (!key || !feature(key, { visit: false })?.[step]?.open) {
+        throw new Conflict('This step is no longer available. Reload the feature and check its stage.');
+      }
+    }
   };
   // Readiness is checked here, not in a server gate, so the page button, MCP `do` and the queue share one refusal.
   const requireReady = (bad) => {
@@ -945,7 +883,7 @@ export const DELIVER_ITEM = 'deliver';
 const READY_REMOTE = 'the branch is pushed, and the PR (or the branch, when there is no PR) is ready to merge';
 const READY_LOCAL = 'and every change is committed on the branch, ready for me to merge locally. This repo has no remote: do not push and do not open a PR';
 function deliverOf(f) {
-  const stage = f.stages?.find((s) => s.state === 'current')?.id;
+  const here = f.stages.some((s) => s.state === 'current' && s.done === 'delivered');
   const place = placeOf(f);
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const cfg = prof.config?.deliver || {};
@@ -953,8 +891,8 @@ function deliverOf(f) {
   const doc = String(cfg.doc || '').trim() || null;
   const byProfile = cfg.merge === 'agent';
   const closed = !!kvOf(f, /^closed/i);
-  const open = stage === 'deliver' && !closed && !!place.dir;
-  const why = stage !== 'deliver' || closed ? null : place.why;
+  const why = !here || closed ? null : f.workflowBlock || f.deliveryBlock || place.why;
+  const open = here && !closed && !why && !!place.dir;
   const tpl = workflow().prompts || {};
   const rules = {
     // The session runs in the feature's own repo (`placeOf(f)`): only that repo's remote says whether it can push. A PR or a
@@ -987,7 +925,7 @@ function deliverOf(f) {
 export const MONITOR_ITEM = 'monitor';
 const DEFAULT_SUCCESS = 'the first production run after the merge succeeded';
 function monitorOf(f) {
-  const stage = f.stages?.find((s) => s.state === 'current')?.id;
+  const here = f.stages.some((s) => s.state === 'current' && s.done === 'monitored');
   const place = placeOf(f);
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const cfg = prof.config?.monitor || {};
@@ -997,8 +935,8 @@ function monitorOf(f) {
   const tools = (Array.isArray(cfg.tools) ? cfg.tools : []).map((t) => String(t).trim()).filter(Boolean);
   const doc = String(cfg.doc || '').trim() || null;
   const closed = !!kvOf(f, /^closed/i);
-  const open = stage === 'monitor' && !closed && !!place.dir;
-  const why = stage !== 'monitor' || closed ? null : place.why;
+  const open = here && !closed && !f.workflowBlock && !!place.dir;
+  const why = !here || closed ? null : f.workflowBlock || place.why;
   const urls = prStepOf(f).urls;
   const prompt = open ? fillTpl(workflow().prompts?.monitor, {
     title: f.title, path: `${config.vault}/${f.home}`,
@@ -1203,7 +1141,9 @@ export function taskGroups() {
 export function writeMovedStages() {
   for (const f of scanVault().features) {
     if (!f.moved || !f.home) continue;
-    try { act({ action: 'key', file: f.home, key: 'Stage', value: f.moved.to }); } catch { /* the note is being edited: next change tries again */ }
+    try {
+      act({ action: 'key', file: f.home, key: 'Stage', value: f.moved.to }, { auto: true, feature: f });
+    } catch { /* the note is being edited: next change tries again */ }
   }
 }
 

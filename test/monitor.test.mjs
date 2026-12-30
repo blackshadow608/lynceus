@@ -19,7 +19,7 @@ fs.mkdirSync(path.join(root, 'sessions'), { recursive: true });
 Object.assign(process.env, {
   LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects, LYNCEUS_SESSIONS: path.join(root, 'sessions'),
   LYNCEUS_TODAY: '2026-12-07', LYNCEUS_GH: path.resolve('test/stub-gh.mjs'), STUB_GH_STATE: ghState,
-  LYNCEUS_PROFILE_CMD: path.resolve('test/stub-profile.mjs'), LYNCEUS_PROFILES: profiles,
+  LYNCEUS_PROFILE_CMD: path.resolve('test/stub-profile.mjs'), LYNCEUS_PROFILES: profiles, LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'),
 });
 const { feature } = await import('../src/model.mjs');
 const { settleProfiles } = await import('../src/profile.mjs');

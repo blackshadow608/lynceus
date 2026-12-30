@@ -1,18 +1,13 @@
 import path from 'node:path';
 import { today as todayOf } from './config.mjs';
-import { scanVault, scanTaskLines, waitsWhy, INBOX, taskRepo } from './vault.mjs';
+import { noteOwnerOf as ownerOf, scanVault, scanTaskLines, waitsWhy, INBOX, taskRepo } from './vault.mjs';
 import { markOf } from './runmap.mjs';
 import { pluginsView } from './plugins.mjs';
 
 // The Tasks page: the task lines of `scanTaskLines` (`src/vault.mjs`), the tickets and the review
 // comments of the features, put in three views: by week, by state, by feature / repo.
 
-// The feature a note belongs to: a feature folder or plan file wins over the whole project.
-// One rule for the Queue page (`src/model.mjs`) and the Tasks page.
-export function ownerOf(vault) {
-  const order = [...vault.features].sort((a, b) => (a.kind === 'project') - (b.kind === 'project'));
-  return (file) => order.find((f) => f.docs.some((d) => d.rel === file)) || null;
-}
+export { ownerOf };
 
 // "Needs you": why an item waits for me, or null. One rule for the Tasks page, the Board and the
 // feature pages (`src/model.mjs`). Open `#me` tasks are not "needs you": they are my work in Now / Next.

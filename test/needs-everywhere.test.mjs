@@ -7,6 +7,7 @@ import path from 'node:path';
 // "Needs you" is one rule: the Board, the feature page and the Tasks page list the same items of a feature,
 // also the task lines of its other notes (not only the home note and its work notes).
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-needs-all-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 Object.assign(process.env, {
   LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: path.join(root, 'projects'), LYNCEUS_SESSIONS: path.join(root, 'sessions'),

@@ -42,8 +42,9 @@ export function mergeSettings(defaults, local) {
 }
 
 // `LYNCEUS_CONFIG_LOCAL` names another local file (a test, or a second setup).
+export const localSettingsFile = (dir = ROOT, env = process.env) => env.LYNCEUS_CONFIG_LOCAL || path.join(dir, 'config.local.json');
 export function readSettings(dir = ROOT, env = {}) {
-  const local = env.LYNCEUS_CONFIG_LOCAL || path.join(dir, 'config.local.json');
+  const local = localSettingsFile(dir, env);
   return mergeSettings(readJson(path.join(dir, 'config.default.json')), fs.existsSync(local) ? readJson(local) : {});
 }
 

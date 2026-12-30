@@ -15,13 +15,24 @@ process.env.LYNCEUS_PROJECTS = path.join(vault, '..', 'projects');
 const scratch = path.join(vault, '..');
 process.env.LYNCEUS_DATA = path.join(scratch, 'data');
 process.env.LYNCEUS_PLUGINS = path.join(scratch, 'plugins');
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(scratch, 'none.json');
+process.env.LYNCEUS_SESSIONS = path.join(scratch, 'sessions');
+process.env.CODEX_HOME = path.join(scratch, 'codex');
+process.env.LYNCEUS_CODEX_SESSIONS = path.join(scratch, 'codex', 'sessions');
+process.env.LYNCEUS_CODEX_ARCHIVED_SESSIONS = path.join(scratch, 'codex', 'archived_sessions');
+process.env.LYNCEUS_PROFILE_CMD = path.resolve('test/stub-profile.mjs');
+process.env.LYNCEUS_PROFILES = path.join(scratch, 'profiles');
+process.env.LYNCEUS_GH = path.resolve('test/stub-gh.mjs');
+process.env.STUB_GH_STATE = path.join(scratch, 'gh.json');
 fs.cpSync(path.join(path.dirname(FIXTURES), 'plugins'), process.env.LYNCEUS_PLUGINS, { recursive: true });
 const { act, Conflict, actNames, caseless } = await import('../src/write.mjs');
 const { tasksOf, scanQueue, rankOf, taskRepo } = await import('../src/vault.mjs');
 const { leadingKey } = await import('../src/markers.mjs');
 const { today, config } = await import('../src/config.mjs');
+const { writeMovedStages } = await import('../src/model.mjs');
 
 beforeEach(() => {
+  fs.rmSync(process.env.LYNCEUS_CONFIG_LOCAL, { force: true });
   fs.rmSync(vault, { recursive: true, force: true });
   fs.cpSync(FIXTURES, vault, { recursive: true });
   fs.mkdirSync(path.join(vault, '..', 'projects', 'app'), { recursive: true });
@@ -1073,6 +1084,121 @@ test('removing the Stage line of a loose plan note keeps it a feature: the line 
   refused(rel, { action: 'key', key: 'Nope', value: '' });
 });
 
+// ---- repository stage pins -------------------------------------------------------
+
+const stages = [
+  { id: 'scope', label: 'Outline', done: 'hasTickets', next: ['ship'] },
+  { id: 'audit', label: 'Code check', aliases: ['Inspect'], done: 'reviewed' },
+  { id: 'ship', label: 'Publish', done: 'delivered' },
+  { id: 'soak', label: 'Observe', done: 'monitored', auto: true },
+  { id: 'archive', label: 'Complete', done: 'closed', final: true },
+];
+const workflows = (entries) => fs.writeFileSync(process.env.LYNCEUS_CONFIG_LOCAL, JSON.stringify({ workflows: entries }));
+const stage = (value) => ({ action: 'key', key: 'Stage', value });
+const pin = (file, value) => act({ file, ...stage(value) });
+const unpin = (file) => {
+  pin(file, '');
+  assert.doesNotMatch(read(file), /^\*\*Stage:\*\*/m);
+};
+
+test('Stage: check the computed stage, then the current pin, accepting an alias, a label and a next id', () => {
+  workflows({ app: stages });
+  const file = 'Plans/app/new.md';
+  write(file, '# New\n\n**Kind:** feature\n');
+  refused(file, stage('Observe'), /"scope" may not move to "soak"/);
+  refused(file, { ...stage('Observe'), key: ['Stage'] }, /cannot be edited/);
+  refused(file, stage('ship'), /Code check/);
+  write(file, read(file) + '\n## Tasks\n- [x] Ready\n');
+  fs.mkdirSync(path.join(vault, 'Plans/app/new/reviews'), { recursive: true });
+  write('Plans/app/new/reviews/round-1.md', '# Review\n- [x] Checked\n');
+  for (const value of ['iNsPeCt', 'Outline', 'ship']) {
+    pin(file, value);
+    assert.ok(read(file).includes(`**Stage:** ${value}\n`));
+  }
+  unpin(file);
+});
+
+test('Stage: a fenced example cannot hide the real pin from a move or its removal', () => {
+  const example = '# Board\n\n~~~\n## Example\n**Stage:** Done\n~~~\n\n';
+  write(BOARD, example + '**Stage:** Build\n');
+  pin(BOARD, 'Deliver');
+  assert.equal(read(BOARD), example + '**Stage:** Deliver\n');
+  pin(BOARD, '');
+  assert.equal(read(BOARD), example + '**Kind:** feature\n');
+});
+
+test('Stage: a jump, unknown word, stale pin or invalid override leaves the note intact and can always be cleared', () => {
+  for (const [current, value, why, entry = stages] of [
+    ['Outline', 'Complete', /"scope" may not move to "archive"/],
+    ['Outline', 'Inspect later', /Outline, Code check, Publish, Observe, Complete/],
+    ['Removed', 'Inspect', /Remove the unknown stage "Removed" first/],
+    ['Outline', 'Inspect', /the workflow has no stages/, []],
+  ]) {
+    workflows({ app: entry, default: stages });
+    write(BOARD, `# Board\n\n**Stage:** ${current}\n`);
+    refused(BOARD, stage(value), why);
+    refused(BOARD, { ...stage(value), auto: true }, why);
+    unpin(BOARD);
+    assert.match(read(BOARD), /\*\*Kind:\*\* feature/);
+  }
+});
+
+test('Stage: a cold profile and the reserved name alone allow built-in moves, even on the first write', () => {
+  for (const repo of ['cold', 'default']) {
+    const file = `Plans/${repo}/work.md`;
+    fs.mkdirSync(path.join(vault, 'Plans', repo, 'work', 'issues'), { recursive: true });
+    assert.throws(() => pin(file, 'Done'), /"plan" may not move to "done"/);
+    assert.equal(fs.existsSync(path.join(vault, file)), false);
+    pin(file, 'Tickets');
+    assert.match(read(file), /\*\*Stage:\*\* Tickets/);
+    unpin(file);
+  }
+});
+
+test('Stage: other notes and other keys keep working under an invalid override', () => {
+  workflows({ app: [] });
+  const project = 'Plans/app/project.md';
+  write(project, '# Project\n');
+  for (const file of [project, INBOX]) {
+    pin(file, 'Other');
+    assert.match(read(file), /\*\*Stage:\*\* Other/);
+  }
+  act({ action: 'key', file: BOARD, key: 'Now', value: 'Paused' });
+  assert.match(read(BOARD), /\*\*Now:\*\* Paused/);
+});
+
+test('Closed checks project backlog evidence under a default workflow', async () => {
+  const project = 'Plans/app/project.md', backlog = 'Plans/app/backlog.md';
+  write(project, '# Project\n- [x] #me Done\n');
+  write(backlog, '- [/] #ai Outstanding\n');
+  workflows({ default: [stages[2], stages[4]] });
+  const { profileNow } = await import('../src/profile.mjs');
+  await profileNow(path.join(config.projectsDir, 'app'));
+  const close = { action: 'key', key: 'Closed', value: '2026-12-26' };
+  refused(project, close, /Finish the tickets and tasks/);
+  write(backlog, '- [-] #ai Outstanding\n');
+  refused(project, { ...close, action: ['key'] }, /Unknown action/);
+  refused(project, { action: ['close'], tasks: 'keep' }, /Unknown action/);
+  act({ file: project, ...close });
+  assert.match(read(project), /Closed:\*\* 2026-12-26/);
+});
+
+test('Stage: only writeMovedStages records an automatic move to the already current stage', () => {
+  const file = 'Plans/app/auto.md';
+  fs.mkdirSync(path.join(vault, 'Plans/app/auto/reviews'), { recursive: true });
+  write('Plans/app/auto/reviews/round-1.md', '# Review\n- [x] Checked\n');
+  const before = '# Board\n\n**Stage:** Observe\n**Monitored:** 2026-12-26 ok\n\n## Tasks\n- [x] Ready\n';
+  write(file, before);
+  workflows({ app: [], default: stages });
+  writeMovedStages();
+  assert.equal(read(file), before, 'an invalid override must never advance a pin through the fallback');
+  workflows({ app: stages });
+  refused(file, stage('Complete'), /"archive" may not move to "archive"/);
+  writeMovedStages();
+  assert.equal(read(file), before.replace('Observe', 'Complete'));
+  unpin(file);
+});
+
 // ---- writes added for the MCP tools --------------------------------------------------------------------------------
 
 test('finish: [x], the ✅ date and the result: sub-line in one write; the blocked: line goes; the rest of the note is as it was', () => {
@@ -1282,4 +1408,51 @@ test('newFeature distinguishes a same-named external worktree from the requested
   const create = repo => actInternal({ action: 'newFeature', repo, title: 'Folder identity' });
   assert.throws(() => create('app-other'), /worktree folder/);
   assert.equal(create('app').file, 'Plans/app/folder-identity.md');
+});
+
+test('a selected spec prevents a stale Stage or Closed edit from creating a sibling home', () => {
+  workflows({ app: [] });
+  const file = 'Plans/app/old.md';
+  fs.mkdirSync(path.join(vault, 'Plans/app/old'));
+  write('Plans/app/old/spec.md', '# Old\n');
+  for (const body of [stage('Plan'), stage(''), { action: 'close', tasks: 'keep' },
+    { action: 'key', key: 'Closed', value: '' }]) {
+    assert.throws(() => act({ file, ...body }), Conflict);
+    assert.equal(fs.existsSync(path.join(vault, file)), false);
+  }
+  refused('Plans/app/old/spec.md', stage('Plan'), /no stages/);
+});
+
+test('Stage history survives clearing, setting and auto-advancing Stage', () => {
+  const file = 'Plans/app/history.md';
+  const head = '# History\n\n**Kind:** feature\n**Stage history:** Plan\n';
+  write(file, head + '**Stage**: Lost\n');
+  unpin(file);
+  assert.equal(read(file), head);
+  pin(file, 'Tickets');
+  assert.ok(read(file).startsWith(head));
+  write(file, head + '**Stage:** Monitor\n**Monitored:** 2026-12-26 ok\n');
+  writeMovedStages();
+  assert.equal(read(file), head + '**Stage:** Done\n**Monitored:** 2026-12-26 ok\n');
+});
+
+test('CRLF header edits replace and clear exact fields alongside Stage history', () => {
+  const file = 'Plans/app/windows.md';
+  const head = '# Windows\r\n\r\n**Kind:** feature\r\n**Stage history:** Earlier\r\n';
+  const tail = '**Now:** Draft\r\n\r\n## Tasks\r\n';
+  write(file, head + '**Stage:** Plan\r\n' + tail);
+  pin(file, 'Tickets');
+  assert.equal(read(file), head + '**Stage:** Tickets\r\n' + tail);
+  unpin(file);
+  assert.equal(read(file), head + tail);
+  act({ action: 'key', file, key: 'Now', value: 'Ready' });
+  assert.equal(read(file), head + tail.replace('Draft', 'Ready'));
+  pin(file, 'Tickets');
+  assert.equal(read(file), head + '**Now:** Ready\r\n\r\n**Stage:** Tickets\r\n\r\n## Tasks\r\n');
+  write(file, head + '**Stage:** Monitor\r\n**Monitored:** 2026-12-26 ok\r\n');
+  writeMovedStages();
+  assert.equal(read(file), head + '**Stage:** Done\r\n**Monitored:** 2026-12-26 ok\r\n');
+  write(file, '# Old\r\n**Stage:** Plan\r\n');
+  unpin(file);
+  assert.equal(read(file), '# Old\r\n**Kind:** feature\r\n');
 });

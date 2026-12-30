@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import http from 'node:http';
@@ -43,6 +44,17 @@ put('Workflow/01 Places.md', '# Places\n\n| ID | Place | Holds |\n| --- | --- | 
 put('Workflow/04 Flows.md', '# Flows\n\n## W1 Daily\n\nread the inbox\n\n## W8 Feature work\n\nplan, tickets, build\n\n### step\n\nmore of W8\n\n## W9 Weekly\n\nother\n');
 put('Workflow/07 Gaps.md', '# Gaps\n\n- [ ] G5 the gap line\n  - detail of G5\n- [ ] G6 another\n');
 
+// The startup scan runs before the first profile answer. No note change should be needed to retry it.
+const coldFile = 'Plans/cold/soak.md';
+put(coldFile, '# Cold\n**Stage:** Soak\n**Monitored:** 2026-12-26 ok\n\n## Tasks\n- [x] Built\n');
+put('Plans/cold/soak/reviews/round-1.md', '# Review\n');
+const local = path.join(root, 'none.json');
+fs.writeFileSync(local, JSON.stringify({ workflows: { cold: [
+  { id: 'ship', label: 'Ship', done: 'delivered' },
+  { id: 'soak', label: 'Soak', done: 'monitored', auto: true },
+  { id: 'archive', label: 'Archive', done: 'closed', final: true },
+] } }));
+
 let port, child, log = '';
 const call = (body, { headers = {}, method = 'POST', pathname = '/mcp' } = {}) => new Promise((resolve, reject) => {
   const data = body === undefined ? null : typeof body === 'string' ? body : JSON.stringify(body);
@@ -65,10 +77,11 @@ before(async () => {
   child = spawn(process.execPath, [path.resolve(here, '../src/server.mjs')], {
     cwd: path.resolve(here, '..'),
     env: {
-      ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects,
+      ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_PR_TTL_MS: '500', LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: projects,
       LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: path.join(root, 'codex-archived'),
       LYNCEUS_TODAY: '2026-12-09', LYNCEUS_POLL: '1000', LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state.json'), STUB_FAIL: '2', LYNCEUS_USAGE_DIR: path.join(root, 'usage'),
       LYNCEUS_PROFILE_CMD: path.join(here, 'stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'), LYNCEUS_GH: path.join(here, 'stub-gh.mjs'), STUB_GH_STATE: path.join(root, 'gh.json'),
+      LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -84,6 +97,11 @@ after(async () => {
   // Wait for the server to end, so no file is written into the folder while it is removed.
   if (child && child.exitCode === null) await new Promise((r) => { child.once('exit', r); child.kill(); });
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('profile completion retries a cold automatic move without another note event', async (t) => {
+  t.after(() => fs.unlinkSync(local));
+  assert.ok(await until(() => note(coldFile).includes('**Stage:** Archive')), note(coldFile));
 });
 
 test('initialize answers the protocol version, tools capability, server info and instructions', async () => {
@@ -331,7 +349,7 @@ test('fit: a short list is whole; a long one is cut under the limit with a last 
   // Importing the module starts the timers of model.mjs: point them all at the scratch folder and the stub.
   Object.assign(process.env, {
     LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data-unit'), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'), LYNCEUS_SESSIONS: path.join(root, 'sessions'), LYNCEUS_PROJECTS: projects,
-    LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state-unit.json'),
+    LYNCEUS_CODEX_SESSIONS: path.join(root, 'codex'), LYNCEUS_CLAUDE: path.join(here, 'stub-claude.mjs'), STUB_STATE: path.join(root, 'state-unit.json'), LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'),
   });
   const { fit, MAX_CHARS } = await import('../src/mcp-tools.mjs');
   assert.equal(fit(['a', 'b'], 'x'), 'a\nb');
@@ -801,4 +819,267 @@ test('none of the write tools starts a `claude -p` call', async () => {
   await okText('task_add', { file: BOARD, text: 'One more', owner: 'me' });
   await okText('decision_add', { file: BOARD, text: 'Another decision' });
   assert.equal(pLog(), before);
+});
+
+const customStages = [
+  { id: 'draft', label: 'Draft', done: 'hasPlan' },
+  { id: 'make', label: 'Make', done: 'reviewed' },
+  { id: 'ship', label: 'Ship', done: 'delivered', aliases: ['Deliver'] },
+  { id: 'watch', label: 'Soak', done: 'monitored' },
+  { id: 'end', label: 'Closed', done: 'closed', final: true },
+];
+function withStages(t, stages) {
+  const file = path.join(root, 'none.json');
+  fs.writeFileSync(file, JSON.stringify({ workflows: { app: stages } }));
+  t.after(() => fs.unlinkSync(file));
+}
+
+for (const [label, step] of [['Ship', 'deliver'], ['Soak', 'monitor']]) {
+  test(`next and the page offer ${step} at ${label} with the original step id`, async (t) => {
+    withStages(t, customStages);
+    put('Plans/app/custom.md', `# Custom\n\n**Stage:** ${label}\n`);
+    put('Plans/app/custom/issues/01-test.md', '# Test\n\n**Status:** done\n');
+    put('Plans/app/custom/reviews/round-1.md', '# Review\n- [x] Checked\n');
+    git(path.join(projects, 'app'), 'update-ref', 'refs/heads/custom', 'HEAD');
+    const f = await page('/api/feature?key=app/custom');
+    assert.equal(f.stage, label);
+    assert.equal(f[step].open, true);
+    assert.ok(f[step].prompt);
+    assert.deepEqual(f.steps.filter((s) => ['deliver', 'monitor'].includes(s.step) && s.offered).map((s) => s.step), [step]);
+    const next = await okText('next', { key: f.key });
+    assert.ok(next.startsWith(`app/custom · stage ${label}`));
+    const line = next.split('\n').find((l) => l.startsWith('Do now:'));
+    assert.ok(line.includes(`"step":"${step}"`) && line.includes(label), line);
+  });
+}
+
+test('next has no suggested call for a file fact, even under the id deliver', async (t) => {
+  withStages(t, [{ id: 'deliver', label: 'Audit', done: 'file:audit.md' }, ...customStages.map(s => ({ ...s, aliases: [] }))]);
+  put('Plans/app/audit.md', '# Audit\n\n**Stage:** Audit\n');
+  const text = await okText('next', { key: 'app/audit' });
+  assert.match(text, /^Do now: No "do" step fits stage Audit\./m);
+  assert.doesNotMatch(text, /^Do now: .*do \{/m);
+});
+
+test('feature and next report stale pins and every workflow error while fallback moves stay blocked', async (t) => {
+  withStages(t, [{ id: 'invalid', done: 'unknown' }]);
+  put('Plans/app/broken.md', '# Broken\n\n**Stage:** Lost\n');
+  const f = await page('/api/feature?key=app/broken');
+  assert.equal(f.workflowSource, 'builtin');
+  assert.equal(f.stageSource, 'files');
+  assert.equal(f.stalePin.word, 'Lost');
+  assert.ok(f.workflowErrors.length >= 4);
+  for (const tool of ['feature', 'next']) {
+    const lines = (await okText(tool, { key: f.key })).split('\n');
+    for (const error of f.workflowErrors) assert.ok(lines.includes(`Workflow: ${error}`), error);
+    assert.ok(lines.some((l) => l.includes('Lost') && l.includes(f.stalePin.labels.join(', '))));
+  }
+  for (const key of ['app/broken', 'app/ship']) {
+    const pageData = await page('/api/feature?key=' + key);
+    assert.ok(pageData.stages.every((s) => s.state === 'current' ? s.allowed : !s.allowed && s.why));
+  }
+});
+
+test('a stale pin alone blocks other destinations, and a reserved repo name still permits planning', async (t) => {
+  withStages(t, customStages);
+  put('Plans/app/stale.md', '# Stale\n\n**Stage:** Lost\n');
+  const stale = await page('/api/feature?key=app/stale');
+  assert.deepEqual(stale.stalePin, { word: 'Lost', labels: customStages.map((s) => s.label) });
+  assert.ok(stale.stages.filter((s) => s.state !== 'current').every((s) => !s.allowed && s.why.includes('Lost')));
+  put('Plans/default/first.md', '# First\n\n**Stage:** Plan\n');
+  const next = await okText('next', { key: 'default/first' });
+  assert.match(next, /always means the fallback/);
+  assert.match(next, /^Do now: do .*"step":"plan"/m);
+});
+
+test('both session routes carry only the linked workflow names needed for signals', async (t) => {
+  withStages(t, customStages);
+  const id = '01550000-1234-4321-8123-000000000004';
+  const timestamp = new Date().toISOString();
+  const log = [
+    { type: 'session_meta', payload: { id, cwd: tree, timestamp } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Check the board' } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: '::signal {"type":"stage","to":"Deliver"}' } },
+  ];
+  fs.writeFileSync(path.join(root, 'codex', `rollout-test-${id}.jsonl`), log.map((row) => JSON.stringify({ timestamp, ...row })).join('\n') + '\n');
+  const summary = await until(async () => (await page('/api/sessions')).find((s) => s.id === 'codex:' + id));
+  assert.ok(summary);
+  const detail = await page('/api/session?id=' + summary.id);
+  for (const s of [summary, detail]) {
+    const link = s.features.find((f) => f.key === 'app/board');
+    assert.deepEqual(link.stages.find((stage) => stage.id === 'ship'), { id: 'ship', label: 'Ship', aliases: ['Deliver'] });
+  }
+  assert.equal(detail.signals[0].to, 'Deliver', 'the original signal stays in the log');
+});
+
+test('incomplete local JSON keeps Board and next readable and blocks writes until repair', async (t) => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/app/ship.md';
+  const before = note(file);
+  const post = () => call({ action: 'close', tasks: 'keep', file },
+    { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  fs.writeFileSync(local, '{"workflows":{');
+  const board = await page('/api/board');
+  assert.ok(board.features.some(f => f.key === 'app/ship'));
+  assert.match(await okText('next', { key: 'app/ship' }), /Workflow: .*settings/i);
+  assert.match(await okText('next', { key: 'cold/soak' }), /Workflow: .*settings/i);
+  assert.equal((await post()).status, 400);
+  assert.equal(note(file), before);
+  fs.writeFileSync(local, '{}');
+  assert.equal((await page('/api/feature?key=app/ship')).deliver.open, true);
+});
+
+test('a stale Close for the sibling of a spec cannot replace the home note', async (t) => {
+  withStages(t, []);
+  const file = 'Plans/app/legacy.md';
+  const spec = 'Plans/app/legacy/spec.md';
+  put(spec, '# Legacy\n');
+  const r = await call({ action: 'close', tasks: 'keep', file },
+    { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  assert.equal(r.status, 409);
+  assert.equal(fs.existsSync(path.join(vault, file)), false);
+  assert.equal(note(spec), '# Legacy\n');
+});
+
+test('short project workflows keep outstanding tasks on both open lists', async t => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/ongoing/project.md';
+  put(file, '# Ongoing\n\n## Tasks\n- [ ] #me Check inventory\n');
+  fs.writeFileSync(local, JSON.stringify({ workflows: { ongoing: [customStages[2], customStages[4]] } }));
+  const detail = () => page('/api/feature?key=ongoing');
+  assert.ok(await until(async () => (await detail()).workflowSource === 'repo'));
+  const f = await detail();
+  assert.equal(f.progress.total, 1);
+  assert.equal(f.progress.done, 0);
+  assert.equal(f.finished, false);
+  assert.match(await okText('features', {}), /ongoing · Ship/);
+  assert.ok((await pageRows()).some(r => r.file === file && r.label === 'Check inventory'));
+  put(file, note(file).replace('[ ]', '[x]'));
+  assert.equal((await detail()).finished, true);
+});
+
+test('project backlog tasks hold delivery on both open lists without absorbing child features', async t => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/inventory/project.md', backlog = 'Plans/inventory/backlog.md';
+  put(file, '# Inventory\n\n- [x] #me Count stock\n');
+  put(backlog, '# Backlog\n- [ ] #me Check inventory\n- [-] #ai Dropped\n- [ ] Untagged\n');
+  put('Plans/inventory/child.md', '# Child\n**Kind:** feature\n- [ ] #me Child task\n');
+  put('Plans/inventory/child/plan.md', '- [ ] #ai Child plan task\n');
+  fs.writeFileSync(local, JSON.stringify({ workflows: { inventory: [customStages[2], customStages[4]] } }));
+  const detail = () => page('/api/feature?key=inventory');
+  assert.ok(await until(async () => (await detail()).workflowSource === 'repo'));
+  assert.match(await okText('features', {}), /inventory · Ship/);
+  const row = (await pageRows()).find(r => r.file === backlog);
+  assert.equal(row?.group.key, 'inventory');
+  assert.deepEqual((await detail()).progress, { unit: 'tasks', done: 1, total: 2 });
+  const close = await call({ action: 'close', tasks: 'keep', file },
+    { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+  assert.equal(close.status, 400);
+  assert.doesNotMatch(note(file), /Closed/);
+  put(backlog, note(backlog).replace('[ ] #me', '[ ] #ai'));
+  const agent = (await pageRows()).find(r => r.file === backlog);
+  assert.equal(agent.start.ready, false);
+  assert.match(agent.start.why, /only the tasks of its home note/);
+  put(backlog, note(backlog).replace('[ ] #ai', '[x] #ai'));
+  assert.equal((await detail()).finished, true);
+  assert.doesNotMatch(await okText('features', {}), /inventory · /);
+  assert.ok((await pageRows()).some(r => r.group.key === 'inventory/child' && r.label === 'Child task'));
+});
+
+// Warm the main profile and prove the move would otherwise be allowed. The
+// stricter session arrives after that read, with no request to index it.
+async function lateSession(t, repo) {
+  const main = path.join(projects, repo), cwd = main + '-session';
+  fs.mkdirSync(main);
+  fs.mkdirSync(cwd);
+  git(main, 'init', '-q', '-b', 'main');
+  git(main, 'commit', '-q', '--allow-empty', '-m', 'delivered');
+  git(main, 'update-ref', 'refs/heads/work', 'HEAD');
+  fs.writeFileSync(path.join(root, 'profiles', repo + '-session.json'), JSON.stringify({ config: { review: { pr: '/open-pr' } } }));
+  const file = `Plans/${repo}/work.md`, control = `Plans/${repo}/control.md`;
+  const before = '# Work\n**Kind:** feature\n**Stage:** Plan\n\n## Tasks\n- [x] Built\n';
+  put(file, before);
+  put(control, before);
+  const settings = auto => fs.writeFileSync(local, JSON.stringify({ workflows: { [repo]: [
+    { id: 'plan', label: 'Plan', done: 'hasPlan', auto }, customStages[2], customStages[4],
+  ] } }));
+  settings(false);
+  t.after(() => fs.unlinkSync(local));
+  const detail = () => page(`/api/feature?key=${repo}/work`);
+  assert.ok(await until(async () => (await detail()).steps.some(s => s.step === 'close' && s.offered)));
+  const id = randomUUID(), timestamp = new Date().toISOString();
+  fs.writeFileSync(path.join(root, 'codex', `rollout-test-${id}.jsonl`), [
+    { type: 'session_meta', payload: { id, cwd, timestamp } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Review ' + path.join(vault, file) } },
+  ].map(row => JSON.stringify({ timestamp, ...row })).join('\n') + '\n');
+  return { file, before, control, settings, detail };
+}
+
+test('automatic pins refresh a late session before the settings scan without a GET', async t => {
+  const { file, before, control, settings, detail } = await lateSession(t, 'lateauto');
+  settings(true);
+  assert.ok(await until(() => note(control).includes('**Stage:** Ship')));
+  assert.equal(note(file), before);
+  assert.match((await detail()).workflowErrors.join(), /reviewed/);
+});
+
+for (const [repo, edit] of [
+  ['lateclose', { action: 'close', tasks: 'keep' }],
+  ['latekey', { action: 'key', key: 'Closed', value: '2026-12-26' }],
+  ['latepin', { action: 'key', key: 'Stage', value: 'Ship' }],
+]) {
+  test(`${edit.key || 'Close'} refreshes a late session before the write without a GET`, async t => {
+    const { file, before } = await lateSession(t, repo);
+    const result = await call({ ...edit, file },
+      { pathname: '/api/act', headers: { origin: `http://127.0.0.1:${port}` } });
+    assert.equal(result.status, 400, result.text);
+    assert.match(result.json.error, /reviewed/);
+    assert.equal(note(file), before);
+  });
+}
+
+test('a settings-only auto edit persists the new stage after watchers settle', async t => {
+  t.after(() => fs.unlinkSync(local));
+  const file = 'Plans/live/soak.md';
+  const before = '# Live\n**Stage:** Soak\n**Monitored:** 2026-12-26 ok\n\n## Tasks\n- [x] Built\n';
+  const settings = auto => JSON.stringify({ workflows: { live: customStages.map(s => s.id === 'watch' ? { ...s, auto } : s) } });
+  fs.writeFileSync(local, settings(false));
+  put(file, before);
+  put('Plans/live/soak/reviews/round-1.md', '# Review\n');
+  const detail = () => page('/api/feature?key=live/soak');
+  assert.ok(await until(async () => {
+    const f = await detail();
+    return f.stage === 'Soak' && !f.workflowErrors.length && !f.blockedPin;
+  }));
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  assert.equal(note(file), before);
+  fs.writeFileSync(local + '.tmp', settings(true));
+  fs.renameSync(local + '.tmp', local);
+  assert.ok(await until(() => note(file) === before.replace('**Stage:** Soak', '**Stage:** Closed')), note(file));
+  assert.equal((await detail()).stageMoved, null);
+});
+
+test('changed PR facts persist an automatic Ship move without another note event', async (t) => {
+  withStages(t, customStages.map(s => s.id === 'ship' ? { ...s, auto: true } : s));
+  git(path.join(projects, 'app'), 'init', '-q', '--bare', path.join(root, 'origin.git'));
+  git(path.join(projects, 'app'), 'remote', 'add', 'origin', path.join(root, 'origin.git'));
+  const file = 'Plans/app/refresh.md';
+  const url = 'https://github.com/example/app/pull/42';
+  const state = (state) => fs.writeFileSync(path.join(root, 'gh.json'), JSON.stringify({ [url]: { state, reviewDecision: 'APPROVED' } }));
+  const detail = () => page('/api/feature?key=app/refresh');
+  state('OPEN');
+  put(file, '# Refresh\n**Stage:** Ship\n**PR:** ' + url + '\n\n## Tasks\n- [x] Built\n');
+  put('Plans/app/refresh/reviews/round-1.md', '# Review\n');
+  assert.ok(await until(async () => {
+    const f = await detail();
+    return f.stage === 'Ship' && !f.workflowErrors.length && !f.blockedPin;
+  }));
+  // Let the two-second note watcher and the profile retry drain before changing only the stub.
+  await new Promise(resolve => setTimeout(resolve, 2400));
+  const before = note(file);
+  assert.match(before, /Stage:\*\* Ship/);
+  state('MERGED');
+  assert.ok(await until(async () => (await detail()).stage === 'Soak'));
+  assert.ok(await until(() => note(file) === before.replace('**Stage:** Ship', '**Stage:** Soak')), note(file));
+  assert.equal((await detail()).stageMoved, null);
 });

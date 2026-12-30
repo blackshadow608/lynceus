@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 
 // `npm run -s tickets`: text from the same items the Queue page shows; read-only.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-tickets-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 fs.cpSync(path.resolve('test/fixtures/vault'), vault, { recursive: true });
 fs.mkdirSync(path.join(root, 'projects', 'app'), { recursive: true });

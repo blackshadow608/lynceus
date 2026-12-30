@@ -6,6 +6,7 @@ import path from 'node:path';
 
 // "Check with AI": the lists the server sends, the checks of the answer, and the call through the stub Claude.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-wording-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const state = path.join(root, 'state.json');
 Object.assign(process.env, {

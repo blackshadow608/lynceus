@@ -63,3 +63,5 @@ Launch reads folder trust again after preparation. Codex also checks after model
 `watchPreflight` in `public/app.js` checks the restored draft’s folder and accepts only the latest reply for the current form. Loading or saving Codex model choices cannot clear a readiness block. The server still checks every launch.
 
 The sidebar uses the same safe-mode Claude probe and response validation as diagnostics. See [usage providers](usage-providers.md) for intervals, optional collectors, error states and adding another adapter.
+
+Delivery, monitoring and cleanup forms recheck the current feature offer before dispatch. A stale form receives a conflict if a workflow edit or lost evidence has withdrawn the step. The check reads without recording a visit or building a summary.

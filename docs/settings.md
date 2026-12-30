@@ -25,6 +25,7 @@
 | `rulesEntries` | none | none |
 | `executors` (external agents, `docs/executors.md`) | none | none |
 | `worktreeSetup`, `codex*` | none | see `docs/worktrees.md`, `docs/codex.md` |
+| `workflows` (a repo's own stage sequence, `docs/stages.md`) | none: `stages` of `workflow.json` | none |
 
 `~/` is expanded in every path key and variable.
 
@@ -76,6 +77,36 @@ The flow calls skills of Matt Pocock's repo (MIT). The repo holds no copy: `skil
 - `GET /api/settings` gives the page `branchPrefix`, `ticketKey` and `ticketKeyExample`: the page reads them once at load and uses them for its key checks, the new-feature text and the placeholders, so a custom `ticketKey` is not refused by the page.
 
 - `rulesEntries`: a list of `{ "name", "file" }`. Each file is a place that must point to `Workflow/`; the Rules page checks it like the built-in entry points (`docs/rules-page.md`). An item with no name or no file is dropped.
+
+## Repo workflows
+
+Set `workflows` in Lynceus’s `config.local.json`. Use the repository folder name under `projectsDir` as the key. Only explicit keys count, including for names like `constructor`. Each value can be an array of [stages](stages.md#the-workflow-contract) or an object with just one key, `"stages"`, holding that array. Use unquoted booleans for `auto` and `final`. Put review before delivery and monitoring after it. An extra `next` destination still requires the preceding evidence. A change takes effect on the next scan. The server watches the local settings file and rechecks automatic stage moves after a save, including when an editor replaces the file.
+
+`workflowFor(repo)` tries the repository entry, then `workflows.default`, then the built-in stages. The key `default` always selects the shared fallback, even for a folder named `default`. If an entry fails validation, the page and MCP show the errors and use the next valid sequence for reading. Include `reviewed` when either the main checkout or the folder selected for the feature’s PR step has `[review] pr`. With no listed worktrees, that folder can come from a prior linked session. Fix the entry before setting or advancing a pin. **Compute it ›** can still clear the pin.
+
+During a live edit, a settings read error or incomplete JSON leaves the Board and MCP readable on the built-in stages. The error blocks advances and Close across repositories until the file is readable again. Reload after saving. Diagnostics omit the contents of the file.
+
+Use single spaces in labels and aliases. For a planning button, set `"start": "plan", "startLabel": "Write outline"`. See the [supported prompts and destinations](stages.md#the-workflow-contract) for the other choices.
+
+```json
+{
+  "workflows": {
+    "default": [
+      { "id": "plant", "label": "Plant", "done": "planted" },
+      { "id": "plan", "label": "Plan", "done": "hasPlan" },
+      { "id": "build", "label": "Build", "done": "reviewed" },
+      { "id": "ship", "label": "Ship", "done": "delivered" },
+      { "id": "closed", "label": "Closed", "done": "closed", "final": true }
+    ],
+    "app": [
+      { "id": "plant", "label": "Plant", "done": "planted" },
+      { "id": "build", "label": "Build", "done": "reviewed" },
+      { "id": "ship", "label": "Ship", "done": "delivered" },
+      { "id": "closed", "label": "Closed", "done": "closed", "final": true }
+    ]
+  }
+}
+```
 
 ## No vault
 

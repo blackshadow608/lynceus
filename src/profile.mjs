@@ -135,9 +135,9 @@ function read(dir) {
         (e, out, err) => resolve(e ? failed({ ...e, stderr: err }, file) : parse(String(out))));
     })();
   }).then((value) => {
-    const before = cache.get(dir)?.value;
     cache.set(dir, { stamp: stampOf(dir, value), value });
-    if (!before || JSON.stringify(before) !== JSON.stringify(value)) for (const fn of followers) { try { fn(); } catch (e) { console.error(e.message); } }
+    // Even an identical answer ends the reading state and can unblock a workflow.
+    for (const fn of followers) { try { fn(); } catch (e) { console.error(e.message); } }
     return value;
   }).finally(() => inflight.delete(dir));
   inflight.set(dir, job);
@@ -146,15 +146,19 @@ function read(dir) {
 
 const fresh = (dir) => { const hit = cache.get(dir); return hit && hit.stamp === stampOf(dir, hit.value) ? hit.value : null; };
 
+// A built-in workflow can report a pending read without starting one.
+export const profileReading = (dir) => inflight.has(dir);
+
 // The profile of the repo of `dir` for a page: `{ source, warnings, config, error }`. Never waits. A missing or
-// changed answer starts one background read (the pages are told when it ends) and the page gets the old answer,
-// or `{ reading: true }` when there is none yet. `source` is null for "no profile: defaults" and for a failed loader
+// changed answer starts one background read. Keep previous fields for display, flagged as reading
+// until the loader answers. `source` is null for "no profile: defaults" and for a failed loader
 // (`error` then says why).
 export function profileOf(dir) {
   const hit = fresh(dir);
   if (hit) return hit;
   read(dir);
-  return cache.get(dir)?.value || READING;
+  const previous = cache.get(dir)?.value;
+  return previous ? { ...previous, reading: true } : READING;
 }
 
 // The same answer, but waiting for the loader when it is not known: for a click ("Make worktree") and the queue's check.

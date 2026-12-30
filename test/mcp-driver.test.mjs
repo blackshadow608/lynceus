@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 // Only stubs: no real `claude --bg` (the stub writes the review rounds, ticks the tickets and commits in the worktree).
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-mcp-drv-')));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 const app = path.join(projects, 'app');

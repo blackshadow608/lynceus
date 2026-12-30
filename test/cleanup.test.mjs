@@ -18,6 +18,7 @@ for (const d of [profiles, vault, data, path.join(root, 'sessions')]) fs.mkdirSy
 Object.assign(process.env, {
   LYNCEUS_VAULT: vault, LYNCEUS_DATA: data, LYNCEUS_PROJECTS: projects, LYNCEUS_SESSIONS: path.join(root, 'sessions'),
   LYNCEUS_TODAY: '2026-12-07', LYNCEUS_GH: path.resolve('test/stub-gh.mjs'), STUB_GH_STATE: path.join(root, 'gh.json'), LYNCEUS_PROFILE_CMD: path.resolve('test/stub-profile.mjs'), LYNCEUS_PROFILES: profiles,
+  LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'),
 });
 const { feature, cleanupRan } = await import('../src/model.mjs');
 const { settleProfiles } = await import('../src/profile.mjs');

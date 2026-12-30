@@ -1,10 +1,13 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
-import { config, workflow, today as todayNow } from './config.mjs';
+import { config, today as todayNow } from './config.mjs';
+import { FACTS, factProse, workflowError, workflowFor } from './workflow-config.mjs';
+import { activeWork } from './work-state.mjs';
 import { worktreesOf } from './links.mjs';
-import { featureBranch, profileOf } from './profile.mjs';
+import { featureBranch, profileOf, treeSettings } from './profile.mjs';
 import { PR_URL, mainOf, isGitMain, hasRemote, branchDelivered, verifiedRelease, prFacts, prApproved, prMerged } from './stagegit.mjs';
 import { TASK, fenced, subLines, wordsOf, ownerOf, weekOf, priorityOf, dateOf, leadingKey, isTicketKey } from './markers.mjs';
 
@@ -38,6 +41,12 @@ function headOf(md) {
   return (i < 0 ? lines : lines.slice(0, i)).join('\n');
 }
 
+// Both the reader and the writer must distinguish Stage from Stage history.
+export function headerField(line) {
+  const m = line.replace(/\r$/, '').match(/^\*\*([^*]+?):?\*\*:?(?:\s+(.+))?$/);
+  return m && { key: m[1].trim(), value: m[2]?.trim() };
+}
+
 // `**Key:** value` lines above the first section: Goal, Status, Stage, ...
 function keyValues(md) {
   const out = [];
@@ -45,8 +54,8 @@ function keyValues(md) {
   const code = fenced(lines);
   for (const [i, line] of lines.entries()) {
     if (code[i]) continue;
-    const m = line.match(/^\*\*([^*]+?):?\*\*:?\s+(.+)$/);
-    if (m) out.push({ key: m[1].trim(), value: m[2].trim() });
+    const field = headerField(line);
+    if (field?.value !== undefined) out.push(field);
   }
   return out;
 }
@@ -230,10 +239,16 @@ const kvAll = (f, key) => f.kv.filter((k) => k.key.toLowerCase() === key).map((k
 // repo is the one tree (branch: `featureBranch` in src/profile.mjs, as "Make worktree" names it): an old feature planted in the main checkout, or one whose worktree was
 // removed, still needs its PR and its merge. A repo with no git folder has no tree; a feature already monitored ok or
 // closed was delivered, so a removed worktree line does not send it back. `prs`: the `**PR:**` lines.
-function deliveryOf(f, { delivered = false } = {}) {
+function deliveryOf(f, { delivered = false, guarded = false } = {}) {
   const one = (repo, branch) => {
     const main = mainOf(repo);
-    return { repo, main, branch: branch || (f.slug ? featureBranch(profileOf(main), f.slug) : null), remote: hasRemote(main) };
+    if (!branch && f.slug) {
+      if (guarded) {
+        const tree = treeSettings({ repo, slug: f.slug });
+        branch = tree.profile.reading ? null : tree.branch;
+      } else branch = featureBranch(profileOf(main), f.slug);
+    }
+    return { repo, main, branch, remote: hasRemote(main) };
   };
   const trees = f.worktrees.length
     ? f.worktrees.map((w) => one(w.repo, w.branch))
@@ -246,8 +261,8 @@ function deliveryOf(f, { delivered = false } = {}) {
 }
 
 // Shared by the stage rules, direct releases and the PR step. A tickets round is never a code review.
-function reviewFacts(f) {
-  const items = (f.tickets.length ? f.tickets : f.tasks).filter((t) => t.state !== 'cancelled');
+function reviewFacts(f, source) {
+  const { items } = activeWork(f, source);
   const last = f.rounds.find((r) => r.kind === 'code');
   return { items, built: items.length > 0 && items.every((t) => t.state === 'done'),
     clean: !!last && last.comments.every((c) => c.state === 'done') };
@@ -282,9 +297,12 @@ export function prStepOf(f) {
   return { built, clean, remote, urls };
 }
 
-// The rules a stage can name in `workflow.json` (`done`). Each reads the notes and git; none reads a `deploy.md`.
-function stagesOf(f) {
-  const { items, built, clean } = reviewFacts(f);
+// A configured path can skip planning steps, but cannot supply evidence for these facts.
+const requiresProof = (fact) => ['allTicketsDone', 'reviewed', 'delivered', 'monitored'].includes(fact)
+  || /^(checks|file):/.test(fact);
+
+// Each stage's done fact reads the notes and git.
+function stagesOf(f, sessionsFor) {
   const local = f.docs.map((d) => (f.folder ? d.rel.slice(f.folder.length + 1) : path.basename(d.rel)));
   // Only a feature has a worktree and a PR; a project or a plan file has none.
   const isFeature = f.kind === 'feature';
@@ -292,19 +310,40 @@ function stagesOf(f) {
   const monitoredOk = /^\d{4}-\d{2}-\d{2}\s+ok\b/i.test(kvAll(f, 'monitored').at(-1) || '');
   const evidence = kvAll(f, 'delivery');
   const direct = isFeature && !kvAll(f, 'pr').length && evidence.some((line) => /^direct\b/i.test(line));
-  const defs = workflow().stages;
-  const said = f.kv.find((k) => /^stage$/i.test(k.key))?.value.toLowerCase();
-  // A stage can also be named by an old word (`aliases`): `**Stage:** Review` is Build and review.
-  const explicit = said ? defs.findIndex((s) => [s.id, s.label.toLowerCase(), ...(s.aliases || [])].some((w) => said.startsWith(w))) : -1;
   const policies = direct ? kvAll(f, 'monitoring').filter(v => /^github-stable\b/.test(v)) : [];
-  const checkDirect = direct && built && clean && ((explicit < 0 && !closedNote) ||
-    (policies.length && (closedNote || ['monitor','done'].includes(defs[explicit]?.id))));
+  const { stages: defs, source: workflowSource, errors: workflowErrors } = workflowFor(f.repo, {
+    monitor: !!policies.length, worktrees: f.worktrees, sessionsFor,
+  });
+  const { items, built, clean } = reviewFacts(f, workflowSource);
+  const invalid = workflowError(workflowErrors);
+  const guarded = workflowSource !== 'builtin' || !!invalid;
+  const pin = kvAll(f, 'stage')[0];
+  const said = pin?.toLowerCase();
+  // Only legacy built-in pins can have text after the stage name.
+  const names = (s) => [s.id, s.label, ...(Array.isArray(s.aliases) ? s.aliases : [])]
+    .filter((w) => typeof w === 'string' && w).map((w) => w.toLowerCase());
+  const explicit = said ? defs.findIndex(s => names(s).some(w => guarded ? said === w : said.startsWith(w))) : -1;
+  const stalePin = pin && explicit < 0 ? { word: pin, labels: defs.map((s) => s.label) } : null;
+  const pinned = defs[explicit];
+  const pinnedFinal = pinned?.final && pinned.done === 'closed';
+  const checkDirect = direct && built && clean && (((guarded || explicit < 0) && !closedNote) ||
+    (policies.length && (closedNote || pinned?.done === 'monitored' || pinnedFinal)));
   const release = checkDirect && evidence.length === 1 && singleRepo(f)
     ? verifiedRelease(mainOf(f.repo), evidence[0], f.worktrees.map((w) => w.branch).filter(Boolean)) : null;
   const monitoring = stableMonitor(config.dataDir, f.key, policies, release, closedNote);
   let delivery = null;
   // An old monitor result must not hide a withdrawn release when the worktree is gone.
-  const dl = () => (delivery ||= deliveryOf(f, { delivered: (monitoredOk && !direct) || closedNote }));
+  const dl = () => (delivery ||= deliveryOf(f, { guarded, delivered: (!guarded && monitoredOk && !direct) || closedNote }));
+  // A short sequence may have no build or review stage. Its delivery action
+  // and its delivery fact still need all outstanding work resolved.
+  let deliveryBlock = null;
+  if (guarded && (isFeature || f.kind === 'project') && !closedNote) {
+    if (!built) {
+      deliveryBlock = 'Finish the tickets and tasks before delivery.';
+    } else if (f.rounds.some(r => r.done < r.total)) {
+      deliveryBlock = 'Resolve the open review comments before delivery.';
+    }
+  }
   const test = (rule) => {
     // A closed feature asks no PR and no git: what it needed is held, so its stage can reach Done.
     if (closedNote && isFeature && (rule === 'reviewed' || rule === 'delivered')) return true;
@@ -334,6 +373,7 @@ function stagesOf(f) {
     }
     // Deliver: a local repo, the feature branch is in the branch of the main checkout; a repo with a remote, every PR is merged.
     if (rule === 'delivered') {
+      if (deliveryBlock) return false;
       if (!isFeature || release) return true;
       const d = dl();
       if (direct && !d.trees.length) return false;
@@ -352,38 +392,38 @@ function stagesOf(f) {
     }
     return false; // `end`: the last stage has nothing after it
   };
-  let stages;
+  // Keep the built-in pin path lazy. Overrides need the same proof for computed
+  // progress, manual jumps, auto moves and pins already present on disk.
+  const done = guarded || explicit < 0 ? defs.map(s => test(s.done)) : null;
+  const gate = guarded ? defs.findIndex((s, i) => requiresProof(s.done) && !done[i]) : -1;
+  const missing = gate < 0 ? null : (defs[gate].done === 'delivered' && deliveryBlock) || `Complete ${defs[gate].label} first (${defs[gate].done}).`;
+  const blockedPin = gate >= 0 && explicit > gate ? `Cannot use the stage "${pin}". ${missing}` : null;
+  const workflowBlock = invalid || (stalePin && `Remove the unknown stage "${stalePin.word}" first.`);
+  const closeBlock = workflowBlock || missing;
   let ahead = [];
   let moved = null;
-  if (explicit >= 0) {
-    // The Stage line sets the stage. A stage marked `auto` moves on by itself once its rule holds:
-    // monitoring that went well ends the feature without a click.
-    let at = explicit;
-    if (monitoring && monitoring.status !== 'passed' && defs[at]?.id === 'done') {
-      const monitor = defs.findIndex(s => s.id === 'monitor');
+  let at = explicit;
+  if (blockedPin) {
+    at = gate;
+  } else if (explicit >= 0) {
+    if (monitoring && monitoring.status !== 'passed' && pinnedFinal) {
+      const monitor = defs.findIndex(s => s.done === 'monitored');
       if (monitor >= 0) at = monitor;
     }
-    while (at < defs.length - 1 && defs[at].auto && test(defs[at].done)) at++;
+    if (!workflowBlock) {
+      while (at < defs.length - 1 && defs[at].auto === true && (done?.[at] ?? test(defs[at].done))) at++;
+    }
     if (at > explicit) moved = { from: defs[explicit].label, to: defs[at].label };
-    stages = defs.map((s, i) => ({ id: s.id, label: s.label, state: i < at ? 'done' : i === at ? 'current' : 'todo' }));
   } else {
-    const done = defs.map((s) => test(s.done));
-    const first = done.indexOf(false);
-    stages = defs.map((s, i) => ({ id: s.id, label: s.label, state: first < 0 || i < first ? 'done' : i === first ? 'current' : 'todo' }));
-    // Plant and Deliver can hold with nothing to show (no git folder): they do not count as "files for a later stage".
-    ahead = defs.filter((s, i) => first >= 0 && i > first && done[i] && !['planted', 'delivered'].includes(s.done)).map((s) => s.label);
+    at = done.indexOf(false);
+    // Plant and Deliver can hold with nothing to show (no git folder).
+    ahead = defs.filter((s, i) => at >= 0 && i > at && done[i] && !['planted', 'delivered'].includes(s.done)).map(s => s.label);
   }
-  const RULES = {
-    planted: 'the home note lists a worktree under ## Worktrees, or the repo has no git folder, or the feature is monitored or closed, or it already has tickets, tasks, a spec or a plan file',
-    hasPlan: 'a plan or spec file exists; for a feature also an **Approach:** line or a decision in the home note',
-    hasTickets: 'tickets or tasks exist',
-    allTicketsDone: 'every ticket and task is done',
-    reviewed: 'every ticket and task is done and the last review round has no open comment; a repo with a remote also needs a **PR:** line and an approved PR',
-    delivered: 'the feature branch is in the branch of the main checkout; a repo with a remote: the PR is merged',
-    monitored: 'the home note has a **Monitored:** line with a date and ok',
-    closed: 'the home note has a **Closed:** line',
-    end: 'this is the last stage',
-  };
+  const stages = defs.map((s, i) => ({
+    id: s.id, label: s.label, state: at < 0 || i < at ? 'done' : i === at ? 'current' : 'todo',
+    ...(missing && i > gate ? { blockedBy: missing } : {}),
+  }));
+  const RULES = { ...FACTS };
   if (monitoring) RULES.monitored = monitoring.reason;
   if (release) {
     RULES.reviewed = 'work is complete and the last code review has no open comments';
@@ -392,23 +432,29 @@ function stagesOf(f) {
   stages.forEach((s, i) => {
     const rule = defs[i].done;
     const globs = /^(file|checks):/.test(rule) ? rule.slice(rule.indexOf(':') + 1).split('|') : [];
-    s.rule = RULES[rule] || (rule.startsWith('checks:') ? `every check in ${globs.join(' or ')} is ticked` : `a file exists: ${globs.join(' or ')}`);
+    s.done = rule;
+    s.rule = RULES[rule] || factProse(rule);
+    if (defs[i].next) s.next = defs[i].next;
+    if (Array.isArray(defs[i].aliases)) s.aliases = defs[i].aliases;
     s.final = !!defs[i].final;
     s.auto = !!defs[i].auto;
     // Build and review: while a ticket is open the work is the open work (Work tab); when every ticket is done the
     // work is the review (Review tab, where the round files are), and only then is a review session offered.
     const inBuild = rule === 'reviewed' && !built;
-    s.tab = defs[i].tab || (rule === 'hasPlan' ? 'plan' : rule === 'reviewed' && built ? 'review' : ['hasTickets', 'allTicketsDone', 'reviewed'].includes(rule) ? 'work' : null);
+    const work = inBuild || rule === 'hasTickets' || rule === 'allTicketsDone';
+    s.tab = defs[i].tab || (defs[i].view || work ? 'work' : rule === 'hasPlan' ? 'plan' : rule === 'reviewed' ? 'review' : null);
     // A stage can name the session that does its work: a prompt in workflow.json and a button label.
-    s.start = inBuild ? null : defs[i].start || null;
-    s.startLabel = inBuild ? null : defs[i].startLabel || null;
+    s.start = inBuild && defs[i].start === 'review' ? null : defs[i].start || null;
+    s.startLabel = s.start ? defs[i].startLabel || null : null;
     // Tickets shows the whole list; Build shows what is still open.
-    s.view = rule === 'hasTickets' ? 'all' : rule === 'allTicketsDone' || inBuild ? 'open' : null;
+    s.view = s.tab === 'work' ? defs[i].view || (rule === 'hasTickets' ? 'all' : 'open') : null;
     s.files = rule === 'reviewed' ? f.rounds.map((r) => r.rel).reverse() : f.docs.filter((d, j) => globs.some((g) => globRe(g).test(local[j]))).map((d) => d.rel);
   });
   const now = stages.find((s) => s.state === 'current');
-  const unverified = checkDirect && !release && (now?.id === 'build' || now?.id === 'deliver');
-  return { stages, ahead, moved, release, monitoring, unverified, source: explicit >= 0 ? 'note' : 'files', current: now?.label || 'Done', finished: !now || now.final };
+  const unverified = checkDirect && !release && (now?.done === 'reviewed' || now?.done === 'delivered');
+  return { stages, ahead, moved, release, monitoring, unverified, workflowSource, workflowErrors, stalePin,
+    workflowBlock, deliveryBlock, closeBlock, blockedPin, source: explicit >= 0 && !blockedPin ? 'note' : 'files',
+    current: now?.label || defs.at(-1).label, finished: !closeBlock && (!now || now.final) };
 }
 
 // ---- review rounds -----------------------------------------------------------
@@ -478,7 +524,30 @@ function workNotesOf(repo) {
   });
 }
 
-export function scanVault() {
+// Tasks, queue scope and stage evidence share one owner. A feature or plan
+// file wins over the project, whose document list includes its children.
+export function noteOwnerOf(vault) {
+  const owners = new Map();
+  for (const f of vault.features) {
+    for (const { rel } of f.docs) {
+      if (!owners.has(rel) || owners.get(rel).kind === 'project') owners.set(rel, f);
+    }
+  }
+  return file => owners.get(file) ?? null;
+}
+
+// Home and work notes already contribute to f.tasks. Keep other task rows
+// separate so they can count toward progress without entering the queue.
+function otherTasks(f, owner) {
+  return f.docs.map(d => d.rel)
+    .filter(rel => rel !== f.home && !f.workNotes.some(w => w.rel === rel) && !SKIP_QUEUE.test(rel) && owner(rel) === f)
+    .sort().flatMap(taskLinesIn);
+}
+
+// Plain note scans must not open SQLite or start session watchers. Load the
+// index only for the full model or when a configured workflow needs a folder.
+const require = createRequire(import.meta.url);
+export function scanVault({ withSessions = false } = {}) {
   const repos = new Set([...listDir('Plans'), ...listDir('Work')].filter((e) => e.isDirectory()).map((e) => e.name));
   const features = [];
   for (const repo of [...repos].sort()) {
@@ -528,10 +597,22 @@ export function scanVault() {
       owner.docs.push({ rel: n.rel, mtime: n.mtime });
       (owner.exact ||= []).push(n.rel);
     }
-    for (const f of mine) Object.assign(f, stagesOf(f));
     features.push(...mine);
   }
-  return { repos: [...repos].sort(), features };
+  const vault = { repos: [...repos].sort(), features };
+  const owner = noteOwnerOf(vault);
+  let links;
+  const index = () => links ??= require('./session-links.mjs').sessionLinks(vault);
+  if (withSessions) vault.links = index();
+  for (const f of features) {
+    if (withSessions || f.kind === 'project') f.noteTasks = otherTasks(f, owner);
+    const sessionsFor = () => {
+      if (!links && !fs.existsSync(path.join(config.dataDir, 'lynceus.db'))) return [];
+      return index().forFeature(f);
+    };
+    Object.assign(f, stagesOf(f, sessionsFor));
+  }
+  return vault;
 }
 
 export function readDoc(rel) {
@@ -572,14 +653,14 @@ export const INBOX = 'Tasks/Inbox.md';
 
 // Task lines of the Tasks page: those with an owner tag in every note the queue scan reads
 // (same skip list), and the untagged ones of the Inbox only.
+function taskLinesIn(rel) {
+  const md = readText(rel);
+  if (rel !== INBOX && !md.includes('#me') && !md.includes('#ai')) return [];
+  return tasksOf(md, rel).filter(t => t.owner || rel === INBOX);
+}
+
 export function scanTaskLines() {
-  const out = [];
-  for (const rel of allNotes().sort()) {
-    const md = readText(rel);
-    if (rel !== INBOX && !md.includes('#me') && !md.includes('#ai')) continue;
-    for (const t of tasksOf(md, rel)) if (t.owner || rel === INBOX) out.push(t);
-  }
-  return out;
+  return allNotes().sort().flatMap(taskLinesIn);
 }
 
 // The order of tasks in a queue: #now, #next, high priority, medium priority, then the order of the lines.

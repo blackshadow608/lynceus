@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 // css, with its refusals) and the write rules of a plugin note through `POST /api/act`. The runner itself: `test/plugins.test.mjs`.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-plugin-routes-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault'), plugins = path.join(root, 'plugins'), data = path.join(root, 'data');
 fs.mkdirSync(path.join(vault, 'Tasks'), { recursive: true });
 fs.cpSync(path.join(here, 'fixtures', 'plugins'), plugins, { recursive: true });

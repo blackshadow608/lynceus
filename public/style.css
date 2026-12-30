@@ -146,9 +146,17 @@ details.more[open] > summary { margin-bottom: 8px; }
 .feature-toolbar > details.more > summary { margin-top: 0; }
 .feature-toolbar > details.more > .menu-body { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; flex-direction: column; align-items: stretch; gap: 4px; min-width: 190px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.18); padding: 6px; }
 .feature-toolbar > details.more > .menu-body > * { justify-content: flex-start; }
-.stages { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 16px; }
+.stages { display: flex; align-items: center; gap: 6px; margin-top: 16px; overflow-x: auto; padding: 4px; white-space: nowrap; }
+.stages > * { flex: none; scroll-margin-inline: 4px; }
 .stage { border: 1px solid var(--line-strong); background: var(--raised); border-radius: 8px; padding: 6px 14px; font-weight: 600; font-size: 13px; color: var(--meta); display: inline-flex; gap: 6px; align-items: center; }
-.stage:hover { border-color: var(--ink); color: var(--ink); }
+.stage:enabled:hover { border-color: var(--ink); color: var(--ink); }
+.stage:disabled, .stages .btn:disabled, .stage-options .btn:disabled {
+  cursor: not-allowed; border-style: dashed; box-shadow: none; pointer-events: auto; opacity: 1;
+}
+.stages .btn:disabled, .stage-options .btn:disabled, .stage.todo:disabled { background: var(--grey-bg); color: var(--meta); }
+.stage-options .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.workflow-warning, .stage-pin { overflow-wrap: anywhere; }
+.workflow-warning ul { margin: 8px 0 0; padding-left: 20px; }
 .stage.done { background: var(--good-bg); border-color: color-mix(in srgb, var(--good) 30%, transparent); color: var(--ink); }
 .stage.done .mark { color: var(--good); font-weight: 800; }
 .stage.current { background: var(--blue); border-color: var(--blue); color: var(--on-blue); font-weight: 700; box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 22%, transparent); }
@@ -268,9 +276,7 @@ body:has(#drawer:not([hidden]))::after { content: ""; position: fixed; inset: 0;
   .sec-head:has(#filter) { flex-wrap: wrap; }
   .sec-head #filter { flex: 1 1 180px; min-width: 0; max-width: 100%; }
   .stp .body { padding-left: 14px; }
-  /* A giant, wrapping row of stage pills reads worse than one compact strip you scroll sideways. */
-  .stages { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; margin-right: -4px; }
-  .stage { padding: 5px 10px; font-size: 12px; flex: none; }
+  .stage { padding: 5px 10px; font-size: 12px; }
 }
 
 /* forms and feedback */

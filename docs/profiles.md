@@ -10,6 +10,9 @@ The profile of a repo: its own rules as settings (base branch, worktree, checks,
 - **A stale profile warns.** A `# source: <file>:<line> "<words>"` comment names the repo rule a value was copied from; the loader warns when that file is gone or the line no longer holds the words. The page shows the warnings in an amber box, it never blocks (`docs/worktrees.md`).
 - **The tool's own profile cites `CLAUDE.md` by line.** A change that moves those lines makes the own-profile tests fail (`test/profile-loader.test.mjs`, `profile-loader/tests`) with "the words are now at line N": fix the line number in `docs/agents/delivery.toml` in the same commit.
 - **Unknown key:** the loader raises `ConfigError` naming it (`git.bogus`); the page shows "profile failed" and the defaults hold.
+- **Stages are local-only.** A repo's own stage sequence is the `workflows` key of `config.local.json` (`workflowFor` in `src/workflow-config.mjs`, `docs/stages.md`, `docs/settings.md`), never a profile key: a profile is read from inside the repo (or a worktree of it) and travels with the checkout, while stages are a local choice of this install.
+
+During a refresh, `profileOf` marks the cached fields as `reading`. For a repository or default override, validation checks the main checkout and the folder selected for PR and delivery. A listed worktree for the feature’s repository takes precedence. Without any worktree lines, Lynceus uses the first existing folder from linked sessions, falling back to the main checkout. Either profile can require `reviewed`. The requirement also holds while either answer is pending. The one-shot tickets command waits for pending reads of those profiles before printing the sequence. With no applicable override, stage selection can report an existing read without starting a loader.
 
 ## Reading a profile for setup
 

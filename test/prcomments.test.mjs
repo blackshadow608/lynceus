@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 // The PR step of the review: "Open PR ›" (offered only with the profile's `[review] pr`), "Read PR comments ›" (open PR
 // review comments become a round, from a fixture of `gh api graphql`), and the push rule of the fix prompts.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-prcomments-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 const projects = path.join(root, 'projects');
 const profiles = path.join(root, 'profiles');

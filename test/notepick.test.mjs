@@ -6,6 +6,7 @@ import path from 'node:path';
 
 // The note picker of the new-task form: which notes it offers, and the type-to-filter.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-pick-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 process.env.LYNCEUS_VAULT = vault;
 process.env.LYNCEUS_DATA = path.join(root, 'data');

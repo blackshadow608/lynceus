@@ -7,6 +7,7 @@ import path from 'node:path';
 // The `repo:` line is read one way (`taskRepo` in src/vault.mjs): the Tasks page groups a task and links its
 // "Queue ›" to the same queue the Queue page shows it in.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-repo-line-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(root, 'none.json');
 const vault = path.join(root, 'vault');
 Object.assign(process.env, {
   LYNCEUS_VAULT: vault, LYNCEUS_DATA: path.join(root, 'data'), LYNCEUS_PROJECTS: path.join(root, 'projects'), LYNCEUS_SESSIONS: path.join(root, 'sessions'),

@@ -76,3 +76,14 @@ Open failures appear above recent and quiet work. Combine a status filter with a
 The browser smoke test injects a weekly-only account at 320px, opens it with Space and checks focus on Close. Compare Board, Queue, Sessions and launch at 320, 375, 768 and desktop widths with baseline captures. Exercise Enter, Escape, Shift+Tab, touch and refresh. Check both themes, zoom and long provider names. Confirm stale and missing windows differ from zero and that the page width stays within the viewport.
 
 The smoke run holds a mocked comment response while the keyboard opens usage from an existing drawer. Confirm Close receives focus, the late save leaves usage open, and Escape restores the current provider and removes background inertness.
+
+## Repository stage controls
+
+Use scratch features with the seven built-in stages and a custom sequence that allows one extra jump. Include an unconfigured repository named `default` and check a cold profile. At 320, 390 and 800 CSS pixels in both themes, compare the strip, **More → Set stage** and **Move to … ›** with `stages` from the feature response.
+
+- Tab through every enabled control. Check that the strip scrolls in one line and focus stays visible. Open **More** with Enter and dismiss with Escape. Focus returns to its summary. Open **Set stage** by keyboard and verify the current stage cannot be set again.
+- Compare each disabled destination’s title with `why`. A disabled click sends no request. Try a forward move, a back move and the extra jump, then reload and check the home note. Profile and reserved-name notices alone must leave valid moves available.
+- Break several workflow rules. Check for one amber box above the strip listing all errors. No stage can be selected. Clear a pin with **Compute it ›** and confirm the errors and refusals remain.
+- Give another feature a pin its workflow no longer recognizes. Check the computed stage, **Stage set by hand** and the missing name. Use **Compute it ›** and verify normal moves return after reload. Check the console and page width throughout.
+- Try Inspect → Archive in a repository with an extra `next` edge and a local bare remote. With no approved PR, expect the same refusal in the strip, Set stage and the write response. Put Archive in the note, reload and verify Inspect remains current with the reason and **Compute it ›**. Check the note stays unchanged until clearing. Repeat with a quoted `"false"` auto flag, a wrapped stages list and an unconfigured folder named `constructor`.
+- Configure Outline with `start: "plan"`, `startLabel: "Write outline"` and `tab: "decisions"`. Use Enter on the stage and then the button. Expect Decisions and the planning form with its resume brief. Cancel without starting it. Check a Work view, unknown tab and a dropped “Soak test” pin alongside Stage history. Clearing it must leave the history intact.

@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 
 // A temp projects folder with one git repo "app" on branch "work", and a temp vault.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-wt-'));
+process.env.LYNCEUS_CONFIG_LOCAL = path.join(tmp, 'none.json');
 const projects = path.join(tmp, 'projects');
 const vault = path.join(tmp, 'vault');
 process.env.LYNCEUS_PROJECTS = projects;

@@ -1,0 +1,21 @@
+{
+  "custom": [
+    { "id": "outline", "label": "Outline", "done": "hasPlan" },
+    { "id": "inspect", "label": "Inspect", "done": "reviewed", "start": "review", "startLabel": "Review changes" },
+    { "id": "ship", "label": "Ship", "done": "delivered" },
+    { "id": "soak", "label": "Soak", "done": "monitored", "aliases": ["Monitor"], "auto": true },
+    { "id": "archive", "label": "Archive", "done": "closed", "final": true }
+  ],
+  "broken": [
+    { "id": "inspect", "label": "Inspect", "done": "reviewed", "next": ["absent"] },
+    { "id": "ship", "label": "Ship", "done": "delivered", "automatic": true },
+    { "id": "archive", "label": "Archive", "done": "closed", "final": true }
+  ],
+  "adjacent": [
+    { "id": "inspect", "label": "Inspect", "done": "reviewed" },
+    { "id": "ship", "label": "Ship", "done": "delivered" },
+    { "id": "soak", "label": "Soak", "done": "monitored", "auto": true },
+    { "id": "audit", "label": "Audit", "done": "checks:audit.md", "auto": true },
+    { "id": "archive", "label": "Archive", "done": "closed", "final": true }
+  ]
+}
