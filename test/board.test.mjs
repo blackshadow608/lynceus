@@ -61,3 +61,22 @@ test('Board renders a feature waiting for the owner', () => {
     stages: [{ state: 'current' }], progress: { total: 0 } }, helpers);
   assert.match(html, /2 items wait for you/);
 });
+
+test('New feature keeps a fresh preview while the title changes and resets it for another repo', () => {
+  const plan = { folder: '/app-{slug}', branch: '{slug}', base: 'other/feature', profile: {} };
+  const b = board({ gitRepos: ['app', 'second'], wtPlans: { app: plan, second: { ...plan, base: 'trunk' } } });
+  const preview = { repo: 'app', base: 'main' };
+  const render = title => newFeatureWorktreeLine(b, { ...helpers, formTitle: () => title }, preview);
+  assert.match(render(''), /from <code>main/);
+  assert.match(render('New Title'), /app-new-title.*from <code>main/);
+  b.chosenRepo = 'second';
+  assert.match(render('New Title'), /from <code>trunk/);
+});
+
+test('New feature opens on a populated board with items waiting for the owner', () => {
+  const b = board({ features: [{ key: 'app/demo', title: 'Demo', repo: 'app', needsMe: 2,
+    stages: [], progress: { total: 0 } }] });
+  const html = boardView(b, { addingFeature: true, chip: 'all' }, helpers);
+  assert.match(html, /title="2 items wait for you"/);
+  assert.match(html, /id="nf-title"/);
+});

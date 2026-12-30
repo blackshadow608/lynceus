@@ -1,6 +1,6 @@
 // A feature's own git worktree beside the repo: `<projects>/<repo>-<slug>` on branch `<branchPrefix>-<slug>`, or where
 // and how the repo's profile says (`src/profile.mjs`: base branch, branch name, folder, links, setup).
-// Git and the setup command run only from the "Make worktree" click (POST /api/worktree).
+// The base comparison runs only on POST. Only creation runs the setup command.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,15 +8,14 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { config } from './config.mjs';
 import { scanVault } from './vault.mjs';
 import { PR_URL, prFactsNow, prMerged } from './stagegit.mjs';
-import { actInternal } from './write.mjs';
-import { profileOf, profileNow, treeSettings, profileLabel } from './profile.mjs';
+import { actInternal, slugOf } from './write.mjs';
+import { profileOf, profileNow, profileBase, treeSettings, profileLabel } from './profile.mjs';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SETUP_MS = 300_000;
 
-const exec = (cmd, args, cwd, timeout = 60_000) => new Promise((resolve) => execFile(cmd, args, { cwd, timeout, maxBuffer: 8e6 },
+const git = (args, cwd, env = process.env) => new Promise((resolve) => execFile('git', args, { cwd, env, timeout: 60_000, maxBuffer: 8e6 },
   (err, out, errOut) => resolve({ ok: !err, code: err ? err.code : 0, out: String(out || '').trim(), err: String(errOut || err?.message || '').trim(), timedOut: !!err?.killed })));
-const git = (args, cwd) => exec('git', args, cwd);
 
 // The setup command in a process group of its own: at the time limit the whole group is killed,
 // not only `sh` (a child like `uv sync` would go on running). SIGTERM first, SIGKILL 2 s later.
@@ -46,16 +45,40 @@ export const homeShort = (p) => (p.startsWith(os.homedir() + path.sep) ? `~/${p.
 // Read from the main checkout's files, so a page load runs no git: its branch, and whether a branch exists.
 const isMain = (main) => { try { return fs.statSync(path.join(main, '.git')).isDirectory(); } catch { return false; } };
 const branchOf = (main) => { try { return fs.readFileSync(path.join(main, '.git', 'HEAD'), 'utf8').match(/^ref: refs\/heads\/(.+)$/m)?.[1] || null; } catch { return null; } };
-function hasBranch(main, branch) {
-  if (fs.existsSync(path.join(main, '.git', 'refs', 'heads', branch))) return true;
-  try { return fs.readFileSync(path.join(main, '.git', 'packed-refs'), 'utf8').split('\n').some((l) => l.endsWith(` refs/heads/${branch}`)); } catch { return false; }
+function hasBranch(main, branch, namespace = 'heads') {
+  if (fs.existsSync(path.join(main, '.git', 'refs', namespace, branch))) return true;
+  try { return fs.readFileSync(path.join(main, '.git', 'packed-refs'), 'utf8').split('\n').some((l) => l.endsWith(` refs/${namespace}/${branch}`)); } catch { return false; }
 }
 
-// Where a review of one repo of the feature starts: the merge-base of its worktree branch and the profile's
-// `git.base` ref (`origin/main`: "Make worktree" made the branch from the fetched remote, and the local `main` may be
-// behind it), else the branch the main checkout is on (git, cached 30 s). When git cannot say: the commit the branch
-// was made from (first line of its reflog, read as a file). Without a worktree: `main`, or `master` when there is no `main`.
-// `repo` defaults to the feature's own repo; a feature with worktrees in two repos has one base per repo.
+// Configured short branch names must never resolve to tags. A slash can also
+// belong to a local branch (e.g. release/next).
+function profileRef(main, base) {
+  if (base.startsWith('refs/')) return base;
+  if (base.includes('/') && (hasBranch(main, base, 'remotes') || !hasBranch(main, base))) return `refs/remotes/${base}`;
+  return `refs/heads/${base}`;
+}
+
+// Git removes this private metadata with the linked worktree. Never follow
+// an arbitrary gitdir from a feature note outside this repo's worktree records.
+function reviewFile(main, folder) {
+  const pointer = fs.readFileSync(path.join(folder, '.git'), 'utf8').trim();
+  if (!pointer.startsWith('gitdir: ')) throw new Error('Missing worktree record.');
+  const admin = fs.realpathSync(path.resolve(folder, pointer.slice(8)));
+  if (path.dirname(admin) !== fs.realpathSync(path.join(main, '.git', 'worktrees'))) {
+    throw new Error('Unexpected worktree record.');
+  }
+  return path.join(admin, 'lynceus-base');
+}
+
+function savedBase(main, tree) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(reviewFile(main, tree.dir), 'utf8'));
+    if (saved.branch === tree.branch && /^refs\/(heads|remotes)\/\S+$/.test(saved.ref) &&
+        /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(saved.commit)) return saved;
+  } catch { /* Older worktrees have only the creation reflog. */ }
+  return null;
+}
+
 const baseCache = new Map();
 const shaOf = (main, a, b) => {
   try {
@@ -65,30 +88,32 @@ const shaOf = (main, a, b) => {
 };
 // The profile's base ref, from the cache only (no page waits for the loader). A profile that did not apply has none.
 const baseRefOf = (main) => {
-  const p = profileOf(main);
-  const ref = p.source && !p.error ? p.config?.git?.base : null;
-  return typeof ref === 'string' && /^[\w][\w./-]*$/.test(ref) ? ref : null;
+  const ref = profileBase(profileOf(main));
+  return typeof ref === 'string' && /^[\w][\w./-]*$/.test(ref) ? profileRef(main, ref) : null;
 };
-function mergeBase(main, branch) {
-  const ref = baseRefOf(main);
-  const key = `${main}\0${branch}\0${ref || ''}`;
+function mergeBase(main, branch, selected) {
+  const ref = selected || baseRefOf(main);
+  const key = `${main}\0${branch}\0${selected || ''}\0${ref || ''}`;
   const hit = baseCache.get(key);
   if (hit && Date.now() - hit.at < 30_000) return hit.value;
   let value = ref ? shaOf(main, `refs/heads/${branch}`, ref) : null;
   const head = branchOf(main);
-  if (!value && head && head !== branch) value = shaOf(main, `refs/heads/${branch}`, `refs/heads/${head}`);
+  if (!value && !selected && head && head !== branch) value = shaOf(main, `refs/heads/${branch}`, `refs/heads/${head}`);
   baseCache.set(key, { at: Date.now(), value });
   return value;
 }
 export function baseOf(f, projects = config.projectsDir, repo = f.repo) {
   const main = path.join(projects, repo);
   const w = (f.worktrees || []).find((x) => x.repo === repo && x.branch);
-  if (w) {
-    const mb = mergeBase(main, w.branch);
-    if (mb) return mb;
-  }
+  const saved = w?.dir && savedBase(main, w);
+  if (saved) return mergeBase(main, w.branch, saved.ref) || saved.commit.slice(0, 12);
   let first = '';
   try { first = w ? fs.readFileSync(path.join(main, '.git', 'logs', 'refs', 'heads', w.branch), 'utf8').split('\n')[0] : ''; } catch { /* no reflog */ }
+  if (w) {
+    const selected = first.match(/\tbranch: Created from (refs\/(?:heads|remotes)\/\S+)$/)?.[1];
+    const mb = mergeBase(main, w.branch, selected);
+    if (mb) return mb;
+  }
   const sha = first.includes('branch: Created from') && first.split(' ')[1];
   if (/^[0-9a-f]{40}$/.test(sha || '')) return sha.slice(0, 12);
   return !hasBranch(main, 'main') && hasBranch(main, 'master') ? 'master' : 'main';
@@ -103,6 +128,8 @@ export function treeBases(f, projects = config.projectsDir) {
 
 const NO_PROFILE = { source: null, warnings: [], config: null, error: null };
 
+const plannedBase = (settings) => settings.base || branchOf(settings.main);
+
 // What "Make worktree" would make for one repo. `why` = why it cannot, read from the files; the click checks again with git.
 // `setup` is the command line, or null; `setupDefault`: the profile names no setup, so the helper's default runs.
 export function planOf({ projects = config.projectsDir, repo, slug }) {
@@ -110,9 +137,9 @@ export function planOf({ projects = config.projectsDir, repo, slug }) {
   const git = isMain(main);
   const t = treeSettings({ projects, repo, slug, profile: git ? profileOf(main) : NO_PROFILE });
   const { folder, branch } = t;
-  const base = t.base || (git ? branchOf(main) : null);
+  const base = git ? plannedBase(t) : null;
+  // A detached checkout can still start from the recorded default after a choice.
   const why = !git ? `${homeShort(main)} has no git folder`
-    : !base ? `${homeShort(main)} is not on a branch`
     : fs.existsSync(folder) ? `the folder ${homeShort(folder)} already exists`
     : hasBranch(main, branch) ? `the branch ${branch} already exists in ${repo}` : null;
   return {
@@ -120,6 +147,86 @@ export function planOf({ projects = config.projectsDir, repo, slug }) {
     setup: t.setup?.length ? t.setup.join(' && ') : null, setupDefault: t.setup === null,
     link: t.link, profile: profileLabel(t.profile, homeShort),
   };
+}
+
+// POST only. Wait for the same profile as Make, even before the first page has read it.
+export async function basePreview(args) {
+  const { commit, ...preview } = await compareBase(args);
+  return preview;
+}
+
+async function compareBase({ projects = config.projectsDir, repo, slug = '{slug}' }) {
+  if (!gitRepos(projects).includes(repo) || path.dirname(real(path.join(projects, repo))) !== real(projects)) {
+    throw new Error('Choose a git repo in the projects folder.');
+  }
+  const main = path.join(projects, repo);
+  const settings = treeSettings({ projects, repo, slug, profile: await profileNow(main) });
+  const base = plannedBase(settings);
+  const from = settings.base ? settings.from : 'defaults';
+  const preview = { base, from, defaultBranch: null, ahead: null, subjects: [], same: null, why: null };
+  const unknown = (why) => ({ ...preview, why });
+  // Even a missing object in a partial clone must not trigger a network read.
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  const read = (...args) => git(args, main, env);
+  const origin = await read('symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD');
+  if (origin.ok && origin.out) preview.defaultBranch = origin.out;
+  else if (origin.code === 1) {
+    const local = await read('for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/heads/master');
+    if (!local.ok) return unknown('Git could not list the local branches.');
+    const refs = local.out.split('\n');
+    preview.defaultBranch = ['main', 'master'].find((name) => refs.includes(`refs/heads/${name}`)) || null;
+  } else return unknown('Git could not read the default branch.');
+  if (!preview.defaultBranch) return unknown('No origin/HEAD, main or master branch was found.');
+  if (!base) return unknown('The main checkout is not on a branch.');
+
+  // Resolve once so the count and subjects describe the same commits, even if a branch moves.
+  const tip = (ref) => read('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`);
+  const [start, end] = await Promise.all([
+    tip(origin.ok ? 'refs/remotes/origin/HEAD' : `refs/heads/${preview.defaultBranch}`),
+    tip(settings.base ? profileRef(main, base) : `refs/heads/${base}`),
+  ]);
+  if (!start.ok || !start.out) return unknown('Git could not find the default branch commit.');
+  if (!end.ok || !end.out) return unknown('Git could not find the base commit.');
+  const range = `${start.out}..${end.out}`;
+  const count = await read('rev-list', '--count', range, '--');
+  if (!count.ok || !/^\d+$/.test(count.out)) return unknown('Git could not count the extra commits.');
+  const log = await read('log', '--no-show-signature', '--no-notes', '--format=%s', '-3', range, '--');
+  if (!log.ok) return unknown('Git could not read the commit subjects.');
+  return { ...preview, commit: end.out, ahead: Number(count.out), subjects: log.out ? log.out.split('\n') : [], same: start.out === end.out };
+}
+
+// Re-read at the click, before either write. Keep the exact branch namespace from the
+// comparison: a tag with the same short name must not become the starting commit.
+async function checkedBase(repo, slug, base, autoBase) {
+  const p = await compareBase({ repo, slug });
+  const main = path.join(config.projectsDir, repo);
+  // A green button is permission to take this checkout only while it is green.
+  if (autoBase !== undefined) {
+    if (base !== undefined || p.from === 'profile' || autoBase !== p.base || p.ahead !== 0) {
+      throw new Error('Choose the branch to start from. Reload the panel.');
+    }
+    base = autoBase;
+  } else if (base === undefined) {
+    if (!p.same && p.from !== 'profile') throw new Error('Choose the branch to start from. Reload the panel.');
+    base = p.base;
+  }
+  if (!base || (base !== p.base && base !== p.defaultBranch)) {
+    throw new Error('That branch was not offered. Reload the panel.');
+  }
+  const configured = p.from === 'profile' && base === p.base;
+  // The only local defaults are main and master. Git keeps the remotes/
+  // prefix on an ambiguous short remote name.
+  const remote = base !== p.base && base.includes('/');
+  const ref = configured ? profileRef(main, base) : remote ? `refs/remotes/${base.replace(/^remotes\//, '')}` : `refs/heads/${base}`;
+  const fetch = configured && ref.startsWith('refs/remotes/');
+  if (p.why && !(await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], main)).ok) {
+    // An absent local release/foo can look like a remote ref. Only an actual
+    // configured remote can supply a missing commit at creation time.
+    if (fetch && (await git(['remote'], main)).out.split('\n').includes(ref.split('/')[2])) return { base, ref, fetch };
+    throw new Error(`Git could not find ${base}. Reload the panel.`);
+  }
+  // Pin a green comparison so a later ref update cannot change the approved tip.
+  return { base, ref, fetch, commit: !configured && base === p.base && p.ahead === 0 ? p.commit : undefined };
 }
 
 // The workflow helper's defaults (the author's workflow helper) for a profile
@@ -166,7 +273,7 @@ async function fetchBase(main, base) {
 // link, run the setup. Folder, branch, base, links and setup come from the repo's profile, else the old
 // defaults (`treeSettings`). `setup` (a command line) replaces the setup, for tests.
 // A failed link or setup keeps the worktree: the result says what failed.
-export async function makeTree({ projects = config.projectsDir, repo, slug, setup, setupMs = SETUP_MS }) {
+export async function makeTree({ projects = config.projectsDir, repo, slug, choice, setup, setupMs = SETUP_MS }) {
   if (!NAME.test(String(repo || ''))) throw new Error('Choose a repo: a folder name, letters, digits, dots and dashes only.');
   if (!NAME.test(String(slug || ''))) throw new Error('This feature has no slug a branch can be named after.');
   const main = path.join(projects, repo);
@@ -176,17 +283,15 @@ export async function makeTree({ projects = config.projectsDir, repo, slug, setu
   if (fs.existsSync(folder)) throw new Error(`The folder ${homeShort(folder)} already exists. Nothing was made.`);
   if (!(await git(['check-ref-format', '--branch', branch], main)).ok) throw new Error(`${branch} is no valid branch name (from the profile of ${repo}). Nothing was made.`);
   if ((await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], main)).ok) throw new Error(`The branch ${branch} already exists in ${repo}. Nothing was made.`);
-  let base = t.base, fetchError = null;
-  if (base) {
-    fetchError = await fetchBase(main, base);
-    if (!(await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], main)).ok) throw new Error(`The base ${base} (git.base in the profile of ${repo}) is not in ${homeShort(main)}. Nothing was made.`);
-  } else {
-    const head = await git(['symbolic-ref', '--short', '-q', 'HEAD'], main);
-    if (!head.ok || !head.out) throw new Error(`${homeShort(main)} is not on a branch. Check out a branch there first.`);
-    base = head.out;
-  }
-  const made = await git(['worktree', 'add', '-b', branch, folder, base], main);
+  const { base, ref = t.base ? profileRef(main, base) : `refs/heads/${base}`, fetch = !!t.base } = choice ?? { base: plannedBase(t) };
+  if (!base) throw new Error(`${homeShort(main)} is not on a branch. Check out a branch there first.`);
+  const fetchError = fetch && ref.startsWith('refs/remotes/') ? await fetchBase(main, ref.slice('refs/remotes/'.length)) : null;
+  if (!(await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], main)).ok) throw new Error(`The base ${base} is not in ${homeShort(main)}. Nothing was made.`);
+  const made = await git(['worktree', 'add', '-b', branch, folder, choice?.commit || ref], main);
   if (!made.ok) throw new Error(`git worktree add failed: ${made.err.slice(0, 300)}`);
+  const created = await git(['rev-parse', '--verify', 'HEAD'], folder);
+  if (!created.ok) throw new Error('Could not read the new worktree commit.');
+  fs.writeFileSync(reviewFile(main, folder), JSON.stringify({ branch, ref, commit: created.out }), { flag: 'wx' });
   // The profile's links: each entry the checkout has becomes a symlink to it; one git does not ignore
   // goes into `info/exclude`, so the new folder stays clean for the queue's start check.
   const linkList = t.link ?? (t.from === 'profile' ? await defaultLinks(main) : []);
@@ -329,15 +434,17 @@ async function prsMerged(f, repo, projects = config.projectsDir) {
   return (await Promise.all(mine.map(prFactsNow))).every(prMerged);
 }
 
-// POST /api/worktree, after a click. `make`: the worktree, then its line under `## Worktrees` in the home note.
+// POST /api/worktree. A preview needs only a repo. `make`: the worktree, then its line under `## Worktrees` in the home note.
 // `remove`: the worktree of a done or closed feature, then its line; the branch stays. Refused while
 // `users(dir)` (`folderUsers` of `src/queue.mjs`, passed in by the server, so this module does not load
 // the queue) names a queue run or a busy session in the folder.
-export async function worktreeOp({ op, key, repo }, { users } = {}) {
+export async function worktreeOp({ op, key, repo, slug, base, autoBase }, { users } = {}) {
+  if (op === 'preview' && key === undefined) return basePreview({ repo, slug });
+  if (!['preview', 'make', 'remove'].includes(op)) throw new Error('Unknown worktree action.');
   const f = scanVault().features.find((x) => x.key === key);
   if (!f) throw new Error('This feature is not in the vault any more.');
   if (f.kind !== 'feature' || !f.slug || !f.home) throw new Error('Only a feature gets its own worktree; a project works in the main checkout.');
-  if (op !== 'make' && op !== 'remove') throw new Error('Unknown worktree action.');
+  if (op === 'preview') return basePreview({ repo: repo === undefined ? f.repo : repo, slug: f.slug });
   repo = String(repo || f.repo);
   if (op === 'remove') {
     if (!isOver(f)) throw new Error('Only a done or closed feature can have its worktree removed.');
@@ -355,12 +462,12 @@ export async function worktreeOp({ op, key, repo }, { users } = {}) {
     return out;
   }
   if (f.worktrees.some((w) => w.repo === repo)) throw new Error(`This feature already has a worktree of ${repo}.`);
-  return addTree({ file: f.home, repo, slug: f.slug });
+  return addTree({ file: f.home, repo, slug: f.slug, choice: await checkedBase(repo, f.slug, base, autoBase) });
 }
 
 // The worktree, then its line under `## Worktrees` in the home note `file`.
-async function addTree({ file, repo, slug }) {
-  const out = await makeTree({ repo, slug });
+async function addTree({ file, repo, slug, choice }) {
+  const out = await makeTree({ repo, slug, choice });
   try {
     actInternal({ action: 'worktree', file, repo, folder: homeShort(out.folder), branch: out.branch });
   } catch (e) {
@@ -393,11 +500,14 @@ export const newFeaturePlans = (projects = config.projectsDir) => Object.fromEnt
 // has a git folder, its worktree. A failed worktree keeps the note and is returned as `worktreeError`
 // (the feature page then offers "Make worktree"). A repo without git gets only the note.
 export async function newFeatureOp(body) {
-  const made = actInternal({ ...body, action: 'newFeature' });
+  const repo = String(body.repo || '').trim();
+  const choice = gitRepos().includes(repo) || body.base !== undefined || body.autoBase !== undefined
+    ? await checkedBase(repo, slugOf(body.title), body.base, body.autoBase) : null;
+  const made = actInternal({ ...body, repo, action: 'newFeature' });
   const out = { key: made.key, file: made.file, worktree: null, worktreeError: null };
-  if (!gitRepos().includes(made.repo)) return out;
+  if (!choice) return out;
   try {
-    out.worktree = await addTree({ file: made.file, repo: made.repo, slug: made.slug });
+    out.worktree = await addTree({ file: made.file, repo, slug: made.slug, choice });
   } catch (e) {
     out.worktreeError = e.message;
   }

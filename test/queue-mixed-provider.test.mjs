@@ -43,14 +43,14 @@ function scratch(name) {
 
 // One op of the queue module, run in its own fresh process (a server restart, for Codex: its thread tracking is
 // only ever in memory, `src/codex-runtime.mjs`). `wait`, when given, polls `runSummary(scope)` in that same
-// process until it stops `running` (or `tries` run out), so a provider's own async completion is observed from
+// process until it stops `running`, waits for a writer or runs out of tries. Observe completion from
 // inside the process that is actually watching it, exactly as the real server would.
 function action(env, scope, op, { branch = '', wait = false, tries = 200, extraEnv = {} } = {}) {
   const runner = `
     import { queueOp, runSummary } from ${JSON.stringify(path.resolve(here, '..', 'src/queue.mjs'))};
     const scope = ${JSON.stringify(scope)};
     await queueOp({ scope, op: ${JSON.stringify(op)}, branch: ${JSON.stringify(branch)}, count: 1 });
-    ${wait ? `for (let i = 0; i < ${tries} && runSummary(scope).status === 'running'; i++) await new Promise((r) => setTimeout(r, 100));` : ''}
+    ${wait ? `for (let i = 0; i < ${tries} && runSummary(scope).status === 'running' && !runSummary(scope).waiting; i++) await new Promise((r) => setTimeout(r, 100));` : ''}
     process.stdout.write(JSON.stringify(runSummary(scope)));
     process.exit(0); // A still-open Codex turn (its stub app-server child) would otherwise hold this process open.
   `;
@@ -80,6 +80,58 @@ test('a ready Codex ticket starts through the queue, keeps its note model and ef
   // The stub's own Codex work: one commit in the project folder, and the ticket set to done.
   assert.equal(git(app, 'log', '--oneline', 'work').split('\n').length, 2);
   assert.match(fs.readFileSync(file, 'utf8'), /^\*\*Status:\*\* done$/m);
+});
+
+test('a writer arriving during Codex thread setup prevents turn dispatch', (t) => {
+  const { root, vault, app, env } = scratch('thread-writer');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(vault, 'Plans/app/thread-writer/issues/01.md');
+  fs.writeFileSync(file, ticket(1, 'First', '**Status:** ready\n**Provider:** codex'));
+  const wrapper = path.join(root, 'codex-wrapper.mjs');
+  fs.writeFileSync(wrapper, `#!${process.execPath}
+    import { execFileSync } from 'node:child_process';
+    if (process.argv[2] === 'app-server' && process.cwd() === ${JSON.stringify(app)}) {
+      execFileSync(process.env.LYNCEUS_CLAUDE, ['stub-session', '--name', 'late writer']);
+    }
+    await import(${JSON.stringify(new URL('./stub-codex.mjs', import.meta.url).href)});
+  `, { mode: 0o700 });
+  const refs = git(app, 'show-ref');
+  const run = action(env, 'app/thread-writer', 'start', { wait: true, extraEnv: { LYNCEUS_CODEX: wrapper } });
+  assert.equal(run.status, 'running', run.reason);
+  assert.match(run.waiting, /another session.*late writer/);
+  assert.equal(run.current, null);
+  assert.equal(git(app, 'show-ref'), refs);
+  assert.deepEqual(fs.readdirSync(env.LYNCEUS_CODEX_SESSIONS), []);
+});
+
+test('a writer arriving during the final Codex trust read keeps the queue waiting without a turn', (t) => {
+  const { root, vault, app, env } = scratch('trust-writer');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(vault, 'Plans/app/trust-writer/issues/01.md');
+  const ready = ticket(1, 'First', '**Status:** ready\n**Provider:** codex');
+  fs.writeFileSync(file, ready);
+  const trace = path.join(root, 'requests');
+  const python = path.join(root, 'trust-reader');
+  // Use the protocol trace to introduce the writer inside the post-thread read, without a timer.
+  fs.writeFileSync(path.join(env.CODEX_HOME, 'config.toml'), `[projects."${app}"]\ntrust_level = "trusted"\n`);
+  fs.writeFileSync(env.LYNCEUS_CONFIG_LOCAL, JSON.stringify({ profile: { python } }));
+  fs.writeFileSync(python, `#!/bin/sh
+if [ -f "$STUB_CODEX_TRACE" ] && grep -qx thread/start "$STUB_CODEX_TRACE"; then
+  "$LYNCEUS_CLAUDE" stub-session --name "trust writer" --cwd "$5" >/dev/null
+fi
+echo trusted
+`, { mode: 0o700 });
+  const run = action(env, 'app/trust-writer', 'start', { wait: true,
+    extraEnv: { STUB_CODEX_TRACE: trace, STUB_CODEX_MODE: 'fail-start' } });
+  const methods = fs.readFileSync(trace, 'utf8').split('\n');
+  assert.ok(methods.includes('thread/start'));
+  assert.ok(!methods.includes('turn/start'));
+  assert.equal(run.status, 'running', run.reason);
+  assert.match(run.waiting, /another session.*trust writer/);
+  assert.equal(run.left, 1);
+  assert.equal(run.current, null);
+  assert.equal(fs.readFileSync(file, 'utf8'), ready);
+  assert.deepEqual(fs.readdirSync(env.LYNCEUS_CODEX_SESSIONS), []);
 });
 
 test('a provider start failure pauses the queue instead of continuing or starting a second session', (t) => {

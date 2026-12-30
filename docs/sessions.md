@@ -32,6 +32,34 @@ The last two probes may run concurrently inside the time-limited diagnostics chi
 
 ## Launch adapters
 
-`startSession` in `src/model.mjs` owns shared checks and task claims. `src/executors.mjs` selects the launch adapter and applies the same queue restrictions to readiness and dispatch. Only Claude supports queued starts. See [Extending Lynceus](extensions.md) for the adapter contract and lifecycle checklist.
+`startSession` in `src/model.mjs` owns shared checks and task claims. `src/executors.mjs` selects the launch adapter and applies the same queue restrictions to readiness and dispatch. Claude and Codex support queued starts. External executors remain manual. See [Extending Lynceus](extensions.md) for the adapter contract and lifecycle checklist.
+
+## Provider readiness before a session starts
+
+`preflightFor({ provider, dir })` in `src/preflight.mjs` is a separate, fast, per-folder check, not the deep on-demand diagnostics above: no `claude -p`, no `/usage`, no model or effort catalog, no network, no `fork`. It answers rows shaped like `src/provider-health.mjs` (`{ name, status, message, fix }`, `status` one of `pass`, `fail`, `warn`, `skip`), plus `{ ok, blocked, checks }`. Claude and Codex only; any other provider (an external executor, which this tool cannot observe at all, `docs/executors.md`) gets `{ ok: true, blocked: false, checks: [] }`.
+
+Three rows per provider, in order:
+
+1. **CLI** — Run `--version` with the configured provider. A recognizable version passes. A missing or non-executable command or a nonzero exit blocks launch. An unfamiliar successful response or a timeout warns.
+2. **Sign-in** — After a CLI pass, check `claude auth status --json` for a boolean `loggedIn` or `codex login status` for “Logged in” or “Not logged in”. Only an explicit negative blocks launch. A timeout or an unreadable answer warns, including a missing JSON field or a Codex error with no sign-in result. Skip sign-in if the CLI check did not pass.
+3. **Folder trust** — Claude reads `projects[<folder>].hasTrustDialogAccepted` in `~/.claude.json`. True passes and false blocks. Codex reads `projects[<folder>].trust_level` from `config.toml` in `CODEX_HOME` or `~/.codex`. The string `trusted` passes and any other string blocks. Missing records, invalid input and an unavailable parser warn. Neither check writes to the file or grants trust.
+
+For Codex, `src/codex-trust.py` reads the whole document with Python’s standard `tomllib`. This handles quoted and escaped keys, dotted keys, inline tables, multiline strings and Unicode escapes. Text inside instructions cannot set trust. The helper returns only the decision for the requested folder and its aliases. All eligible interpreters share one second. The last available interpreter gets the remaining time. The helper uses `-I -S` to isolate imports. See [Python selection](settings.md#python-for-profiles).
+
+Both the readiness route and launch reject a missing or blank folder before resolving a path. They check the requested directory and its real path under the home or projects folder. A feature with worktrees must also stay inside its listed worktree. A declined trust record for the requested path or the resolved folder takes precedence over an acceptance. Launch rereads the feature’s worktrees after readiness and again after asynchronous preparation. It refuses a changed link or a folder outside the current assignment.
+
+The two commands share a five-second budget, with at most four seconds each. Overlapping checks for the same provider and executable share the commands and cache their results for 60 seconds. Each request reads trust afresh for its own folder.
+
+The server resolves the executable from the real launch folder before checking it. Relative paths, relative PATH entries and empty PATH entries can select a checkout’s own code. An absolute path or a link into that folder also counts as local. A recorded refusal skips local probes and blocks launch. If Codex cannot read or parse an existing trust file, the server skips local probes and warns. A missing record still allows the probes and warns. Use an absolute path to a trusted CLI outside unfamiliar checkouts.
+
+Readiness, model validation and dispatch invoke the selected absolute command name. This preserves the name a symlink passes to a CLI dispatcher. A missing command fails without searching again from the temporary probe folder. Cache entries include the command name and the resolved target’s path, device, inode and change time. A replacement or a redirected link during preparation requires a new start.
+
+Launch reads folder trust again after preparation. Codex also checks after model lookup, after the account reply and before sending the turn. A new refusal stops the next step, even when the form showed a pass. For a queued turn the server refreshes writers after reading trust. It checks the folder, executable and task last. They send no extra version or login commands.
+
+**Where it is called.** `POST /api/preflight` in `posts` of `src/server.mjs` (it runs commands, so a POST, like `POST /api/health`): body `{ provider, dir }`, answer `{ ok, blocked, checks }`; it refuses a provider this install does not offer and a folder that is not one `launch()` would accept (home folder or `projectsDir`, existing, a directory — it has no `key`, so it cannot repeat the worktree-ownership check). `launch()` in `src/model.mjs` calls the same module itself, after the worktree check and before the session starts, and throws on any `fail` row with that row's name, message and fix in one sentence (`<Provider> is not ready in this folder: …`); a `warn` never throws, and `dryRun` runs no check at all. Because the refusal lives in `launch()`, not behind a server gate, the page button, MCP `do` (through `asButton`, which turns the same error into the tool's refusal text) and the queue (`startNext`'s catch in `src/queue.mjs`, which pauses the run with that reason) all share it.
+
+**Where it shows.** Without a folder the form shows **Blocked**, skips readiness and disables Start and the terminal command. You can still copy the prompt. With a folder the start form checks Claude or Codex when it opens and whenever the agent or folder changes. External executors skip the request and show no box. Above the prompt, “Checking…” gives way to one green line if all three checks pass. Otherwise the box lists the checks and fixes. An amber “Unverified” warning allows a start, including when the request fails. A red “Blocked” result disables **Start in the background**. Both copy actions remain available.
+
+`watchPreflight` in `public/app.js` checks the restored draft’s folder and accepts only the latest reply for the current form. Loading or saving Codex model choices cannot clear a readiness block. The server still checks every launch.
 
 The sidebar uses the same safe-mode Claude probe and response validation as diagnostics. See [usage providers](usage-providers.md) for intervals, optional collectors, error states and adding another adapter.

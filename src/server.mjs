@@ -19,7 +19,8 @@ import { subscribe, takeStale, notify, onNotesChanged } from './events.mjs';
 import { onFacts } from './stagegit.mjs';
 import { planPrompt } from './brief.mjs';
 import { openInHerdr } from './herdr.mjs';
-import { screenFor, replyFor, stopFor } from './executors.mjs';
+import { screenFor, replyFor, stopFor, providerChoices } from './executors.mjs';
+import { launchFolder, preflightFor } from './preflight.mjs';
 import { rebuild, whenBuilt } from './summary.mjs';
 import { whatDoing } from './doing.mjs';
 import { healthJob } from './health-job.mjs';
@@ -90,6 +91,13 @@ const posts = {
   '/api/usage': usageOp,
   '/api/worktree': (body) => worktreeOp(body, { users: folderUsers }),
   '/api/newfeature': newFeatureOp,
+  // Readiness before a session starts (changes nothing but runs commands, like /api/health): only a provider this
+  // install offers, and only a folder `launch()` would accept (no `key` here, so only the folder-root checks it runs).
+  '/api/preflight': (body) => {
+    const provider = String(body?.provider || '');
+    if (!providerChoices().some((p) => p.id === provider)) throw new Error(`Unknown agent "${provider}".`);
+    return preflightFor({ provider, ...launchFolder(body?.dir) });
+  },
   // "Check with AI": one `claude -p` call, so a POST (it costs money); it writes nothing.
   '/api/check': checkWithAi,
   // Codex estimation is explicit: the evaluator runs only on this POST.

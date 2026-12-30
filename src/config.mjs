@@ -112,6 +112,29 @@ export function buildConfig({ dir = ROOT, env = process.env } = {}) {
 const env = process.env;
 export const config = buildConfig();
 
+// Resolve once, before changing cwd. An empty PATH component means the launch
+// folder. Never give a missed lookup back to spawn for a second PATH search.
+export function resolveExecutable(name, target, { allowLocal = true } = {}) {
+  const paths = name.includes('/') ? [name] : (process.env.PATH ?? '/usr/bin:/bin')
+    .split(path.delimiter).map(dir => dir ? dir + '/' + name : name);
+  for (const candidate of paths) {
+    const relative = !path.isAbsolute(candidate);
+    if (relative && !allowLocal) continue;
+    const absolute = relative ? (target || process.cwd()) + '/' + candidate : candidate;
+    try {
+      const file = fs.realpathSync.native(absolute);
+      const local = relative || !!target && [path.resolve(absolute), file].some(p => p.startsWith(target + path.sep));
+      if (local && !allowLocal) continue;
+      fs.accessSync(file, fs.constants.X_OK);
+      const stat = fs.statSync(file);
+      // A dispatcher may choose a tool by argv[0]. Invoke the selected name,
+      // and bind both that name and its resolved target to the cached checks.
+      if (stat.isFile()) return { file: absolute, local, identity: JSON.stringify([absolute, file, stat.dev, stat.ino, stat.ctimeMs]) };
+    } catch { /* Continue past missing or inaccessible PATH entries. */ }
+  }
+  return null;
+}
+
 // Today as `YYYY-MM-DD`, local time. `LYNCEUS_TODAY` fakes it for a test copy ("Done today", overdue).
 export const today = () => {
   if (env.LYNCEUS_TODAY) return env.LYNCEUS_TODAY;

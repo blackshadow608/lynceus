@@ -38,6 +38,8 @@ Object.assign(process.env, {
 // records the real estimator input and returns one supported choice for each item.
 fs.writeFileSync(bin, `#!${process.execPath}
 import fs from 'node:fs';
+if (process.argv[2] === '--version') { console.log('0.1.0'); process.exit(0); }
+if (process.argv[2] === 'login' && process.argv[3] === 'status') { console.error('Logged in using ChatGPT'); process.exit(0); }
 if (process.argv[2] === 'app-server') {
   await import(${JSON.stringify(new URL('./stub-codex.mjs', import.meta.url).href)});
 } else if (process.argv[2] === 'exec') {

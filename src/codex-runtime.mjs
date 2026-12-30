@@ -2,14 +2,15 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { config } from './config.mjs';
+import { config, resolveExecutable } from './config.mjs';
 import { notify } from './events.mjs';
 import { sessionKey, sessionIdentity } from './session-id.mjs';
 
 // Each turn has its own stdio owner. An independent app-server can read the same rollout
 // while reporting an active turn as interrupted. Only events from the original owner count.
-async function connect(cwd, onMessage, onClose, timeoutMs = 30_000) {
-  const child = spawn(config.codexBin, ['app-server', '--listen', 'stdio://'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+async function connect(cwd, onMessage, onClose, { timeoutMs = 30_000, file }) {
+  if (!file) throw new Error('Cannot start Codex. Check the CLI path and project folder.');
+  const child = spawn(file, ['app-server', '--listen', 'stdio://'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stderr.resume();
   const pending = new Map();
   let nextId = 1;
@@ -74,7 +75,7 @@ async function connect(cwd, onMessage, onClose, timeoutMs = 30_000) {
 export async function codexRateLimits() {
   let client;
   try {
-    client = await connect(undefined, null, null, 5000);
+    client = await connect(undefined, null, null, { timeoutMs: 5000, file: resolveExecutable(config.codexBin)?.file });
     return await client.rpc('account/rateLimits/read');
   } catch (error) {
     const state = error.message.startsWith('Cannot start Codex') ? 'missing'
@@ -84,16 +85,20 @@ export async function codexRateLimits() {
 }
 
 let catalog;
-let catalogAt = 0;
-export function codexModels() {
-  if (catalog && Date.now() - catalogAt < 60_000) return catalog;
-  catalogAt = Date.now();
-  catalog = readCatalog().catch((e) => { catalog = null; throw e; });
-  return catalog;
+export function codexModels(executable = resolveExecutable(config.codexBin)) {
+  if (!executable?.file) throw new Error('Cannot start Codex. Check the CLI path and project folder.');
+  const { file, identity } = executable;
+  if (catalog?.identity === identity && Date.now() - catalog.at < 60_000) return catalog.models;
+  const models = readCatalog(file).catch((e) => {
+    if (catalog?.models === models) catalog = null;
+    throw e;
+  });
+  catalog = { identity, at: Date.now(), models };
+  return models;
 }
 
-async function readCatalog() {
-  const client = await connect(undefined);
+async function readCatalog(file) {
+  const client = await connect(undefined, null, null, { file });
   try {
     const models = [];
     const seen = new Set();
@@ -207,7 +212,7 @@ function event(s, msg) {
   }
 }
 
-export async function startCodex({ cwd, prompt, model, effort, onThread, onTurn }) {
+export async function startCodex({ cwd, executable, prompt, model, effort, beforeThread, onThread, onTurn }) {
   if (!path.isAbsolute(cwd) || typeof prompt !== 'string' || !prompt.trim()) throw new Error('Codex needs a project folder and a prompt.');
   const s = { cwd, turnId: null, pending: new Map(), patches: new Map(), waiting: false };
   let early = [];
@@ -215,10 +220,11 @@ export async function startCodex({ cwd, prompt, model, effort, onThread, onTurn 
   const client = await connect(cwd, (msg) => {
     if (early) early.push(msg);
     else event(s, msg);
-  }, () => invalidate(s));
+  }, () => invalidate(s), { file: executable.file });
   try {
     const account = await client.rpc('account/read', { refreshToken: false });
     if (account.requiresOpenaiAuth && !account.account) throw new Error('Sign in with codex login before starting a Codex session.');
+    await beforeThread();
     const { thread } = await client.rpc('thread/start', { cwd, ...(model && { model }) });
     if (!validId(thread?.id)) throw new Error('Codex returned no thread ID.');
     s.nativeId = thread.id;

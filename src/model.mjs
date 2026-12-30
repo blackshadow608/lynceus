@@ -28,6 +28,7 @@ import { runOf, runNow, runConf, EFFORTS, claudeStageChoice } from './pick.mjs';
 import { latestSignals, checkStatus } from './signals.mjs';
 import { linkContext, reasonsFor } from './links.mjs';
 import { worktreeInfo, baseOf, treeBases, gitRepos, homeShort, newFeaturePlans, repoChoices } from './worktree.mjs';
+import { codexTrustRevision, folderTrust, launchExecutable, launchFolder, preflightFor } from './preflight.mjs';
 
 const ACTIVE_MS = 120_000;
 const STRONG = ['worktree', 'started', 'wrote', 'branch', 'mentioned', 'repo'];
@@ -679,20 +680,56 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     if (!dryRun && (claim != null || taskContext != null)) validateTaskClaim(claim, taskContext);
   };
   validateTask();
+  const featureOf = (vault) => vault?.features.find((f) => f.key === key);
+  const feature = key ? featureOf(scanVault()) : null;
   // Older tabs send only the item label. Honor an explicit provider in the ticket there too.
   if (key && item && !provider) {
-    const feature = scanVault().features.find((f) => f.key === key);
     const label = researchOfItem(item) ?? item;
     provider = feature?.tickets.find((t) => `${t.num} ${t.title}` === label)?.note.provider;
   }
   provider ||= 'claude';
   const start = executorFor(provider, callbacks.fromQueue);
-  const dir = path.resolve(String(cwd || ''));
-  const allowed = [os.homedir(), config.projectsDir].some((root) => dir.startsWith(root + path.sep));
-  if (!allowed || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('This folder does not exist.');
-  // A feature with worktrees works only there: its sessions are linked to it by that folder.
-  const trees = key ? scanVault().features.find((f) => f.key === key)?.worktrees || [] : [];
-  if (trees.length && !trees.some((w) => dir === w.dir || dir.startsWith(w.dir + path.sep))) throw new Error(`This feature works in its worktree (${trees.map((w) => w.dir).join(', ')}). Start the session there.`);
+  const { dir, target } = launchFolder(cwd, feature?.worktrees);
+  const executable = dryRun ? null : launchExecutable(provider, target);
+  // Recheck after asynchronous preparation, including Codex model and thread setup.
+  const validateLaunch = () => {
+    const vault = callbacks.fromQueue ? load().vault : key ? scanVault() : null;
+    callbacks.checkActive?.(vault);
+    const current = featureOf(vault);
+    if (feature && !current) throw new Error('This feature is no longer in the vault.');
+    if (feature?.worktrees.length && !current.worktrees.length) throw new Error('The worktree assignment changed. Reload and try again.');
+    if (launchFolder(dir, current?.worktrees).target !== target) throw new Error('The launch folder changed. Reload and try again.');
+    if (executable && launchExecutable(provider, target)?.identity !== executable.identity) {
+      throw new Error('The provider executable changed. Reload and try again.');
+    }
+    validateTask();
+  };
+  // Readiness is checked here, not in a server gate, so the page button, MCP `do` and the queue share one refusal.
+  const requireReady = (bad) => {
+    if (bad?.status !== 'fail') return;
+    const label = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider;
+    throw new Error(`${label} is not ready in this folder: ${bad.name} — ${bad.message} ${bad.fix}`.trim());
+  };
+  if (!dryRun) {
+    const { checks } = await preflightFor({ provider, dir, target, executable });
+    requireReady(checks.find(c => c.status === 'fail'));
+  }
+  const checkTrust = async () => requireReady(await folderTrust(provider, dir, target));
+  const validateDispatch = async (threadId) => {
+    // A writer can arrive during the trust read. If trust changes during the
+    // writer refresh, repeat the pair once so neither check uses stale data.
+    if (threadId && callbacks.checkWriters) {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const revision = codexTrustRevision();
+        await checkTrust();
+        await callbacks.checkWriters(threadId);
+        if (revision === codexTrustRevision()) break;
+        if (attempt === 2) throw new Error('Codex folder trust keeps changing. Check config.toml and try again.');
+      }
+    } else if (executable) await checkTrust();
+    // Keep the synchronous guards last.
+    validateLaunch();
+  };
   if (String(prompt || '').includes(READING_REF)) { await profileNow(dir); prompt = String(prompt).split(READING_REF).join(profileRef(dir)); }
   const text = promptFor(provider, String(prompt || '').trim());
   if (!text) throw new Error('The prompt is empty.');
@@ -723,8 +760,12 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
       }
     }
   }
-  validateTask();
-  const result = await start({ key, item, dir, text, name, model, effort, dryRun, validateTask, callbacks });
+  if (callbacks.prepareBranch) {
+    validateLaunch();
+    await callbacks.prepareBranch(validateLaunch);
+  }
+  await validateDispatch();
+  const result = await start({ key, item, dir, executable, text, name, model, effort, dryRun, validateTask: validateLaunch, validateDispatch, callbacks });
   if (!dryRun && claim) {
     // The session may already have edited this task. A failed claim must never cause a retry.
     try {

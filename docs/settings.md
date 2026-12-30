@@ -28,6 +28,8 @@
 
 `~/` is expanded in every path key and variable.
 
+For readiness and session launch, `LYNCEUS_CLAUDE` and `LYNCEUS_CODEX` (or `codexBin`) accept absolute paths, relative paths and bare command names. The server searches PATH in order for an executable file. Relative entries start from the real launch folder and an empty entry means that folder itself. This can select code from the checkout when the start form opens. The selected absolute command keeps its name when it is a symlink. Both the selected path and its resolved target count for locality and cache identity. Global operations such as account reads and the form’s general catalog use the server directory. Use an absolute path to a trusted CLI outside the checkout for one CLI everywhere.
+
 ## Setup command (`npm run setup`, `src/setup.mjs`)
 
 Node built-ins only. It asks five questions on the terminal, in this order: notes folder (`vault`), projects folder (`projectsDir`), branch prefix (`branchPrefix`), editor command (`editor`), port (`port`). Each shows the current value (the local file over the defaults) in brackets; Enter keeps it; `none` clears the branch prefix or the editor. A wrong answer (a path that is a file, a port that is no whole number from 1 to 65535, a prefix with other signs than letters, digits, `.`, `_`, `/`, `-`) is asked again. It can be run again.
@@ -90,3 +92,5 @@ With no `editor`, `POST /api/open` with `how: edit` runs no command and answers 
 ## Python for profiles
 
 The loader needs Python 3.11 (`tomllib`). With no `profile.python` the tool takes the first of `python3.14`, `python3.13`, `python3.12`, `python3.11`, `python3` on the PATH that is 3.11 or newer (looked at again after a minute), else `python3`. Before the first loader run the tool asks the Python for its version once (per file and file time). Older: the profile answer has the warning "needs Python 3.11 or newer", no source, no error, so the defaults hold. Never a block. A Python that is missing gives the loader error as before.
+
+Codex folder trust uses the same `profile.python` setting or candidate names for the standard `tomllib` parser. Only absolute paths and absolute PATH entries outside the launch folder are eligible. Without a configured interpreter, each trust read gives the candidates one second in total. The helper runs with `-I -S`. It reserves half the remaining time only when another eligible executable exists. The last available interpreter gets all the time left, even if other names appear later in the list. An explicit `profile.python` is the only candidate when set. An invalid document returns an unverified result from the working parser. Use a Python 3.11 or newer installation outside the checkout. If the helper cannot read the file, readiness reports unverified trust and skips checkout-local probes.

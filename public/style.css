@@ -275,6 +275,12 @@ body:has(#drawer:not([hidden]))::after { content: ""; position: fixed; inset: 0;
 
 /* forms and feedback */
 .form { display: grid; gap: 12px; }
+#drawer:has(.start-form) .drawer-head { overflow-wrap: anywhere; }
+.start-form { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.start-form .bar > div { max-width: 100%; }
+#preflight-box { margin-bottom: 12px; overflow-wrap: anywhere; }
+#preflight-box ul { list-style: none; margin: 8px 0 0; padding: 0; }
+#preflight-box li + li { margin-top: 4px; }
 /* "Check with AI": the input and its button on one line. */
 .bar.ai-in { flex-wrap: nowrap; }
 .form > #ai-out, .form > div:has(> .ai-in), #ai-out .form > * { min-width: 0; }

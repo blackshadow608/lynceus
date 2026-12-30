@@ -231,6 +231,9 @@ export const branchName = (prefix, slug) => (prefix ? `${String(prefix).replace(
 // else the `branchPrefix` setting. While the loader has not answered yet (`profileOf`), the setting holds.
 export const featureBranch = (profile, slug) => branchName(used(profile) ? profile.config.git?.branch_prefix ?? config.branchPrefix : config.branchPrefix, slug);
 
+// Older loaders supply only the configured keys. The bundled loader also fills a default.
+export const profileBase = (p) => used(p) && p.config.git?.base_explicit !== false ? p.config.git?.base || null : null;
+
 // How the worktree of `repo` for `slug` is made. With a profile: `git.base`, `git.branch_prefix`,
 // `worktree.parent` + `worktree.name`, `worktree.link` and `worktree.setup` (null = the workflow
 // helper's defaults, filled in by `makeTree`). Without one: the old way, the branch the main checkout
@@ -247,7 +250,7 @@ export function treeSettings({ projects = config.projectsDir, repo, slug, profil
     // `resolve`, as the helper's `root / parent / name`: an absolute `parent` stays absolute.
     folder: path.resolve(main, c.worktree?.parent ?? '..', name),
     branch: featureBranch(profile, slug),
-    base: c.git?.base || null,
+    base: profileBase(profile),
     link: Array.isArray(c.worktree?.link) ? c.worktree.link.map(String) : null,
     setup: Array.isArray(c.worktree?.setup) ? c.worktree.setup.map(String) : null,
   };

@@ -16,6 +16,7 @@ const line = '- [ ] #ai Original work';
 const changed = '- [ ] #ai Revised work';
 for (const dir of [cwd, path.dirname(note), codexLogs, path.join(root, 'sessions')]) fs.mkdirSync(dir, { recursive: true });
 Object.assign(process.env, {
+  CODEX_HOME: root,
   LYNCEUS_VAULT: vault, LYNCEUS_PROJECTS: projects, LYNCEUS_DATA: path.join(root, 'data'),
   LYNCEUS_CONFIG_LOCAL: path.join(root, 'none.json'), LYNCEUS_PLUGINS: path.join(root, 'no-plugins'),
   LYNCEUS_PROFILE_CMD: path.resolve('test/stub-profile.mjs'), LYNCEUS_PROFILES: path.join(root, 'profiles'),
@@ -97,6 +98,41 @@ test('an edit during Codex thread setup prevents its turn and removes the provis
   await assert.rejects(startSession(opts('codex'), { onThread: () => write(changed) }), Conflict);
   assert.equal(read(), changed + '\n');
   noWork();
+});
+
+test('a trust refusal during the final queue writer refresh prevents the Codex turn', async (t) => {
+  write(line);
+  const config = path.join(root, 'config.toml');
+  t.after(() => fs.unlinkSync(config));
+  const trust = value => fs.writeFileSync(config, `[projects."${cwd}"]\ntrust_level = "${value}"\n`);
+  trust('trusted');
+  await assert.rejects(startSession(opts('codex'), {
+    fromQueue: true,
+    checkWriters: async (id) => {
+      assert.match(id, /^codex:/);
+      trust('untrusted');
+    },
+  }), /Codex folder trust .*not set to trusted/);
+  noWork();
+});
+
+test('a changing config cannot keep the queue retrying or bypass the final task check', async () => {
+  const config = path.join(root, 'config.toml');
+  for (const editTask of [false, true]) {
+    write(line);
+    let checks = 0;
+    await assert.rejects(startSession(opts('codex'), {
+      fromQueue: true,
+      checkWriters: async () => {
+        if (++checks === 1) fs.writeFileSync(config, '# changed during writer refresh\n');
+        else if (editTask) write(changed);
+        else fs.unlinkSync(config);
+      },
+    }), editTask ? Conflict : /trust keeps changing/);
+    assert.equal(checks, 2);
+    noWork();
+  }
+  fs.unlinkSync(config);
 });
 
 const requirements = `${line}\n  - repo: app\n  - done when: verified\n  - model: sonnet\n  - effort: medium`;
