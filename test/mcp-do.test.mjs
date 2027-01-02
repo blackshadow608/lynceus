@@ -445,7 +445,7 @@ test('do worktree_remove keeps the refusals of "Remove worktree": a busy session
 
 test('feature_new writes the note and makes the worktree; a repo with no git gets only the note; a second one with the same name is refused', async () => {
   const text = await ok('feature_new', { repo: 'app', title: 'Brand new', problem: 'No board.', goal: 'A board.' });
-  assert.match(text, /^Made the feature app\/brand-new: Plans\/app\/brand-new\.md\.\n- worktree: .*app-brand-new, branch me-brand-new\nNext: next \{"key":"app\/brand-new"\}\.$/);
+  assert.match(text, /^Made the feature app\/brand-new: Plans\/app\/brand-new\.md\.\n- Display name: Brand new\n- worktree: .*app-brand-new, branch me-brand-new\nNext: next \{"key":"app\/brand-new"\}\.$/);
   assert.match(read('Plans/app/brand-new.md'), /^\*\*Problem:\*\* No board\.$/m);
   assert.ok(fs.existsSync(path.join(projects, 'app-brand-new')));
   assert.match(await ok('feature_new', { repo: 'plain', title: 'Only a note' }), /- no worktree: plain has no git folder/);

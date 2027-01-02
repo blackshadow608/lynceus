@@ -5,7 +5,7 @@
 // No conversation comments: they are CI and bot noise. A comment whose link is in any earlier round of the feature is
 // skipped, so a second read after a new review takes only the new comments.
 import { execFile } from 'node:child_process';
-import { scanVault, readDoc, prStepOf } from './vault.mjs';
+import { reviewFolder, scanVault, readDoc, prStepOf } from './vault.mjs';
 import { ghBin, PR_URL } from './stagegit.mjs';
 import { act } from './write.mjs';
 
@@ -69,7 +69,8 @@ export function fetchPr(url) {
 export async function readPrComments({ key, expect } = {}) {
   const f = scanVault().features.find((x) => x.key === key);
   if (!f) throw new Error('No such feature.');
-  if (!f.folder) throw new Error('This feature has no folder for review rounds.');
+  const folder = reviewFolder(f);
+  if (!folder) throw new Error('This feature has no folder for review rounds.');
   const { urls } = prStepOf(f);
   if (!urls.length) throw new Error('The home note has no **PR:** line with a GitHub PR link.');
   const seen = seenLinks(f);
@@ -78,7 +79,7 @@ export async function readPrComments({ key, expect } = {}) {
   if (!found.length) return { count: 0, text: 'No new PR comments.' };
   const take = found.slice(0, MAX_LINES);
   const n = Math.max(0, ...f.rounds.map((r) => r.n)) + 1;
-  act({ action: 'round', folder: f.folder, title: f.title, comments: take.map((x) => x.line), expect: expect ?? n, pr: [...new Set(take.map((x) => x.pr))] });
+  act({ action: 'round', folder, title: f.title, comments: take.map((x) => x.line), expect: expect ?? n, pr: [...new Set(take.map((x) => x.pr))] });
   const more = found.length - take.length;
   return { count: take.length, round: n, more, text: `Round ${n}: ${take.length} PR comment${take.length === 1 ? '' : 's'}.${more ? ` ${more} more: read again when these are fixed.` : ''}` };
 }

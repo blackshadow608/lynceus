@@ -352,3 +352,19 @@ def test_script_name_alone_does_not_make_a_check(scripts):
 
 def test_forwarded_fix_flag_is_not_a_check():
     assert classify("npm run lint -- --fix", {"lint": "eslint ."}) is None
+
+
+def test_documented_ruff_candidate_and_generic_contributing(tmp_path):
+    repo = make_repo(tmp_path / "repo", {
+        "AGENTS.md": "### Linting\n- `uv run --group dev ruff check sqlparse/` or `make lint`\n",
+        ".github/workflows/test.yml": "  run: uv run --group dev ruff check sqlparse/\n  run: ruff check . && touch marker\n",
+        "CONTRIBUTING.md": "Thanks! See our discussions about the next release.",
+    })
+    proposal = detect(repo)
+    assert "deliver.doc" not in proposal.keys
+    assert "checks.run" not in proposal.keys
+    notes = "\n".join(proposal.notes)
+    assert "uv run --group dev ruff check sqlparse/" in notes
+    assert "AGENTS.md:2" in notes and ".github/workflows/test.yml:1" in notes
+    assert "candidate" in notes and "touch marker" not in notes
+    assert not (repo / "marker").exists()

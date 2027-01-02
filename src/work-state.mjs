@@ -30,7 +30,8 @@ export function workState(f, agents) {
   if (items.every((t) => t.state === 'done')) {
     const round = f.rounds.find((r) => r.kind === 'code');
     if (!round) return 'Ready for review';
-    if (round.comments.some((c) => c.state !== 'done')) return 'Changes requested';
+    if (f.rounds.some(r => r.kind === 'code' && r.comments.some(c => c.state !== 'done'))) return 'Changes requested';
+    if (round.status === 'open') return 'Ready for review';
     if (f.unverified) return 'Release unverified';
     return f.kv.some((k) => /^pr$/i.test(k.key) && k.value) ? 'PR review' : 'Review complete';
   }

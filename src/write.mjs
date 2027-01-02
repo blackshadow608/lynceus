@@ -1,10 +1,11 @@
+import { featureId } from '../public/feature-id.js';
 import fs from 'node:fs';
 import { recheck } from './signals.mjs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config, today } from './config.mjs';
 import { canMove } from './workflow-config.mjs';
-import { ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo, headerField } from './vault.mjs';
+import { reviewFacts, reviewFolder, ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo, headerField } from './vault.mjs';
 import { pluginOfNote, runningNow } from './plugins.mjs';
 import { PR_URL } from './stagegit.mjs';
 import { TASK, fenced, subLines, checkPriority, setPriority, setDoneDate, setWeek, setDue, checkWeek, checkDue, setWords, checkWords, setKey, setOwner, checkKey, ownerOf } from './markers.mjs';
@@ -630,25 +631,31 @@ const actions = {
   // was saved meanwhile, the page is old.
   // `pr`: the PR links a round read from a PR ("Read PR comments") came from; written as `**PR:** <url> …`
   // under the date, so its fix sessions push to that PR.
-  round({ folder, title, comments, expect, pr }) {
+  round({ folder, title, comments = [], expect, pr, clean = false }) {
     const prs = pr == null ? [] : (Array.isArray(pr) ? pr : [pr]).map(oneLine);
     if (prs.some((u) => !new RegExp(`^${PR_URL.source}$`).test(u))) throw new Error('A PR link must be a GitHub pull request URL.');
-    const dir = path.resolve(config.vault, String(folder || ''));
-    const plans = path.join(config.vault, 'Plans') + path.sep;
-    if (!dir.startsWith(plans) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('This feature has no folder in the vault.');
-    // Only a feature folder (or a project folder) may get rounds: the same folders the page offers.
-    const rel = path.relative(config.vault, dir);
-    if (!scanVault().features.some((f) => f.folder === rel)) throw new Error('This folder is not a feature folder.');
+    const feature = scanVault().features.find(f => (f.folder || 'Plans/' + f.key) === folder);
+    const rel = feature && reviewFolder(feature);
+    if (!rel || folder !== rel) throw new Error('This folder is not a feature folder.');
+    const dir = path.join(config.vault, rel);
+    if (typeof clean !== 'boolean' || !Array.isArray(comments)) throw new Error('Invalid review form.');
+    if (clean) {
+      if (comments.length || prs.length || !Number.isSafeInteger(expect)) throw new Error('Confirm a manual review with no comments and the expected round number.');
+      if (feature.rounds.some(r => r.done !== r.total)) throw new Error('Resolve open comments first.');
+      if (!reviewFacts(feature).built || feature.kv.some(k => /^closed$/i.test(k.key) && k.value)) throw new Error('Finish the work on an open feature first.');
+    }
     // A comment must not become an agent task or a list of its own.
-    const lines = (Array.isArray(comments) ? comments : []).map((c) => oneLine(c).replace(/^(?:[-*]|\d+[.)])\s+(?:\[.\]\s+)?/, '').replace(/#(ai|me)\b/g, '$1')).filter(Boolean);
-    if (!lines.length) throw new Error('Write at least one comment.');
+    const lines = comments.map((c) => oneLine(c).replace(/^(?:[-*]|\d+[.)])\s+(?:\[.\]\s+)?/, '').replace(/#(ai|me)\b/g, '$1')).filter(Boolean);
+    if (!clean && !lines.length) throw new Error('Write at least one comment.');
     if (lines.length > 50) throw new Error('A round holds at most 50 comments. Split it in two rounds.');
     const reviews = path.join(dir, 'reviews');
     const last = fs.existsSync(reviews) ? Math.max(0, ...fs.readdirSync(reviews).map((n) => Number(n.match(ROUND_RE)?.[1] || 0))) : 0;
     const n = last + 1;
     if (expect != null && Number(expect) !== n) throw new Conflict('Another round was saved since this page loaded. Reload and try again.');
-    fs.mkdirSync(reviews, { recursive: true });
-    const body = [`# Review round ${n} — ${oneLine(title) || path.basename(dir)}`, '', `**Round:** ${n}`, `**Date:** ${today()}`, ...(prs.length ? [`**PR:** ${prs.join(' ')}`] : []), '', '## Comments', '', ...lines.map((l) => `- [ ] ${l}`), ''];
+    if (!feature.folder && expect == null) throw new Error('Specify the expected round number.');
+    if (!feature.folder) fs.mkdirSync(dir);
+    if (!fs.existsSync(reviews)) fs.mkdirSync(reviews);
+    const body = [`# Review round ${n} — ${oneLine(title) || path.basename(dir)}`, '', `**Round:** ${n}`, `**Date:** ${today()}`, ...(clean ? ['**Review:** No findings'] : []), ...(prs.length ? [`**PR:** ${prs.join(' ')}`] : []), '', '## Comments', '', ...lines.map((l) => `- [ ] ${l}`), ''];
     fs.writeFileSync(path.join(config.vault, roundFile(rel, n)), body.join('\n'), { flag: 'wx' });
   },
 
@@ -760,14 +767,13 @@ const actions = {
 // A new feature starts as one plan note, `Plans/<repo>/<slug>.md` (place P7 of the workflow).
 // The Kind line makes the tool show it as a feature; it has no Stage line, so the stage is computed. `/to-spec` and `/to-tickets` later add
 // the folder `Plans/<repo>/<slug>/` next to it; the note stays the home note.
-// The same rule is in `slugOf` of public/app.js, for the form's "also makes <folder>" line.
-export const slugOf = (title) => oneLine(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+export { slugOf } from '../public/feature-id.js';
 
-actions.newFeature = ({ repo, title, problem, goal }) => {
+actions.newFeature = ({ repo, title, problem, goal, slug: requested }) => {
   const name = oneLine(title);
-  const slug = slugOf(title);
   const folder = oneLine(repo);
-  if (!name || !slug) throw new Error('Give the feature a name.');
+  if (!name) throw new Error('Give the feature a name.');
+  const slug = featureId(name, requested);
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(folder)) throw new Error('Choose the repo the feature belongs to: a folder name, letters, digits, dots and dashes only.');
   // External worktrees often share the main checkout's final folder name.
   const checkout = path.resolve(config.projectsDir, folder);
@@ -776,7 +782,11 @@ actions.newFeature = ({ repo, title, problem, goal }) => {
   if (fs.lstatSync(path.join(checkout, '.git'), { throwIfNoEntry: false })?.isFile()) throw new Error(`${folder} is a git worktree, not a repo. Choose its repo.`);
   const dir = path.join(config.vault, 'Plans', folder);
   const file = path.join(dir, `${slug}.md`);
-  if (fs.existsSync(file) || fs.existsSync(path.join(dir, slug))) throw new Error(`A plan named "${slug}" already exists in ${folder}.`);
+  for (const parent of [path.dirname(dir), dir]) {
+    const stat = fs.lstatSync(parent, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw new Error('Choose a project folder without links.');
+  }
+  if ([file, path.join(dir, slug)].some(p => fs.lstatSync(p, { throwIfNoEntry: false }))) throw new Error(`A plan named "${slug}" already exists in ${folder}. Choose another identifier.`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, [
     `# ${name}`, '',
@@ -786,7 +796,7 @@ actions.newFeature = ({ repo, title, problem, goal }) => {
     `**Now:** Created ${today()}. Not planned yet.`, '',
     '**Next:** Start a planning session: agree on the problem and the approach, then write the spec and the tickets.', '',
     '## Decisions', '', '## Open questions', '', '## Tasks', '',
-  ].join('\n'));
+  ].join('\n'), { flag: 'wx' });
   return { key: `${folder}/${slug}`, file: `Plans/${folder}/${slug}.md`, repo: folder, slug };
 };
 

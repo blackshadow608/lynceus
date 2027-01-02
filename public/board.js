@@ -3,10 +3,8 @@
 // badges, the live `current` UI state, DOM reads of the new-feature form) is an explicit argument,
 // so this file owns rendering only and nothing it cannot see.
 
-// The slug rule of `slugOf` in src/write.mjs.
-export function slugOf(title) {
-  return title.replace(/\s+/g, ' ').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-}
+import { slugOf } from './feature-id.js';
+export { slugOf };
 
 // What the click also does, said before the click: a repo with a git folder gets a worktree.
 // `helpers.formRepo(b)` and `helpers.formTitle()` read the live form inputs (or fall back to `b`
@@ -19,7 +17,7 @@ export function newFeatureWarnings(b, helpers) {
 
 export function newFeatureWorktreeLine(b, helpers, preview) {
   const { esc, branchOf, formRepo, formTitle } = helpers;
-  const repo = formRepo(b), slug = slugOf(formTitle());
+  const repo = formRepo(b), slug = helpers.formSlug?.() || slugOf(formTitle());
   if (!repo) return 'Choose a repo to see if it also gets a worktree.';
   if (!b.gitRepos.includes(repo)) return `<code>${esc(b.projectsDir)}/${esc(repo)}</code> has no git folder: only the note is made.`;
   const p = b.wtPlans?.[repo], at = (x) => esc(String(x || '').replaceAll('{slug}', slug || '<name>'));
@@ -91,7 +89,8 @@ export function boardView(b, ui, helpers) {
   ${ui.addingFeature ? `<div class="card pad form" style="margin-bottom:16px"><div class="label">New feature</div>
     <div class="two"><div><div class="label">Repo it belongs to</div><select id="nf-repo">${b.repoNames.map((r) => `<option>${esc(r)}</option>`).join('')}<option value="">Another repo…</option></select>
         <input type="text" id="nf-repo-other" placeholder="Folder name under ~/projects" autocomplete="off" hidden style="margin-top:8px"></div>
-      <div><div class="label">Name</div><input type="text" id="nf-title" placeholder="Short name of the feature" autocomplete="off"></div></div>
+      <div><label class="label" for="nf-title">Display name</label><input type="text" id="nf-title" placeholder="Short name of the feature" autocomplete="off"></div></div>
+    <div><label class="label" for="nf-slug">Identifier for note and branch (optional)</label><input id="nf-slug" maxlength="60" placeholder="From display name" autocomplete="off"></div>
     <div><div class="label">Problem (one line, can be filled later)</div><input type="text" id="nf-problem" autocomplete="off"></div>
     <div><div class="label">Goal (one line, can be filled later)</div><input type="text" id="nf-goal" autocomplete="off"></div>
     <div id="nf-warn">${newFeatureWarnings(b, helpers)}</div>

@@ -261,11 +261,11 @@ function deliveryOf(f, { delivered = false, guarded = false } = {}) {
 }
 
 // Shared by the stage rules, direct releases and the PR step. A tickets round is never a code review.
-function reviewFacts(f, source) {
+export function reviewFacts(f, source) {
   const { items } = activeWork(f, source);
   const last = f.rounds.find((r) => r.kind === 'code');
   return { items, built: items.length > 0 && items.every((t) => t.state === 'done'),
-    clean: !!last && last.comments.every((c) => c.state === 'done') };
+    clean: !!last && ['fixed', 'clean'].includes(last.status) && f.rounds.every(r => r.kind === 'tickets' || r.done === r.total) };
 }
 
 function singleRepo(f) {
@@ -464,6 +464,22 @@ function stagesOf(f, sessionsFor) {
 export const roundFile = (folder, n) => `${folder}/reviews/round-${n}.md`;
 export const ROUND_RE = /^round-(\d+)\.md$/;
 
+// A loose home stays in place. Its sibling becomes a feature directory on first save.
+export function reviewFolder(f) {
+  if (!f.folder && (f.kind !== 'feature' || f.home !== 'Plans/' + f.key + '.md')) return null;
+  const rel = f.folder || 'Plans/' + f.key;
+  if (!rel || !/^Plans\/[^/]+(?:\/[^/]+)?$/.test(rel) || (!f.folder && ['issues', 'reviews'].includes(f.slug))) return null;
+  let dir = config.vault;
+  for (const part of [...rel.split('/'), 'reviews']) {
+    if (part === '.' || part === '..') return null;
+    dir = path.join(dir, part);
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) return null;
+  }
+  if (!f.folder && !fs.lstatSync(path.join(config.vault, f.home), { throwIfNoEntry: false })?.isFile()) return null;
+  return rel;
+}
+
 function roundsOf(f) {
   if (!f.folder) return [];
   const dir = `${f.folder}/reviews/`;
@@ -482,8 +498,13 @@ function roundsOf(f) {
       const repo = md.match(/^\*\*Repo:\*\*\s*`?([\w.-]+)`?/m)?.[1] || null;
       // `**Kind:** tickets`: a review of the tickets before the build (its fix changes notes, not code); no line = a code round.
       const kind = /^\*\*Kind:\*\*\s*tickets\b/im.test(md) ? 'tickets' : 'code';
+      // Existing agent rounds use the F14 heading and an empty Comments section.
+      const explicit = keyValues(md).some(k => k.key === 'Review' && k.value === 'No findings');
+      const legacy = md.match(/^# Review round (\d+)\b/i)?.[1] === String(n) && /^## Comments\s*$/m.test(md)
+        && /^## Comments\s*(?:Nothing found\.?|No findings\.?)?\s*$/i.test(md.slice(md.indexOf('## Comments')));
+      const clean = !all.length && (explicit || legacy);
       return { n, rel: d.rel, date, repo, kind, prs, mtime: d.mtime, comments, dropped, done, total: comments.length,
-        status: comments.length && done === comments.length ? 'fixed' : comments.some((c) => c.state !== 'todo') ? 'fixing' : 'open' };
+        status: clean ? 'clean' : all.length && done === comments.length ? 'fixed' : comments.some((c) => c.state !== 'todo') ? 'fixing' : 'open' };
     }).sort((a, b) => b.n - a.n);
 }
 

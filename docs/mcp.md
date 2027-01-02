@@ -176,3 +176,7 @@ The verified installer acts as a driver with prior approval for the feature and 
 Both `next` and `job usage_refresh` format the [usage registry](usage-providers.md) in registration order. MCP percentages are used capacity. The sidebar displays remaining capacity. Only the original Claude credit rule controls admission.
 
 Expired usage windows omit the previous percentage. The old marker applies to aged readings before reset. Additional model weeks are informational and cannot extend the existing credit guard.
+
+## Feature creation and review
+
+Use feature_new with a display title and optional slug. Russian letters transliterate automatically. Supply a different slug after a collision. For a manual review read next and use note_act with action round. Pass folder (Plans/repo/slug), expect (the next round number) and comments (one string per finding) in args. To record a completed review without findings explicitly send clean true and comments []. Re-read next on a conflict. The first save creates the review folder when needed.

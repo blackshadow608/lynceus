@@ -22,3 +22,7 @@ Feature worktrees: repo profile, place, links, work only there, review in two re
 ### Verified release batch
 
 The [release driver](releases.md#finish-a-verified-release) has standing approval for its named batch in this repository. Ordinary MCP removal still keeps the branch. Only the verified installer also checks the exact main checkout, tag, branch tip, expected sibling folder, lock, local changes and ignored files before calling MCP. Disposable Python test caches and Playwright snapshots are the only ignored artifacts it permits. The server repeats its own session, queue and Git checks. A partial failure is visible in the installer result.
+
+## Feature creation and review
+
+The feature identifier names both the note and worktree. A Russian display title stays intact. Its default identifier uses transliteration. An explicit identifier accepts 1–60 lowercase ASCII letters, digits and internal hyphens. The names project, reviews and issues are reserved. A conflicting note or directory requires choosing another identifier.

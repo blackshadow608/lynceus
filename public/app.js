@@ -7,7 +7,7 @@ import { buildArgs, codexChoice, promptFor, startRun } from './provider.js';
 import { queuePlan, runLabel } from './queue-plan.js';
 import { matchNotes } from './notepick.js';
 import { launchPrompt, swapFolder } from './swapbase.js';
-import { boardView, newFeatureWarnings, newFeatureWorktreeLine } from './board.js';
+import { slugOf, boardView, newFeatureWarnings, newFeatureWorktreeLine } from './board.js';
 import { usageHeaderHtml, usageWarnHtml, usageDrawerBodyHtml } from './usage-drawer.js';
 import { preflightBoxHtml } from './preflight-box.js';
 const app = document.getElementById('app');
@@ -223,13 +223,14 @@ const sessionRow = (s, sub = '', attrs = '', time = when(s.endTs)) => `<a class=
 // Rendering lives in board.js (`boardRow`, `boardView`, the new-feature form text): an explicit
 // `helpers` object is every formatting and badge function it needs, so that file owns no global.
 
-const boardHelpers = { esc, enc, plain, plural, count, head, more, agentsPill, failedPill, stepLine, ago, STATES, profileWarnings: (profile) => profileWarnings(profile), branchOf, formRepo: (b) => (document.getElementById('nf-repo') ? nfRepo() : b.repoNames[0] || ''), formTitle: () => nfValue('nf-title') };
+const boardHelpers = { esc, enc, plain, plural, count, head, more, agentsPill, failedPill, stepLine, ago, STATES, profileWarnings: (profile) => profileWarnings(profile), branchOf, formRepo: (b) => (document.getElementById('nf-repo') ? nfRepo() : b.repoNames[0] || ''), formSlug: () => nfValue('nf-slug'), formTitle: () => nfValue('nf-title') };
 const boardViewPage = (b) => boardView(b, { addingFeature: current.addingFeature, chip: current.chip }, boardHelpers);
 
 // What the click also does, said before the click: a repo with a git folder gets a worktree.
 const nfValue = (id) => document.getElementById(id)?.value.trim() || '';
 const nfRepo = () => nfValue('nf-repo') || nfValue('nf-repo-other');
 function nfLine() {
+  document.getElementById('nf-slug').placeholder = slugOf(nfValue('nf-title')) || 'Enter an identifier using a-z and digits';
   document.getElementById('nf-wt').innerHTML = newFeatureWorktreeLine(current.data, boardHelpers, current.nfPreview);
 }
 
@@ -362,14 +363,14 @@ function planReader(f) {
 // Review rounds: my comments, saved as `reviews/round-N.md`. Open comments are fixed by sessions of the fix queue.
 function reviewTab(f) {
   const r = f.review;
-  if (!r.canWrite) return '<section><p class="empty">This feature is one plan file with no folder, so there is nowhere to keep review rounds. Put it in a folder <code>Plans/&lt;repo&gt;/&lt;name&gt;/</code>.</p></section>';
+  if (!r.canWrite) return '<section><p class="empty">Review folder unavailable. Check the feature note and its folder for links or name conflicts.</p></section>';
   const queue = `#/queue?scope=${enc('fix:' + f.key)}`;
-  const form = current.addingRound ? `<div class="card pad form${r.rounds.length ? '' : ' blue'}"><div class="label">Round ${r.nextRound}: write your own comments</div>
-      <p style="margin:0">Use this when <b>you</b> looked at the work and want things changed. To have an agent do the review, press Cancel and use "Start an agent review".</p>
+  const form = current.addingRound ? `<div class="card pad form${r.rounds.length ? '' : ' blue'}"><div class="label">Round ${r.nextRound}: record your review</div>
+      <p style="margin:0">After reviewing, save your comments or confirm that you found no issues. To have an agent do the review, press Cancel and use "Start an agent review".</p>
       <textarea id="round-text" rows="8" placeholder="One comment per line: what is wrong, and what you want instead."></textarea>
-      <div class="bar"><button type="button" class="btn primary" data-round="save">Save my comments</button><button type="button" class="btn" data-round="start">Save and go to the fixes ›</button><button type="button" class="btn" data-form="">Cancel</button></div>
+      <div class="bar"><button type="button" class="btn primary" data-round="save">Save my comments</button>${r.canConfirm ? '<button type="button" class="btn" data-round="clean">Reviewed without findings</button>' : ''}<button type="button" class="btn" data-round="start">Save and go to the fixes ›</button><button type="button" class="btn" data-form="">Cancel</button></div>
       <p class="meta">Saving writes a new note <code>${esc(r.folder)}/reviews/round-${r.nextRound}.md</code>, one line per comment. Nothing runs yet. "Go to the fixes" opens the page where one session fixes all of them; a session starts only when you press Run there.</p></div>`
-    : `<button type="button" class="btn" data-form="round" title="You write the comments yourself; they become round ${r.nextRound}">✎ Write my own comments</button>`;
+    : `<button type="button" class="btn" data-form="round" title="Record the outcome of your review as round ${r.nextRound}">✎ Record my review</button>`;
   const blockedNote = [r.blocked && `${r.blocked} blocked, waits for you.`, r.answers && `${r.answers} wait${r.answers === 1 ? 's' : ''} for your answers to research questions: open ${r.answers === 1 ? 'it' : 'them'} to answer.`].filter(Boolean).join(' ');
   const buttons = r.ready ? `<span class="spacer"></span>${offered(f, 'fix_all', (s) => s.offered) ? `<a class="btn primary" href="#/queue?scope=${enc('fixall:' + f.key)}">Fix them in one session ›</a>` : ''}<a class="btn" href="${queue}">One session per comment ›</a>` : '';
   const next = r.open ? `<div class="card pad${r.ready ? ' blue' : ''}" style="margin-top:16px"><div class="bar"><div><b>${plural(r.open, 'comment')} to fix</b>
@@ -389,7 +390,7 @@ function reviewTab(f) {
     const note = c.result ? `<div class="meta one" title="${esc(plain(c.result))}">${esc(plain(c.result))}</div>` : c.blockedWhy ? `<div class="meta one">${c.state === 'cancelled' ? 'Was blocked' : 'Blocked'}: ${esc(plain(c.blockedWhy))}</div>` : '';
     return `<div class="row click${c.state === 'cancelled' ? ' dropped' : ''}" tabindex="0" data-comment="${rd.n}:${rd.comments.indexOf(c)}" title="Read the whole comment and its result"><span class="txt one"><b>${inline(c.label)}</b>${note}</span>${c.state === 'todo' ? researchPill(c.research?.phase) : ''}${placeOfComment(c, rd)}${run && c.state !== 'done' ? agentPill(run.agent) + (run.agent === 'working' ? stepSpan(run.doing, run.id) : '') : ''}${ses ? `<a class="btn small" href="#/s/${ses.id}">Session ›</a>` : ''}${c.state === 'todo' || c.state === 'blocked' ? `<button type="button" class="btn small" data-drop="${esc(rd.rel)}" data-line="${esc(c.line)}" title="Marks the comment cancelled (- [-]) in the round note, so no fix session takes it">Drop</button>` : ''}${badge(c.state)}</div>`;
   };
-  const word = { fixed: ['b-done', '✓ Fixed'], fixing: ['b-doing', 'Fixing'], open: ['b-todo', 'Open'] };
+  const word = { clean: ['b-done', '✓ No findings'], fixed: ['b-done', '✓ Fixed'], fixing: ['b-doing', 'Fixing'], open: ['b-todo', 'Open'] };
   const round = (rd) => `<section><div class="sec-head"><h2>Round ${rd.n}</h2>${rd.kind === 'tickets' ? '<span class="badge b-todo" title="A review of the tickets before the build. Its fix changes the ticket files, not code.">Tickets</span>' : ''}<span class="badge ${word[rd.status][0]}">${word[rd.status][1]}</span>${whole && rd.status !== 'fixed' && plan.places[rd.id] ? placePill(plan.places[rd.id]) : ''}${count(`${rd.done}/${rd.total}`)}
       <span class="meta">${rd.date ? dayShort(rd.date) : ''}</span><span class="spacer"></span><a href="#" class="btn small" data-doc="${esc(rd.rel)}">Open the note</a></div>
     <div class="card">${rd.comments.map((c) => comment(c, rd)).join('') || '<p class="empty">No comment lines in this note.</p>'}</div></section>`;
@@ -2635,13 +2636,16 @@ function fullPrompt() {
 }
 
 // Save the comments as the next round note. "Open the fix queue" then goes to the queue page.
-async function saveRound(go) {
+async function saveRound(mode) {
   const f = current.data;
-  const comments = document.getElementById('round-text').value.split('\n');
-  try { await post('/api/act', { action: 'round', folder: f.review.folder, title: f.title, comments, expect: f.review.nextRound }); } catch (e) { toast(e.message, true); return; }
+  const value = document.getElementById('round-text').value;
+  const clean = mode === 'clean';
+  if (clean && value.trim()) return toast('Save your comments or clear them before confirming.', true);
+  const comments = clean ? [] : value.split('\n');
+  try { await post('/api/act', { action: 'round', clean, folder: f.review.folder, title: f.title, comments, expect: f.review.nextRound }); } catch (e) { toast(e.message, true); return; }
   current.addingRound = false;
   current.text = null;
-  if (go) { location.hash = `#/queue?scope=${enc('fixall:' + f.key)}`; toast('Round saved'); return; }
+  if (mode === 'start') { location.hash = `#/queue?scope=${enc('fixall:' + f.key)}`; toast('Round saved'); return; }
   await load(false);
   toast('Round saved');
 }
@@ -2776,7 +2780,7 @@ document.addEventListener('click', (e) => {
     if (current.data.gitRepos?.includes(nfRepo())) el.textContent = 'Making the note and the worktree… (git, then setup)';
     const inputs = el.closest('.form').querySelectorAll('input, select');
     for (const input of inputs) input.disabled = true;
-    post('/api/newfeature', { repo: nfRepo(), base: el.dataset.base, autoBase: el.dataset.autoBase, title: v('nf-title'), problem: v('nf-problem'), goal: v('nf-goal') })
+    post('/api/newfeature', { repo: nfRepo(), base: el.dataset.base, autoBase: el.dataset.autoBase, title: v('nf-title'), slug: v('nf-slug').trim(), problem: v('nf-problem'), goal: v('nf-goal') })
       .then((out) => {
         current.addingFeature = false;
         current.wtFailed = out.worktreeError ? { key: out.key, message: out.worktreeError } : null;
@@ -2795,7 +2799,7 @@ document.addEventListener('click', (e) => {
     const it = current.data.items[+el.dataset.i];
     post('/api/act', { action: 'priority', file: it.doc, line: it.line, to: el.dataset.first })
       .then(() => { current.text = null; return load(false); }).then(() => toast(el.dataset.first === 'high' ? 'This task now goes first' : 'Mark removed'), (err) => toast(err.message, true));
-  } else if ((el = hit('[data-round]'))) saveRound(el.dataset.round === 'start');
+  } else if ((el = hit('[data-round]'))) saveRound(el.dataset.round);
   else if ((el = hit('[data-skill]'))) {
     const box = document.getElementById('start-extra'), line = `Use the /${el.dataset.skill} skill.`;
     if (box && !box.value.includes(line)) box.value = box.value.trim() ? `${box.value.trim()}\n${line}` : line;
@@ -2945,7 +2949,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('focusin', (e) => { if (e.target.id === 'nt-find') ntList(); if (e.target.id === 'tp-find') tpList(); });
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'nf-title') nfLine();
+  if (['nf-title', 'nf-slug'].includes(e.target.id)) nfLine();
   if (e.target.id === 'nf-repo-other') nfRefresh();
   if (e.target.id === 'nt-find') ntList();
   if (e.target.id === 'tp-find') tpList();

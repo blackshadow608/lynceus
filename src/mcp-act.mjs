@@ -216,10 +216,11 @@ export async function doStep(args) {
 }
 
 // `feature_new`: "Create the feature" of "New feature": the note, then the worktree when the repo has a git folder.
-export async function featureNew({ repo, title, problem, goal, base }) {
-  const out = await asButton(() => newFeatureOp({ repo, title, problem, goal, base }));
+export async function featureNew({ repo, title, slug, problem, goal, base }) {
+  const out = await asButton(() => newFeatureOp({ repo, title, slug, problem, goal, base }));
   return [
     `Made the feature ${out.key}: ${out.file}.`,
+    '- Display name: ' + String(title).replace(/\s+/g, ' ').trim(),
     out.worktree ? `- worktree: ${out.worktree.folder}, branch ${out.worktree.branch}${out.worktree.setup && !out.worktree.setup.ok ? ` (setup FAILED: ${out.worktree.setup.cmd})` : ''}`
       : out.worktreeError ? `- no worktree: ${out.worktreeError} Call "do" with step worktree_make when the cause is fixed.` : `- no worktree: ${repo} has no git folder under ${config.projectsDir}, so the feature keeps only its note.`,
     nextLine(out.key),

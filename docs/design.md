@@ -75,3 +75,7 @@ Use one provider button per row in the 192 px sidebar. Show the smallest fresh r
 The usage dialog makes background navigation inert until dismissal. It shows the selected provider’s exhausted windows and source errors. Keep the model name in the details and use 7d for its compact weekly label.
 
 Opening usage from another drawer starts a new focus cycle. A delayed save from an earlier panel must not close that dialog or change its focus.
+
+## Feature creation and review
+
+New feature previews a separate identifier beneath the display name. Board and server share public/feature-id.js. Choose another identifier on collision. Review → Record my review lets the reviewer save findings or explicitly confirm a review without findings. The latter requires completed work, no outstanding comments and an empty text box.

@@ -124,8 +124,8 @@ test('Build and review: every ticket done and the last round has no open comment
   assert.equal(stageOf('nogit', 'd').now, 'Build and review');
   feature('nogit', 'd', { tickets: ['done'], rounds: [['- [x] fixed'], ['- [ ] doing', '  - blocked: why']] }); // blocked is open
   assert.equal(stageOf('nogit', 'd').now, 'Build and review');
-  feature('nogit', 'd', { tickets: ['done'], rounds: [['- [ ] open one'], CLEAN] }); // the last round decides
-  assert.equal(stageOf('nogit', 'd').state.build, 'done');
+  feature('nogit', 'd', { tickets: ['done'], rounds: [['- [ ] open one'], CLEAN] }); // Earlier findings stay open.
+  assert.equal(stageOf('nogit', 'd').now, 'Build and review');
   feature('nogit', 'd', { tickets: ['done'], rounds: [['- [-] dropped one']] });
   assert.equal(stageOf('nogit', 'd').state.build, 'done');
   feature('nogit', 'd', { tickets: ['done'], rounds: [[]] }); // a round with no comment
@@ -367,7 +367,7 @@ test('a new feature (Kind line, no Stage line): Plant, then Plan, then Tickets b
   assert.equal(looseStage('kapp', 'fresh').now, 'Tickets');
   // a review round alone is not a plan
   fs.rmSync(path.join(vault, 'Plans/kapp/fresh'), { recursive: true });
-  put('Plans/kapp/fresh/reviews/round-1.md', '# Review round 1\n');
+  put('Plans/kapp/fresh/reviews/round-1.md', '# Review round 1\n**Review:** No findings\n');
   assert.equal(looseStage('kapp', 'fresh').now, 'Plan');
 });
 

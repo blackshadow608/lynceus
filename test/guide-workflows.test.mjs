@@ -117,7 +117,7 @@ test(supported ? 'workflow engine checks paths, proof, fallback and Board/MCP pa
   const next = await TOOLS.find(t => t.name === 'next').handler({ key: blocked.key });
   assert.ok(next.includes('stage ' + blocked.stage));
   assert.ok(next.includes('Stages: ' + blocked.stages.map(s => s.label).join(' → ')));
-  fs.writeFileSync(scratch('vault/Plans/app/demo/reviews/round-1.md'), '# Clean code review\n');
+  fs.writeFileSync(scratch('vault/Plans/app/demo/reviews/round-1.md'), '# Clean code review\n**Review:** No findings\n');
   assert.equal(ship(feature()).allowed, true);
   patch('--reverse');
   assert.equal(ship(feature()).allowed, false);

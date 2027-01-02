@@ -81,3 +81,7 @@ Run `node --test test/usage-adapters.test.mjs test/usage-drawer.test.mjs test/co
 The provider suite covers both account login errors at the RPC boundary, failed probes after sign-out, expired MCP values, malformed adapter timestamps and multiple Claude model weeks.
 
 The planning test in `test/mcp-do.test.mjs` validates each generated brief timestamp against its own request window and compares the rest of the prompt exactly. The preview and launch may straddle a minute boundary.
+
+## Feature creation and review
+
+Exercise a loose feature through test/mcp.test.mjs and test/notes.test.mjs. Check a stale save, a linked directory, blank input, explicit confirmation twice and a reopened finding. Test transliteration through test/board.test.mjs and candidate detection through profile-loader/tests/test_detect.py.

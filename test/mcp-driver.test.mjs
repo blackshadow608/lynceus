@@ -169,7 +169,7 @@ test('build handoff requires ordered launches and successful gates with either w
 
 test('a driver takes a feature from feature_new to "deliver is next" with next, do and wait only', async () => {
   const made = await ok('feature_new', { repo: 'app', title: 'Drive me', problem: 'No driver run.', goal: 'One run from start to deliver.' });
-  assert.match(made, /^Made the feature app\/drive-me: Plans\/app\/drive-me\.md\.\n- worktree: .*app-drive-me, branch me-drive-me\nNext: next \{"key":"app\/drive-me"\}\.$/);
+  assert.match(made, /^Made the feature app\/drive-me: Plans\/app\/drive-me\.md\.\n- Display name: Drive me\n- worktree: .*app-drive-me, branch me-drive-me\nNext: next \{"key":"app\/drive-me"\}\.$/);
   const key = 'app/drive-me', tree = path.join(projects, 'app-drive-me');
   assert.ok(fs.existsSync(path.join(tree, '.git')));
 

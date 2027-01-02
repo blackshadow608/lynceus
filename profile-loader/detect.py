@@ -447,6 +447,26 @@ def detect_checks(repo: Repo, out: Proposal) -> None:
     else:
         out.miss("checks.run", "no document requires a static check and package.json has no lint, typecheck or check "
                                "script. The default runs no command after a queue item.")
+    # Report optional examples and single-line CI commands separately. CI may
+    # use a different OS or working directory. Never promote it to checks.run.
+    candidates = {}
+    for c in sorted(found, key=rank):
+        if c["kind"] == "static" and c["key"] not in best:
+            candidates.setdefault(c["cmd"], []).append(f'{c["file"]}:{c["line"]}')
+    for rel in repo.tracked:
+        if not re.fullmatch(r"\.github/workflows/[\w.-]+\.ya?ml", rel):
+            continue
+        for number, line in enumerate(repo.lines(rel), 1):
+            match = re.fullmatch(r"\s*(?:-\s+)?run:\s+([^#]+)", line)
+            if not match:
+                continue
+            cmd = match[1].strip()
+            kind = classify(cmd, scripts)
+            if kind and kind["kind"] == "static" and kind["key"] not in best:
+                candidates.setdefault(cmd, []).append(f"CI {rel}:{number}")
+    for cmd, sources in candidates.items():
+        out.notes.append(f"checks.run candidate (not proposed or run): {cmd} ({', '.join(sources)}). "
+                         "Verify its directory and requirements before approval.")
     suites = sorted((c for c in found if c["kind"] == "suite"), key=lambda c: (len(c["cmd"].split()), c["order"], c["line"]))
     if suites:
         s = suites[0]
@@ -569,12 +589,24 @@ def detect_method(repo: Repo, out: Proposal, base: str | None) -> None:
 
 def detect_docs(repo: Repo, out: Proposal) -> None:
     releases = sorted(f for f in repo.tracked if re.fullmatch(r"docs/release[^/]*\.md", f))
-    doc = next((f for f in (*DELIVER_DOCS, *releases) if f in repo.tracked and repo.lines(f)), None)
+    doc = None
+    for name in (*DELIVER_DOCS, *releases):
+        if name not in repo.tracked or not repo.lines(name):
+            continue
+        if name == "CONTRIBUTING.md" and not any(
+            re.search(r"\b(?:deliver|deploy|publish|release|merge) (?:from|to|with|using|the|a|by|via|into|on)\b"
+                      r"|\b(?:squash merges only|must (?:merge|squash)|gh release create)\b", line, re.I)
+            for _, line in prose(repo, name)
+        ):
+            out.notes.append("CONTRIBUTING.md: no delivery instructions detected. Skipped for deliver.doc.")
+            continue
+        doc = name
+        break
     if not doc:
-        out.miss("deliver.doc", f"no {', '.join(DELIVER_DOCS)} or docs/release*.md. No document is named in the deliver step. {NO_QUESTION}")
+        out.miss("deliver.doc", f"no delivery instructions detected in {', '.join(DELIVER_DOCS)} or docs/release*.md. No document is named in the deliver step. {NO_QUESTION}")
         out.miss("monitor.doc", f"no delivery document. No document is named in the monitor step. {NO_QUESTION}")
         return
-    out.put("deliver.doc", doc, detected="the first delivery document that exists")
+    out.put("deliver.doc", doc, detected="first matching delivery guide")
     for pattern in (r"\bmonitor(s|ed|ing)?\b", r"\bdeliver(s|ed|ing)?\b"):
         for number, text in enumerate(repo.lines(doc), 1):
             m = re.search(pattern, text, re.I)

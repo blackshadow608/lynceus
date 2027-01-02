@@ -8,7 +8,8 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { config } from './config.mjs';
 import { scanVault } from './vault.mjs';
 import { PR_URL, prFactsNow, prMerged } from './stagegit.mjs';
-import { actInternal, slugOf } from './write.mjs';
+import { featureId } from '../public/feature-id.js';
+import { actInternal } from './write.mjs';
 import { profileOf, profileNow, profileBase, treeSettings, profileLabel } from './profile.mjs';
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -501,9 +502,11 @@ export const newFeaturePlans = (projects = config.projectsDir) => Object.fromEnt
 // (the feature page then offers "Make worktree"). A repo without git gets only the note.
 export async function newFeatureOp(body) {
   const repo = String(body.repo || '').trim();
+  if (!String(body.title || '').trim()) throw new Error('Give the feature a name.');
+  const slug = featureId(body.title, body.slug);
   const choice = gitRepos().includes(repo) || body.base !== undefined || body.autoBase !== undefined
-    ? await checkedBase(repo, slugOf(body.title), body.base, body.autoBase) : null;
-  const made = actInternal({ ...body, repo, action: 'newFeature' });
+    ? await checkedBase(repo, slug, body.base, body.autoBase) : null;
+  const made = actInternal({ ...body, repo, slug, action: 'newFeature' });
   const out = { key: made.key, file: made.file, worktree: null, worktreeError: null };
   if (!choice) return out;
   try {

@@ -47,7 +47,7 @@ put('Workflow/07 Gaps.md', '# Gaps\n\n- [ ] G5 the gap line\n  - detail of G5\n-
 // The startup scan runs before the first profile answer. No note change should be needed to retry it.
 const coldFile = 'Plans/cold/soak.md';
 put(coldFile, '# Cold\n**Stage:** Soak\n**Monitored:** 2026-12-26 ok\n\n## Tasks\n- [x] Built\n');
-put('Plans/cold/soak/reviews/round-1.md', '# Review\n');
+put('Plans/cold/soak/reviews/round-1.md', '# Review\n**Review:** No findings\n');
 const local = path.join(root, 'none.json');
 fs.writeFileSync(local, JSON.stringify({ workflows: { cold: [
   { id: 'ship', label: 'Ship', done: 'delivered' },
@@ -1045,7 +1045,7 @@ test('a settings-only auto edit persists the new stage after watchers settle', a
   const settings = auto => JSON.stringify({ workflows: { live: customStages.map(s => s.id === 'watch' ? { ...s, auto } : s) } });
   fs.writeFileSync(local, settings(false));
   put(file, before);
-  put('Plans/live/soak/reviews/round-1.md', '# Review\n');
+  put('Plans/live/soak/reviews/round-1.md', '# Review\n**Review:** No findings\n');
   const detail = () => page('/api/feature?key=live/soak');
   assert.ok(await until(async () => {
     const f = await detail();
@@ -1069,7 +1069,7 @@ test('changed PR facts persist an automatic Ship move without another note event
   const detail = () => page('/api/feature?key=app/refresh');
   state('OPEN');
   put(file, '# Refresh\n**Stage:** Ship\n**PR:** ' + url + '\n\n## Tasks\n- [x] Built\n');
-  put('Plans/app/refresh/reviews/round-1.md', '# Review\n');
+  put('Plans/app/refresh/reviews/round-1.md', '# Review\n**Review:** No findings\n');
   assert.ok(await until(async () => {
     const f = await detail();
     return f.stage === 'Ship' && !f.workflowErrors.length && !f.blockedPin;
@@ -1082,4 +1082,20 @@ test('changed PR facts persist an automatic Ship move without another note event
   assert.ok(await until(async () => (await detail()).stage === 'Soak'));
   assert.ok(await until(() => note(file) === before.replace('**Stage:** Ship', '**Stage:** Soak')), note(file));
   assert.equal((await detail()).stageMoved, null);
+});
+
+test('MCP Cyrillic title, ID conflict and first manual review without a folder', async () => {
+  const input = { repo: 'soloapp', title: 'Проверка данных' };
+  const key = 'soloapp/proverka-dannyh';
+  const file = 'Plans/' + key + '.md';
+  assert.match(await okText('feature_new', input), /soloapp\/proverka-dannyh/);
+  await refusal('feature_new', input, /already exists/);
+  await refusal('feature_new', { ...input, slug: '../unsafe' }, /identifier/);
+  assert.match(await okText('feature_new', { ...input, slug: 'other' }), /soloapp\/other/);
+  assert.match(await okText('feature', { key }), /Проверка данных/);
+  await okText('task_add', { file, owner: 'ai', repo: 'soloapp', text: 'Read', done_when: 'Read it' });
+  await okText('task_set', { file, line: '- [ ] #ai Read', field: 'state', value: 'done' });
+  assert.match(await okText('next', { key }), /"step":"review"/);
+  await okText('note_act', { action: 'round', args: { folder: 'Plans/' + key, expect: 1, clean: true, comments: [] } });
+  assert.equal((await page('/api/feature?key=' + encodeURIComponent(key))).review.rounds[0].status, 'clean');
 });

@@ -348,6 +348,11 @@ async function nextText(key) {
   else if (f.nextStep) lines.push(`Next: ${oneLine(f.nextStep.text)}`);
   if (f.progress.total) lines.push(`Progress: ${f.progress.done} of ${f.progress.total} ${f.progress.unit} done`);
   lines.push(stage ? `To leave ${stage.label}: ${stage.rule}` : 'The feature is at its last stage.');
+  if (f.review?.canWrite && f.progress.total && f.progress.done === f.progress.total) {
+    const { folder, nextRound, canConfirm } = f.review;
+    lines.push('Manual review: note_act action round, args ' + JSON.stringify({ folder, expect: nextRound }) +
+      ' plus comments (one per entry).' + (canConfirm ? ' After a review with no findings, use comments [] and clean true.' : ''));
+  }
   if (f.stageAhead?.length) lines.push(`Files for a later stage exist: ${f.stageAhead.join(', ')}.`);
 
   const runs = runInfo().filter((r) => scopesOf(key).includes(r.scope));
@@ -618,7 +623,7 @@ export const TOOLS = [
   },
   {
     name: 'note_act',
-    description: 'Use when no dedicated tool fits a page edit. Supply action (deleteTask, taskKey, text, research, answer, bulk, key, round, finish, dropComment) and args (file, line, to, …). The same note and active-task checks apply. Stage is computed. Closing needs user approval and "do close". Key Closed with no value reopens. Keys Now and Next edit status. After rerunning all failed checks successfully, use action key with file, key Rechecked and value "YYYY-MM-DDTHH:mm:ss.sssZ pass description" at the actual UTC completion time.',
+    description: 'Use when no dedicated tool fits a page edit. Supply action (deleteTask, taskKey, text, research, answer, bulk, key, round, finish, dropComment) and args (file, line, to, …). For round give folder (Plans/repo/slug), expect (next round number), and comments (array). Only after review with no findings, set clean to true with comments []. The same note and active-task checks apply. Stage is computed. Closing needs user approval and "do close". Key Closed with no value reopens. Keys Now and Next edit status. After rerunning all failed checks successfully, use action key with file, key Rechecked and value "YYYY-MM-DDTHH:mm:ss.sssZ pass description" at the actual UTC completion time.',
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: { type: 'object', properties: {
       action: { type: 'string', description: `The action: ${NOTE_ACTIONS().join(', ')}.` },
@@ -662,7 +667,8 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {
       base: BASE,
       repo: { type: 'string', description: 'The repo the feature belongs to: a folder name under the projects folder, e.g. webshop.' },
-      title: { type: 'string', description: 'The name of the feature; the slug of the note and the branch comes from it.' },
+      title: { type: 'string', description: 'Display name in any language.' },
+      slug: { type: 'string', description: 'Optional unique note and branch identifier (lowercase a-z, digits and hyphens, max 60). Defaults to the transliterated title.' },
       problem: { type: 'string', description: 'One line: the problem.' },
       goal: { type: 'string', description: 'One line: the goal.' },
     }, required: ['repo', 'title'] },

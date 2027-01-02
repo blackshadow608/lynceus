@@ -87,3 +87,9 @@ test('New feature opens on a populated board with items waiting for the owner', 
   assert.match(html, /title="2 items wait for you"/);
   assert.match(html, /id="nf-title"/);
 });
+
+test('Russian feature names get a deterministic safe ID, independent of the display title', () => {
+  assert.equal(slugOf('Проверка данных'), 'proverka-dannyh');
+  assert.equal(slugOf('Ёж'), 'yozh');
+  assert.equal(slugOf('Проект 2'), 'proekt-2');
+});

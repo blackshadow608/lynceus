@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
 import { guideLaunch } from './rules.mjs';
-import { tasksOf, scanVault, scanQueue, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
+import { reviewFolder, reviewFacts, tasksOf, scanVault, scanQueue, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
 import { profileOf, profileNow, profileLabel, profileReference, featureBranch } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
@@ -830,10 +830,11 @@ export function featureItems(key, { build = false, vault = load().vault } = {}) 
 
 // ---- review rounds --------------------------------------------------------------
 
-// A feature without a folder (a lone plan file) has nowhere to keep rounds.
+// The same target is checked again when saving a round.
 // `open` = comments still to fix (to do, in progress). `blocked` = comments that wait for me;
 // no fix session takes them. `ready` = open comments a fix session can start on now.
 function reviewOf(f) {
+  const folder = reviewFolder(f);
   const all = f.rounds.flatMap((r) => r.comments);
   const open = all.filter((c) => c.state !== 'done' && c.state !== 'blocked').length;
   const blocked = all.filter((c) => c.state === 'blocked').length;
@@ -841,7 +842,7 @@ function reviewOf(f) {
   const nextRound = Math.max(0, ...f.rounds.map((r) => r.n)) + 1;
   const lean = (c) => ({ id: `${c.file}#${c.label}`, line: c.line, text: c.text, label: c.label, state: c.state, result: c.result, blockedWhy: c.blockedWhy, doneDate: c.doneDate, research: c.research });
   return {
-    canWrite: !!f.folder, folder: f.folder, base: baseOf(f), bases: treeBases(f), rules: Object.fromEntries((f.worktrees || []).filter((w) => w.dir).map((w) => [w.dir, rulesVars(f, w.dir)])), rulesMain: rulesVars(f, placeOf(f).dir), nextRound, item: reviewItem(nextRound, f.repo), items: Object.fromEntries((f.worktrees || []).filter((w) => w.dir).map((w) => [w.dir, reviewItem(nextRound, w.repo)])), open, blocked, answers, pr: prOf(f),
+    canWrite: !!folder, folder, canConfirm: reviewFacts(f).built && !open && !blocked && !kvOf(f, /^closed/i), base: baseOf(f), bases: treeBases(f), rules: Object.fromEntries((f.worktrees || []).filter((w) => w.dir).map((w) => [w.dir, rulesVars(f, w.dir)])), rulesMain: rulesVars(f, placeOf(f).dir), nextRound, item: reviewItem(nextRound, f.repo), items: Object.fromEntries((f.worktrees || []).filter((w) => w.dir).map((w) => [w.dir, reviewItem(nextRound, w.repo)])), open, blocked, answers, pr: prOf(f),
     ready: open ? fixItems(f.key).items.filter((i) => i.ready && !i.done).length : 0,
     rounds: f.rounds.map((r) => ({ n: r.n, repo: r.repo, kind: r.kind, id: `fixall:${f.key}#round-${r.n}`, rel: r.rel, date: r.date, mtime: r.mtime, done: r.done, total: r.total, status: r.status, comments: [...r.comments, ...r.dropped].map(lean) })),
   };

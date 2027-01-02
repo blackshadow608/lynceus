@@ -220,3 +220,8 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2026-12-26 Refresh changed session logs before automatic stage scans and manual Stage or Closed writes, waiting out any earlier indexing pass — why: a session created after the last file listing can select a folder requiring PR review before anyone reads the Board.
 - 2026-12-26 Count project-owned Tasks rows before computing configured progress, delivery and closure, keeping queue membership unchanged — why: finishing a project hides outstanding backlog tasks, while a child feature owns its work independently.
 - 2026-12-30 Refresh stale layered profiles during startup warming and recheck workflow evidence at the shared launch guard — why: a cached profile may still need a read, and a stage can become unavailable while provider checks run.
+
+- 2027-01-02 Create a loose feature’s review directory on first validated save and require explicit manual confirmation for no findings — why: a task without tickets needs review too, and an empty form proves nothing.
+- 2027-01-02 Keep outstanding code comments across rounds and distinguish clean reviews from incomplete notes — why: another round cannot resolve an earlier finding by omission.
+- 2027-01-02 Share transliteration and allow a separate safe identifier — why: Russian titles must survive collisions unchanged.
+- 2027-01-02 Show optional and CI static checks as sourced candidates and screen contribution guides for delivery steps — why: discovery alone gives no authority to run commands or infer a release procedure.

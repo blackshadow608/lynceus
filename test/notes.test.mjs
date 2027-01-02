@@ -1456,3 +1456,64 @@ test('CRLF header edits replace and clear exact fields alongside Stage history',
   unpin(file);
   assert.equal(read(file), '# Old\r\n**Kind:** feature\r\n');
 });
+
+test('loose feature: first round saves beside the untouched note, stale saves fail', async () => {
+  const folder = 'Plans/app/solo';
+  const original = '# Solo\n**Kind:** feature\n\n- [x] #ai Check\n';
+  write(folder + '.md', original);
+  const request = { action: 'round', folder, expect: 1, comments: ['Fix output'] };
+  act(request);
+  assert.throws(() => act(request), Conflict);
+  assert.equal(read(folder + '.md'), original);
+  assert.match(read(folder + '/reviews/round-1.md'), /Fix output/);
+  const { scanVault } = await import('../src/vault.mjs');
+  assert.equal(scanVault().features.filter(f => f.key === 'app/solo').length, 1);
+  assert.throws(() => act({ ...request, expect: 2, clean: true, comments: [] }), /open comments/);
+});
+
+test('manual clean review is explicit, repeatable and cannot mask a reopened comment', async () => {
+  const { scanVault, prStepOf } = await import('../src/vault.mjs');
+  const folder = 'Plans/app/checked';
+  write(folder + '.md', '# Checked\n**Kind:** feature\n\n- [x] #ai Work\n');
+  fs.mkdirSync(path.join(vault, folder));
+  const get = () => scanVault().features.find(f => f.key === 'app/checked');
+  const empty = { action: 'round', folder, expect: 1, comments: [] };
+  assert.throws(() => act(empty), /at least one/);
+  assert.throws(() => act({ ...empty, clean: 'true' }));
+  assert.throws(() => act({ ...empty, clean: true, comments: ['do something'] }));
+  act({ ...empty, clean: true });
+  assert.equal(get().rounds[0].status, 'clean');
+  assert.ok(prStepOf(get()).clean);
+  act({ ...empty, clean: true, expect: 2 });
+  assert.throws(() => act({ ...empty, clean: true }), Conflict);
+  write(folder + '/reviews/round-1.md', '# Review\n- [ ] Reopened\n');
+  assert.equal(prStepOf(get()).clean, false);
+});
+
+test('round cannot follow a link, create an arbitrary folder or turn a plain doc into a feature', () => {
+  const folder = 'Plans/app/linked';
+  write(folder + '.md', '# Plain\n');
+  const save = target => act({ action: 'round', folder: target, comments: ['One'], expect: 1 });
+  for (const target of [folder, 'Plans/app/missing', '../outside', 'Workflow']) assert.throws(() => save(target));
+  write(folder + '.md', '# Feature\n**Kind:** feature\n');
+  fs.mkdirSync(path.join(vault, folder));
+  const out = fs.mkdtempSync(path.join(scratch, 'outside-'));
+  fs.symlinkSync(out, path.join(vault, folder, 'reviews'));
+  assert.throws(() => save(folder));
+  assert.deepEqual(fs.readdirSync(out), []);
+});
+
+test('a placeholder, a fenced example and unfinished tasks never approve a review', async () => {
+  const { scanVault, prStepOf } = await import('../src/vault.mjs');
+  const folder = 'Plans/app/unfinished';
+  write(folder + '.md', '# Example\n**Kind:** feature\n\n- [ ] #ai Work\n');
+  assert.throws(() => act({ action: 'round', folder, expect: 1, clean: true }), /Finish/);
+  assert.equal(fs.existsSync(path.join(vault, folder)), false);
+  fs.mkdirSync(path.join(vault, folder, 'reviews'), { recursive: true });
+  for (const body of ['# Review\n', '', '~~~\n**Review:** No findings\n~~~\n']) {
+    write(folder + '/reviews/round-1.md', body);
+    const f = scanVault().features.find(f => f.key === 'app/unfinished');
+    assert.equal(f.rounds[0].status, 'open');
+    assert.equal(prStepOf(f).clean, false);
+  }
+});

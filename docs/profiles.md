@@ -39,7 +39,7 @@ The guide previews a diff against the current local TOML and asks for explicit a
 | `worktree.setup` | never a value; "not detected" when a JavaScript lock file exists, because the default installs nothing for it |
 | `review.pr` | the one skill that holds `gh pr create` and whose name (`pr`) or description says that the PR is its job |
 | `deliver.method` | a line that states a squash rule; a line against squash stops the guess; else 20 or more of the last 30 first-parent commits with one parent and `(#n)` at the end |
-| `deliver.doc`, `monitor.doc` | the first of `docs/agents/delivery-lifecycle.md`, `CONTRIBUTING.md`, `RELEASING.md`, `docs/release*.md`; `monitor.doc` when it has a line about delivering or monitoring |
+| `deliver.doc`, `monitor.doc` | the first of `docs/agents/delivery-lifecycle.md`, `CONTRIBUTING.md` with delivery instructions, `RELEASING.md`, `docs/release*.md`; `monitor.doc` when it has a line about delivering or monitoring |
 | `monitor.tools` | `<Name> MCP` in the prose of the delivery document (`deliver.doc`). A server named only in another document is not proposed: it is listed as a candidate, for one question |
 | `monitor.success` | one line of the form "a delivery is proven when …"; usually not detected |
 | `done.steps` | the one skill named `prune`, `cleanup` or `clean-up` |
@@ -47,6 +47,8 @@ The guide previews a diff against the current local TOML and asks for explicit a
 `git.branch_prefix` and `deliver.merge` are never proposed: their defaults (`initials`, `me`) are right for each user.
 
 `npm run -s profile:agree -- [--min <0..1>] <a.toml> <b.toml> …` compares profiles key by key through the real loader and prints the share of the set keys that agree; under `--min` the exit code is 1 (`docs/guides/evals/README.md`, "Repeat runs on one repository").
+
+Optional static checks and simple single-line GitHub Actions run steps appear as candidates with source lines. They do not enter `checks.run`. Inspect the working directory, OS, tool and arguments before considering a candidate. Detection never executes it. Existing profile keys, including empty lists, still win. The detector skips a generic CONTRIBUTING.md unless it finds instructions for delivery or merging and continues to release guides.
 
 ## Keep a third-party checkout untouched
 

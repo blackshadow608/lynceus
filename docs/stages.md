@@ -96,3 +96,7 @@ A recorded worktree branch must resolve locally and its tip must be an ancestor 
 The Board's **Failed checks** filter includes open features with unresolved checks. Their next line points to the failure even at 100% task completion. On small screens the stage strip centers its current step and the active tab stays visible. The failure row wraps its full message. Escape closes **More** and returns focus to its summary. A planning session remains available there when a different session owns the main button.
 
 [Verified release cleanup](releases.md#finish-a-verified-release) closes explicitly listed direct-release features through the same Close action. Task-only work without a review folder can finish this way. It never pins the stage, manufactures a review or overrides an explicit delivery or monitoring policy.
+
+## Feature creation and review
+
+The last code round needs fixed or dropped findings, an explicit **Review:** No findings header, or a completed legacy review template with an empty Comments section. A bare heading is incomplete. Earlier unresolved code findings block completion even when the latest round is clean. Ticket rounds never stand in for code review. The board refuses a manual clean round until work is done and all comments are resolved. It grants no PR approval or merge rights.
