@@ -89,3 +89,5 @@ Review shows code state separately from comments. The owner link in Needs you op
 ## Owner steps in Work
 
 Show the original confirmation request and the reason a dependent ticket cannot start. A mixed feature shows each open #me item once and says whether it affects stage progress. Keep the task accessible from Work even when ticket progress is complete.
+
+Show the card’s Plan rule on the Plan tab, including when there is no document. The stage button opens that tab directly.

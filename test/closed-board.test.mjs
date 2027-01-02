@@ -125,3 +125,14 @@ test('the stage button opens only the offered form and escapes the selected labe
   step.kind = 'stage';
   assert.match(button(), /data-start="stage"/);
 });
+
+test('Plan tab displays the card rule with or without a document, including a project home', () => {
+  const view = runInNewContext([
+    section('const esc =', 'const enc ='), section('function planReader(', '// Review rounds:'), 'planReader',
+  ].join('\n'), { current: {}, docCache: new Map([['home.md', { text: 'Example' }]]), md: () => 'Example' });
+  for (const planDocs of [[], ['home.md']]) {
+    const card = { planDocs, stages: [{ done: 'hasPlan', rule: 'a home note or <active> work' }] };
+    assert.match(view(card), /a home note or &lt;active&gt; work/);
+    assert.doesNotMatch(view({ ...card, stages: [] }), /home note or/);
+  }
+});

@@ -344,7 +344,9 @@ function summaryBlock(f, where) {
 }
 
 function planReader(f) {
-  if (!f.planDocs.length) return '<section><p class="empty">This feature has no plan or spec file.</p></section>';
+  const rule = f.stages.find(s => s.done === 'hasPlan')?.rule;
+  const hint = rule ? `<p class="meta">Plan is complete when ${esc(rule.replace('**Approach:**', 'Approach'))}.</p>` : '';
+  if (!f.planDocs.length) return `<section>${hint}<p class="empty">No plan document to display.</p></section>`;
   const rel = f.planDocs.includes(current.planDoc) ? current.planDoc : f.planDocs[0];
   if (!docCache.has(rel)) {
     fetch(`/api/doc?path=${enc(rel)}`).then((r) => (r.ok ? r.json() : null)).then((d) => { docCache.set(rel, d); paint(true); });
@@ -353,7 +355,7 @@ function planReader(f) {
   const toc = [];
   const body = md(docCache.get(rel)?.text || '', toc);
   const sum = f.summary?.doc === rel ? f.summary : null;
-  return `<section>${f.planDocs.length > 1 ? `<div class="bar" style="margin-bottom:16px">${f.planDocs.slice(0, 14).map((d) => `<button type="button" class="btn small${d === rel ? ' on' : ''}" data-plandoc="${esc(d)}">${esc(docName(d, f.folder))}</button>`).join('')}</div>` : ''}
+  return `<section>${hint}${f.planDocs.length > 1 ? `<div class="bar" style="margin-bottom:16px">${f.planDocs.slice(0, 14).map((d) => `<button type="button" class="btn small${d === rel ? ' on' : ''}" data-plandoc="${esc(d)}">${esc(docName(d, f.folder))}</button>`).join('')}</div>` : ''}
     ${sum ? `<div class="plan-top">${summaryBlock(f, 'plan')}</div>${sum.plan.length ? `<div class="plan-top">${head('Plan map', sum.plan.length)}${planGraph(sum.plan)}
       <p class="meta">A line means "comes after". n/m = its tickets done. Click a box to read its part.</p></div>` : ''}` : ''}
     <div class="reader"><nav class="toc"><div class="label">Contents</div>${toc.map((h) => `<button type="button" class="l${h.level}" data-jump="${h.id}">${esc(h.text)}</button>`).join('') || '<span class="meta">No headings.</span>'}</nav>
