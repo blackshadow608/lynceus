@@ -28,12 +28,12 @@ For a main checkout listed in Rules, use the read-only `setup_preview` with `rep
 Separate effective values from detector suggestions. For a selected package, keep root-only checks outside its recommendations. Show **one table** with every detected key: key, value, source (`file:line`, or what the detector saw), effect on the next task. Ask no question for these rows. Say that the user can object to any row. Add the detector’s notes that change what will happen, such as links and setup in a new worktree.
 
 - A key the repository’s own profile sets is already decided. Show its value there and propose nothing.
-- Keep a differing local value, including an explicit empty one. Show both sources. Ask only if a real conflict needs a decision for the next task. A missing exact command match can be a wrapper or a manual obligation.
-- **Before you propose `review.pr` or `done.steps`**, check that the skill or command resolves in this checkout (`.claude/skills/<name>/SKILL.md` for Claude Code, `.agents/skills/<name>/SKILL.md` for Codex, or the user’s home skills). If it does not, show the exact fix, for example the link command, as a separate step with its own approval. Without that fix, say which step will fail and how.
+- Keep a differing local value, including an explicit empty one. Show both sources. Ask only if a real conflict needs a decision for the next task. Compare requirements only for the same scope, trigger, environment and enforcer. An empty queue and a required pre-commit check can coexist. A matching command alone does not establish coverage. Verify wrappers and conditions before reporting a conflict.
+- **Before you propose `review.pr` or `done.steps`**, check that the skill or command resolves in this checkout (`.claude/skills/<name>/SKILL.md` for Claude Code, `.agents/skills/<name>/SKILL.md` for Codex). Keep personal skills and settings private. Use the repository copies or report resolution as unknown. If it does not resolve, show the exact fix, for example the link command, as a separate step with its own approval. Without that fix, say which step will fail and how.
 
 ## How to present each choice
 
-Ask only about a `# not detected:` key whose line does not end in “No question needed”, that remains unresolved after checking the effective settings and prior answers. For topics 1 and 2 ask only if the next task still needs a decision about planning or delegation. Never infer authorization from a saved preference. A topic with no open key needs no question.
+Ask only about a `# not detected:` key still unresolved after checking effective settings and prior answers. Skip lines ending in “No question needed”. For topics 1 and 2 ask only if the next task still needs a decision about planning or delegation. Never infer authorization from a saved preference. A topic with no open key needs no question.
 
 Use the user’s language. Name the repository and the next real task, or label a hypothetical example. Say what happens on that task if nothing changes, before you name the configuration key. A question about running something must name the command, working folder, trigger and who sees the result. Give the skip outcome and a recommendation with a concrete reason. Then ask in bold and wait. A preference expressed here still requires a separate approval of the final diff.
 
@@ -97,6 +97,12 @@ Use the next change to make one short recommendation across topics 5–8. Put on
 **Example:** For a Python DAG package, local Ruff settings and a test directory suggest `ruff check .` and `pytest tests` from that package. Keep them as candidates until verified. A sibling’s `go vet ./...` belongs in the Go directory, not the Python queue. If a changed schema explicitly triggers a cross-package job, include that job for review. Keep its CI conditions. Check the actual consumer, event, branch, paths and job conditions before treating it as applicable. Never run discovered commands during discovery.
 
 Record the tested commit and any local changes. A passing test covers only that checkout and scenario. For a PR identify whether CI tested the head or a synthetic merge. For push-only CI wait for the delivered commit on the target branch. A local ancestry check proves inclusion only. Report absent host access, unknown protection and missing receipts as open. Review approval never authorizes a merge, release or installation.
+
+### Carry agreed checks into review
+
+Setup and preview never write a plan, ticket or review. If the user later authorizes a plan or ticket edit, include only explicitly agreed checks in that edit. Use ordinary text under **Agreed checks**. Include repository, relative scope, trigger, source and condition, check or manual action, working directory, environment and expected result. Distinguish an inferred cwd from a documented one. Omit private arguments and condition text. Without a feature, keep the repository and relative directory in the reply and show how to repeat `setup_preview` later.
+
+For example, an agreed ticket can say “shared/dagnode · before review · AGENTS.md:4 · pytest tests · cwd=shared/dagnode · project Python environment · regression passes”. This records intent only. Recheck the sources and actual worktree before using it. In an authorized code round, record **Check evidence** per check with the tested SHA, local changes, outcome and gaps. Deliver reads the plan, ticket and latest applicable code round again. Reconfirm obsolete or incomplete evidence. Never transfer approval from one revision to another. These are instructions for a person or agent. They do not add a stage fact.
 
 ## 5. Checks after each item
 

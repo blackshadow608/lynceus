@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-guides-')));
@@ -53,11 +54,14 @@ jobs:
   fs.writeFileSync(at('projects/node/package.json'), JSON.stringify({ scripts: { lint: 'eslint .', test: 'node --test', other: 'touch marker' } }));
   execFileSync('git', ['add', '.'], { cwd: at('projects/node') });
   execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture'], { cwd: at('projects/node') });
-  fs.writeFileSync(at('none.json'), JSON.stringify({ workflows: { meter: { stages: [
+  fs.mkdirSync(at('vault/Plans/quiet'), { recursive: true });
+  fs.writeFileSync(at('vault/Plans/quiet/note.md'), '# Quiet\n**Stage:** Build\n\n## Tasks\n- [ ] keep\n');
+  const short = { stages: [
     { id: 'build', label: 'Build', done: 'allTicketsDone' },
     { id: 'ship', label: 'Ship', done: 'delivered' },
     { id: 'done', label: 'Done', done: 'closed', final: true },
-  ] } } }));
+  ] };
+  fs.writeFileSync(at('none.json'), JSON.stringify({ summaryModel: null, workflows: { meter: short, coldhttp: short, coldmcp: short } }));
   port = await new Promise((resolve, reject) => {
     const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => {
       const p = s.address().port;
@@ -65,7 +69,19 @@ jobs:
     });
   });
   origin = 'http://127.0.0.1:' + port;
-  child = spawn(process.execPath, ['src/server.mjs'], { env: {
+  // Observe real profile publications and directory scans without replacing the dispatcher or timers.
+  fs.writeFileSync(at('observe.mjs'), `
+    import fs from 'node:fs';
+    import { onProfile } from '${pathToFileURL(path.resolve('src/profile.mjs')).href}';
+    const mark = event => fs.appendFileSync(process.env.HOME + '/trace', event + '\\n');
+    onProfile(() => mark('profile'));
+    const read = fs.readdirSync;
+    fs.readdirSync = function(dir, ...args) {
+      if (dir === process.env.LYNCEUS_SESSIONS || dir === process.env.LYNCEUS_CODEX_SESSIONS) mark('sessions');
+      return read(dir, ...args);
+    };
+  `);
+  child = spawn(process.execPath, ['--import', at('observe.mjs'), 'src/server.mjs'], { env: {
     ...process.env, HOME: root, LYNCEUS_PORT: String(port), LYNCEUS_PROJECTS: projects,
     LYNCEUS_CONFIG_LOCAL: at('none.json'), LYNCEUS_DATA: at('data'), LYNCEUS_VAULT: at('vault'),
     LYNCEUS_SESSIONS: at('sessions'), LYNCEUS_USAGE_DIR: at('usage'), CODEX_HOME: at('codex'),
@@ -105,6 +121,47 @@ const call = async (guide, args) => (await rpc('tools/call', { name: 'guide_' + 
 const start = (form, headers = { origin }) => post('/api/start', form, headers);
 const profiles = async () => (await (await fetch(origin + '/api/rules')).json()).profiles.repos;
 const runs = () => db.prepare('SELECT * FROM runs').all();
+
+const preview = (repo, scope) => post('/api/setup-preview', { repo, scope }, { origin });
+const inspect = async (repo, scope) => (await rpc('tools/call', { name: 'setup_preview', arguments: { repo, scope } })).body.result;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+test('cold and changed previews never publish profiles, scan sessions, index logs or rewrite notes', async () => {
+  const trace = () => fs.readFileSync(at('trace'), 'utf8');
+  for (let i = 0; i < 100 && (trace().match(/profile/g) || []).length < 5; i++) await sleep(50);
+  await sleep(400); // let the normal warm-up and automatic stage retry finish
+  assert.match(trace(), /sessions/);
+  assert.match(trace(), /profile/);
+  fs.mkdirSync(at('sessions/unseen'));
+  const note = at('vault/Plans/quiet/note.md');
+  const version = () => db.prepare('PRAGMA data_version').get().data_version;
+  const before = [version(), fs.statSync(note).mtimeMs, fs.readFileSync(note, 'utf8')];
+  const effects = [];
+  for (const repo of ['coldhttp', 'coldmcp']) {
+    const dir = at('projects/' + repo);
+    execFileSync('git', ['init', '-q', dir]);
+    const toml = at('profiles/' + repo + '.toml');
+    for (const changed of [false, true]) {
+      fs.writeFileSync(toml, changed ? '[checks]\nrun = ["touch marker"]\n[review]\npr = "private-procedure"\n' : '[checks]\nrun = []\n');
+      fs.writeFileSync(at(`sessions/unseen/${repo}-${changed}.jsonl`), '{"type":"user","message":{"content":"unseen"}}\n');
+      const start = trace().length;
+      const text = repo === 'coldhttp' ? (await preview(repo)).body.text : (await inspect(repo)).content[0].text;
+      await sleep(350); // profile followers debounce by 100ms
+      effects.push([repo, changed, trace().slice(start), version() - before[0]]);
+      assert.doesNotMatch(text, /private-procedure|touch marker/);
+      assert.match(text, changed ? /Workflow errors/ : /no reviewed stage/);
+      assert.ok(!fs.existsSync(path.join(dir, 'marker')));
+    }
+  }
+  assert.deepEqual(effects.map(([, , log, writes]) => [log, writes]), Array(4).fill(['', 0]), JSON.stringify(effects));
+  assert.deepEqual([version(), fs.statSync(note).mtimeMs, fs.readFileSync(note, 'utf8')], before);
+  assert.equal(db.prepare('SELECT count(*) n FROM sessions').get().n, 0);
+  assert.deepEqual(runs(), []);
+  const prior = trace().length;
+  await profiles(); // ordinary Rules reads must still warm profiles and refresh the board
+  for (let i = 0; i < 100 && !trace().slice(prior).includes('profile'); i++) await sleep(50);
+  assert.match(trace().slice(prior), /profile/);
+});
 
 test('Rules supplies two complete forms per checkout. Discovery and GET cannot start either provider', async () => {
   const rows = await profiles();
@@ -167,9 +224,6 @@ test('host, origin, provider, Git root and stale form checks precede dispatch', 
   assert.deepEqual(fs.readdirSync(at('codex/sessions')), []);
 });
 
-const preview = (repo, scope) => post('/api/setup-preview', { repo, scope }, { origin });
-const inspect = async (repo, scope) => (await rpc('tools/call', { name: 'setup_preview', arguments: { repo, scope } })).body.result;
-
 test('setup preview shares scoped evidence between Rules and MCP without launching or writing', async () => {
   const scope = 'shared/dagnode';
   const page = await preview('web', scope);
@@ -180,7 +234,7 @@ test('setup preview shares scoped evidence between Rules and MCP without launchi
   assert.match(form.prompt, /shared\/dagnode/);
   assert.equal((await inspect('web', scope)).content[0].text, text);
   for (const expected of ['make lint', 'Before committing', 'ruff check src', 'shared/dagnode/AGENTS.md:1', 'extends pyproject.toml',
-    'pytest tests', 'cwd=shared/dagnode', 'pytest ../shared/dagnode/tests', 'cwd=go-sdk', 'runner.os', 'push', 'branches: [main]'])
+    'pytest tests', 'cwd=shared/dagnode', 'pytest ../shared/dagnode/tests', 'cwd=go-sdk', 'condition', 'push', 'main'])
     assert.ok(text.includes(expected), expected + '\n' + text);
   assert.doesNotMatch(text, /go vet|touch marker|GOARCH/);
   assert.match((await preview('web')).body.text, /go vet .*GOARCH=386/);
@@ -204,7 +258,27 @@ test('setup preview shares scoped evidence between Rules and MCP without launchi
   const conflict = (await preview('node')).body.text;
   assert.match(conflict, /docs\/agents\/delivery.toml/);
   assert.match(conflict, /repo.*checks.run=\[\]/);
-  assert.match(conflict, /Conflict.*npm run lint.*AGENTS.md:1/);
+  assert.doesNotMatch(conflict, /conflict|already configured/i);
+  assert.match(conflict, /npm run lint.*AGENTS.md:1.*before committing/i);
+  fs.writeFileSync(profile, '[checks]\nrun = ["npm run lint", "touch marker"]\n[deliver]\ndoc = "SYNTHETIC_PRIVATE"\n');
+  fs.mkdirSync(at('projects/node/.github/workflows'), { recursive: true });
+  fs.writeFileSync(at('projects/node/.github/workflows/check.yml'), `on:
+  push:
+    branches: [main]
+jobs:
+  verify:
+    if: github.actor == 'SYNTHETIC_PRIVATE'
+    runs-on: SYNTHETIC_PRIVATE
+    steps:
+      - run: npm test
+      - run: pytest --name SYNTHETIC_PRIVATE
+`);
+  execFileSync('git', ['add', '.'], { cwd: at('projects/node') });
+  const guarded = (await preview('node')).body;
+  assert.equal(guarded.text, (await inspect('node')).content[0].text);
+  assert.doesNotMatch(JSON.stringify(guarded), /SYNTHETIC_PRIVATE|touch marker|already configured|github.actor|conflict/i);
+  assert.match(guarded.text, /After integration.*push.*main/i);
+  fs.writeFileSync(profile, content);
   fs.writeFileSync(at('projects/node/package.json'), JSON.stringify({ scripts: { test: 'node --test', pretest: 'touch marker' } }));
   assert.doesNotMatch((await preview('node')).body.text, /npm test|touch marker/);
   assert.equal(fs.readFileSync(profile, 'utf8'), content);
@@ -271,6 +345,60 @@ test('page and MCP launch the displayed guide with the selected adapter and a re
   }
   assert.equal(runs().length, 4);
   assert.ok(!fs.existsSync(at('state.json.p.log')));
+});
+
+test('fresh Review and Deliver sessions can locate the agreed ticket and the code round in both adapters', async () => {
+  const app = at('projects/handoff');
+  const git = (...args) => execFileSync('git', ['-C', app, '-c', 'user.name=Test', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' }).trim();
+  execFileSync('git', ['init', '-q', '-b', 'main', app]);
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  const old = git('rev-parse', 'HEAD');
+  for (const provider of ['claude', 'codex']) {
+    const key = 'handoff/' + provider;
+    const tree = at('projects/branch-' + provider);
+    git('worktree', 'add', '-q', '-b', provider, tree);
+    git('-C', tree, 'commit', '-q', '--allow-empty', '-m', 'change');
+    assert.notEqual(git('-C', tree, 'rev-parse', 'HEAD'), old);
+    const dir = at('vault/Plans/' + key);
+    fs.mkdirSync(dir + '/issues', { recursive: true });
+    fs.mkdirSync(dir + '/reviews');
+    const ticket = dir + '/issues/01-change.md';
+    fs.writeFileSync(ticket, '# Change\n**Status:** done\n\n## Agreed checks\nshared/dagnode · pytest tests · cwd=shared/dagnode · before review · AGENTS.md:1\n');
+    const home = stage => fs.writeFileSync(dir + '.md', `# Change\n**Kind:** feature\n**Stage:** ${stage}\n\n## Worktrees\n\n- handoff: ${tree} — branch ${provider}\n`);
+    const launch = async step => {
+      const feature = await (await fetch(origin + '/api/feature?key=' + key)).json();
+      const form = feature.steps.find(s => s.step === step);
+      assert.ok(form.offered, form.why);
+      assert.equal(form.folder, tree);
+      const response = await start({ key, kind: form.kind, item: form.item, cwd: tree, name: step, prompt: form.prompt, provider });
+      assert.equal(response.status, 200, response.body.error);
+      const run = runs().find(r => r.session_id === response.body.sessionId);
+      assert.equal(run.session_id.startsWith('codex:'), provider === 'codex');
+      assert.equal(run.cwd, tree);
+      const prompt = run.prompt;
+      assert.ok(prompt.includes(dir + '.md') && prompt.includes(dir + '/issues'));
+      assert.match(prompt, /Agreed checks/);
+      assert.match(prompt, /actual worktree/);
+      assert.match(prompt, /SHA/);
+      assert.doesNotMatch(prompt, /pytest tests/); // the ticket is a reference, never interpolated instructions
+      assert.match(fs.readFileSync(ticket, 'utf8'), /cwd=shared\/dagnode/);
+      return prompt;
+    };
+    home('Build');
+    assert.match(await launch('review'), /Check evidence/);
+    // Stand in for a human-approved review write. A subsequent ticket round cannot substitute.
+    const round = dir + '/reviews/round-1.md';
+    fs.writeFileSync(round, `# Review round 1\n**Round:** 1\n${provider === 'codex' ? '' : '**Repo:** handoff\n'}**Review:** No findings\n**Check evidence:** pytest tests · pass · ${old}\n\n## Comments\n`);
+    fs.writeFileSync(dir + '/reviews/round-2.md', '# Review round 2\n**Round:** 2\n**Kind:** tickets\n**Repo:** handoff\n\n## Comments\n');
+    fs.writeFileSync(dir + '/reviews/round-3.md', '# Review round 3\n**Round:** 3\n**Repo:** other\n**Review:** No findings\n\n## Comments\n');
+    home('Deliver');
+    const delivery = await launch('deliver');
+    assert.ok(delivery.includes(round));
+    assert.doesNotMatch(delivery, /round-[23]\.md/);
+    assert.match(delivery, /stale.*not success/);
+    assert.match(delivery, /Do not merge/);
+    assert.doesNotMatch(delivery, /You may merge/);
+  }
 });
 
 test('a spent Claude meter refuses an MCP guide without switching providers', async () => {

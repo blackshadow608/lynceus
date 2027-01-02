@@ -127,12 +127,18 @@ const READING = { source: null, warnings: [], config: null, error: null, reading
 // A page asks `onProfile` to be told when an answer is new or changed (the server tells the pages).
 export const onProfile = (fn) => followers.push(fn);
 
-// Run the loader once for `dir`, in the background, never blocking the server. Resolves with the answer.
-function read(dir) {
-  const was = inflight.get(dir);
-  if (was) return was;
+// Preview is independent of inflight reads, cache stamps, source quotations and board followers.
+// A custom loader may perform arbitrary work. Never substitute the bundled profile for it.
+export function profileSnapshot(dir) {
+  if (config.profile.cmd || config.profile.loader !== path.join(ROOT, 'profile-loader', 'delivery_config.py'))
+    return { config: null, error: 'custom loader' };
+  return loadProfile(dir, true);
+}
+
+function loadProfile(dir, snapshot = false) {
   const cmd = command(dir);
-  const job = new Promise((resolve) => {
+  if (snapshot) cmd.args = ['-I', '-B', config.profile.loader, '--json', '--snapshot', dir];
+  return new Promise((resolve) => {
     if (cmd.error) return resolve({ source: null, warnings: [], config: null, error: cmd.error });
     (async () => {
       const file = cmd.file || await pythonFile();
@@ -141,7 +147,14 @@ function read(dir) {
       execFile(file, cmd.args, { env: cmd.env, timeout: TIMEOUT, encoding: 'utf8', maxBuffer: 4e6 },
         (e, out, err) => resolve(e ? failed({ ...e, stderr: err }, file) : parse(String(out))));
     })();
-  }).then((value) => {
+  });
+}
+
+// Run the loader once for `dir`, in the background, never blocking the server. Resolves with the answer.
+function read(dir) {
+  const was = inflight.get(dir);
+  if (was) return was;
+  const job = loadProfile(dir).then((value) => {
     cache.set(dir, { stamp: stampOf(dir, value), value });
     // Even an identical answer ends the reading state and can unblock a workflow.
     for (const fn of followers) { try { fn(); } catch (e) { console.error(e.message); } }
@@ -189,7 +202,7 @@ export async function detectText(dir, { json = false, preview = false } = {}) {
   const file = await pythonFile();
   if (!file) return { ok: false, text: pythonError() };
   if (await pythonTooOld(file)) return { ok: false, text: `the profile detector ${PYTHON_OLD}` };
-  const args = ['-B', path.join(ROOT, 'profile-loader', 'detect.py'), ...(preview ? ['--setup-preview'] : json ? ['--json'] : []), path.resolve(dir)];
+  const args = [...(preview ? ['-I'] : []), '-B', path.join(ROOT, 'profile-loader', 'detect.py'), ...(preview ? ['--setup-preview'] : json ? ['--json'] : []), path.resolve(dir)];
   return new Promise((resolve) => execFile(file, args, { timeout: TIMEOUT * 4, encoding: 'utf8', maxBuffer: 8e6 },
     (e, out, err) => resolve(e ? { ok: false, text: String(err).trim() || (e.code === 'ENOENT' ? `${file} not found` : e.message) } : { ok: true, text: out })));
 }

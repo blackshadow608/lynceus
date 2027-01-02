@@ -1579,20 +1579,21 @@ function openGuide({ repo, guide }) {
       if (!valid()) return;
       current.start = result.form;
       prompt.value = result.form.prompt;
-      report.replaceChildren(...result.text.split('\n\n').map(section => {
-        const [title, ...lines] = section.split('\n');
-        const block = document.createElement('div');
-        block.className = 'card pad';
-        const heading = document.createElement('b');
-        heading.textContent = title;
-        block.append(heading);
+      const list = document.createElement('div');
+      list.className = 'card pad';
+      const sources = document.createElement('details');
+      const toggle = document.createElement('summary');
+      toggle.textContent = 'Checks, sources and limits';
+      sources.append(toggle);
+      for (const [parent, lines] of [[list, result.summary], [sources, result.details]]) {
         for (const line of lines) {
           const row = document.createElement('p');
           row.textContent = line;
-          block.append(row);
+          parent.append(row);
         }
-        return block;
-      }));
+      }
+      list.append(sources);
+      report.replaceChildren(list);
     } catch (error) {
       if (valid()) report.textContent = error.message;
     } finally {

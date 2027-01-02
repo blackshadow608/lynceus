@@ -553,17 +553,24 @@ def _resolve_branch_prefix(raw: str, repo_root: Path) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Print a repo's resolved delivery profile.")
+    parser.add_argument("--snapshot", action="store_true", help="read effective values without following source comments")
     parser.add_argument("--json", action="store_true", required=True,
                         help="print {\"source\": <file or null>, \"warnings\": [...], \"config\": {...}}")
     parser.add_argument("dir", nargs="?", default=".", help="any path inside the repo")
     args = parser.parse_args(argv)
     try:
+        if args.snapshot:
+            root = Path(args.dir).resolve()
+            for layer, file in _profile_files(root).items():
+                boundary = root if layer == "repo" else _profiles_dir().resolve()
+                if not file.resolve().is_relative_to(boundary):
+                    raise ConfigError("profile outside its root")
         config, files, origins, warnings = _resolve(args.dir, strict=True)
     except ConfigError as e:
         print(f"delivery_config: {e}", file=sys.stderr)
         return 1
     root = find_repo_root(Path(args.dir))
-    for file in files.values():
+    for file in (() if args.snapshot else files.values()):
         try:
             warnings.extend(source_warnings(file, root))
         except (OSError, UnicodeError) as exc:

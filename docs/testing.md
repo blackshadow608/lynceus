@@ -88,3 +88,7 @@ The planning test in `test/mcp-do.test.mjs` validates each generated brief times
 Exercise a loose feature through test/mcp.test.mjs and test/notes.test.mjs. Check a stale save, a linked directory, blank input, explicit confirmation twice and a reopened finding. Test transliteration through test/board.test.mjs and candidate detection through profile-loader/tests/test_detect.py.
 
 In the preflight suite the checkout-local parser case awaits profile warming as well as the readiness request. Check that the interpreter fixture log remains empty. Each test stops its servers before the shared fixture is removed. Run the package-scope cases with `python3 -m pytest profile-loader/tests/test_detect.py` and `node --test test/profile-detect.test.mjs`.
+
+## Setup preview isolation and handoff
+
+The guide entry suite observes the real server’s profile notifications and session directory scans, SQLite data version and a scratch note after the 100 ms retry window. Exercise HTTP and MCP with cold and changed profiles. Verify ordinary Rules still publishes and synthetic private values stay out of responses. Review and Deliver run through both stub adapters on actual worktrees. A fixture supplies a prior SHA and additional unrelated rounds. Tests verify the references and instructions sent, without claiming an agent performed the checks.

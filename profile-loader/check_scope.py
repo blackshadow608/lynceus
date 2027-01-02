@@ -71,7 +71,7 @@ def ci_path_scope(trigger, scope):
     return package.is_relative_to(target) or target.is_relative_to(package)
 
 
-def ci_runs(lines):
+def ci_runs(lines, preview=False):
     """Simple block-style Actions steps. Retain job and step metadata in either order."""
     # Keep references to the enclosing mappings until their last line. Do not
     # attribute a later step's settings to a previous run.
@@ -107,9 +107,10 @@ def ci_runs(lines):
             parent[key] = value[1:-1] if quoted else value
 
     for number, cmd, parents in runs:
-        context, cwd = {}, "."
+        context, cwd, declared = {}, ".", False
         for _, name, block in parents:
             defaults = block.get("defaults", {}).get("run", {})
+            declared |= "working-directory" in block or "working-directory" in defaults
             cwd = block.get("working-directory", defaults.get("working-directory", cwd))
             if isinstance(block.get("if"), str):
                 context["step if" if name == "-" else "job if"] = block["if"]
@@ -119,6 +120,12 @@ def ci_runs(lines):
                 val = block.get("env", {}).get(key)
                 if isinstance(val, str) and re.fullmatch(r"[\w.-]+", val):
                     context[key] = val
+        if preview:
+            # Expose the presence of conditions, never the expressions or arbitrary environment values.
+            safe = {"GOARCH": {"386", "amd64", "arm", "arm64"}, "GOOS": {"linux", "windows", "darwin"},
+                    "runs-on": {"ubuntu-latest", "windows-latest", "macos-latest"}}
+            context = {k: v if isinstance(v, str) and v in safe.get(k, ()) else "verify" for k, v in context.items()}
+            context["cwd source"] = "declared" if declared else "assumed default"
         if any(not isinstance(value, str) or "secrets." in value for value in context.values()):
             continue
         if not isinstance(cwd, str) or not re.fullmatch(r"[\w./ -]+", cwd):
@@ -129,7 +136,7 @@ def ci_runs(lines):
         yield number, cmd, cwd, ", ".join(f"{k}={v}" for k, v in context.items())
 
 
-def package_evidence(repo, out):
+def package_evidence(repo, out, preview=None):
     """Report configuration and test layout, without assuming a runnable environment."""
     prefix = "" if repo.scope == "." else repo.scope + "/"
     config = prefix + "pyproject.toml"
@@ -153,9 +160,13 @@ def package_evidence(repo, out):
                     origin += f":{line}"
             else:
                 origin += " (unresolved extend)"
+        if preview is not None:
+            preview["checks"].append(dict(command="ruff check .", source=origin, cwd=repo.scope, kind="layout"))
         out.notes.append(f"Ruff candidate (not proposed or run): ruff check . ({origin}, cwd={repo.scope}).")
     sample = next((f for f in repo.tracked if f.isprintable() and f.startswith(prefix + "tests/") and
                    re.match(r"test_.*\.py$", PurePosixPath(f).name)), None)
     if sample:
+        if preview is not None:
+            preview["checks"].append(dict(command="pytest tests", source=sample, cwd=repo.scope, kind="layout"))
         out.notes.append(f"Test candidate (not proposed or run): pytest tests ({sample}, cwd={repo.scope}). "
                          "Verify the project runner, plugins and dependencies.")

@@ -231,3 +231,5 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2027-01-02 Reject interpreters under managed projects during profile loading — why: startup warming can otherwise execute a checkout file independently of trust checks.
 - 2027-01-02 Match setup checks to the selected package and show review, delivery and monitoring evidence separately — why: a package tool is not a repository-wide queue rule, and a passing test cannot grant release approval.
 - 2027-01-02 Share a read-only setup preview between Rules and MCP. Validate the package at preview and launch. The main checkout still owns the session and profile. Inspection grants no execution or extra allow rule.
+- 2027-01-02 Use an unpublished main-checkout snapshot and skip session ingestion for setup preview — why: an inspection must never refresh stages, index other sessions or start a custom loader.
+- 2027-01-02 Keep trigger-specific evidence behind the stage summary and link approved tickets and code rounds across sessions — why: a matching command does not prove coverage, freshness or permission to merge.

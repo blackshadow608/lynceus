@@ -141,7 +141,7 @@ async function checkedGuide(guide, repo, scope = '.') {
 
 export async function setupPreview({ repo, scope }) {
   const form = await checkedGuide('setup', repo, scope);
-  return { form, text: await checkPreview(form) };
+  return { form, ...await checkPreview(form) };
 }
 
 // Rebuild the form at start, before the generic launcher can infer a provider or accept a custom prompt.

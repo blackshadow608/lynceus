@@ -16,6 +16,8 @@ Startup warming waits for missing and stale profiles and reuses fresh answers. D
 
 ## Reading a profile for setup
 
+The Setup guide drawer and `setup_preview` use `profileSnapshot` and pass that single main-checkout result to `workflowFor`. This read bypasses the profile cache, followers and session folders. The bundled loader resolves the same TOML layers with `--snapshot` but skips source comment files. Recheck citations before applying changes. A custom loader is left unresolved. Ordinary board reads, startup warming and stage retries keep their existing behavior.
+
 The [setup guide](guides/workflow-setup.md) calls `await profileForGuide(dir)` from `src/profile.mjs` after confirming a Git checkout. It then starts from the output of [the detector](#the-detector). `profileForGuide` waits for `profileNow` at the checkout root and returns the same `source`, `config`, `warnings` and `error` plus `localProfileNotice`. It runs no additional command and writes nothing.
 
 - Read `origins[key]` and `files` to identify repository, local and default values. The notice lists only keys explicitly set by the repository.
@@ -116,7 +118,7 @@ The loader retains its `origin/main` default for other consumers. Its JSON field
 
 ### Checks in one package
 
-Rules and MCP use the same check pass via the detector’s internal `--setup-preview` mode. It reads tracked paths on disk, including staged paths before a first commit. A manifest is a clue. A requirement on a command line is flagged for verification against active root checks. The comparison is literal and cannot resolve wrappers. Simple Actions triggers are quoted for inspection. A single positive directory filter such as `paths: [schema/**]` on a push or pull request can identify an affected consumer in another package. Other filters need manual review. No host is queried and no check is added. Recheck local edits and exact revision evidence before delivery.
+Rules and MCP use the same check pass via the detector’s internal `--setup-preview` mode. It reads tracked paths on disk, including staged paths before a first commit. A manifest is a clue. Documented checks keep their own trigger, separate from the queue. No exact-match coverage or conflict is inferred. Only familiar check names, source locations and limited trigger and platform information appear in the preview. Check wrappers, inferred working directories and conditions manually. A single positive directory filter such as `paths: [schema/**]` on a push or pull request can identify an affected consumer in another package. Other filters need manual review. No host is queried and no check is added. Recheck local edits and exact revision evidence before delivery.
 
 Pass the package directory to `npm run -s profile:detect -- [--json] <directory>`. Git facts, delivery policy and the profile still belong to the checkout. The selection narrows check evidence in the TOML comments and JSON notes. Ancestor rules, package scripts, local Ruff configuration and test layout provide candidates. A package selection never proposes a repository-wide `checks.run`. Inspect the active profile with `profileForGuide` and `checksOf` separately. Explicit repository and local checks keep their precedence.
 

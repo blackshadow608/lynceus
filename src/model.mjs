@@ -908,7 +908,12 @@ function deliverOf(f) {
     merge: fillTpl(tpl.deliverMerge, { why: byProfile ? 'the profile says `[deliver] merge = agent`' : 'I ticked "Agent may merge" in the start form' }),
   };
   const urls = prStepOf(f).urls;
+  // Point to the agreed work and evidence. Never interpolate untrusted ticket or round text.
+  const folder = reviewFolder(f);
+  const latest = f.rounds.find(r => r.kind === 'code' && (!r.repo || r.repo === f.repo));
   const build = (mergeRule) => fillTpl(tpl.deliver, {
+    ticketsDir: folder ? `${config.vault}/${folder}/issues` : 'no ticket folder',
+    codeRound: latest && folder ? `${config.vault}/${latest.rel}` : 'no matching round identified',
     title: f.title, path: `${config.vault}/${f.home}`,
     branch: f.worktrees.find((w) => w.repo === f.repo)?.branch || 'the branch this folder is on',
     pr: urls.length ? urls.join(' ') : 'none (no PR: deliver the branch)',

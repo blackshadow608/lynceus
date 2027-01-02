@@ -197,7 +197,7 @@ export function workflowProfileDirs(repo, worktrees = [], sessionsFor) {
 // `workflows[<repo>]`, `workflows.default`, then `stages` of `workflow.json` — the next one is tried whenever an
 // entry is missing or does not validate, and an invalid entry's errors are kept. An unreadable settings
 // file also falls back to the built-in list with a blocking error until the next successful read.
-export function workflowFor(repo, { monitor = false, worktrees, sessionsFor } = {}) {
+export function workflowFor(repo, { monitor = false, worktrees, sessionsFor, snapshot } = {}) {
   let raw;
   try {
     raw = readSettings(ROOT, process.env);
@@ -212,12 +212,12 @@ export function workflowFor(repo, { monitor = false, worktrees, sessionsFor } = 
   const errors = [];
   if (repo === DEFAULT_KEY) errors.push(reserved);
   if (!hasWorkflows || (!Object.hasOwn(workflows, repo) && !Object.hasOwn(workflows, DEFAULT_KEY))) {
-    if (profileReading(path.join(config.projectsDir, repo))) errors.push(reading);
+    if (!snapshot && profileReading(path.join(config.projectsDir, repo))) errors.push(reading);
     return { stages: workflow().stages, source: 'builtin', errors };
   }
 
   // A pending profile must count as requiring review, including during refresh.
-  const profiles = workflowProfileDirs(repo, worktrees, sessionsFor).map(profileOf);
+  const profiles = snapshot ? [snapshot] : workflowProfileDirs(repo, worktrees, sessionsFor).map(profileOf);
   const pr = profiles.some(p => p.reading || !p.config || p.config.review?.pr);
   if (profiles.some(p => p.reading)) errors.push(reading);
 

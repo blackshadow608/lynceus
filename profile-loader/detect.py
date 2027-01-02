@@ -441,10 +441,7 @@ def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
         out.notes.append(f"Check scope: {repo.scope} relative to the Git root. Git and delivery policies remain repository-wide. "
                          "Candidates do not replace configured checks.")
     if scoped or preview is not None:
-        before = len(out.notes)
-        package_evidence(repo, out)
-        if preview is not None:
-            preview["layout"] = out.notes[before:]
+        package_evidence(repo, out, preview)
     # A local rule supplements the policies at its ancestors. Neither a
     # package script nor a scoped command is a repository-wide queue check.
     scope = PurePosixPath(repo.scope)
@@ -482,7 +479,8 @@ def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
             when = re.search(r"\b(?:before|after|on) (?:each )?(?:committing|commit|push|review|merge|release|delivery|PR)\b",
                              line, re.I) if doc else None
             preview["checks"].append(dict(command=c["cmd"], cwd=c["cwd"], source=f'{c["file"]}:{c["line"]}',
-                                          kind=c["kind"], rule=rule, trigger=when[0] if when else None))
+                                          kind=c["kind"], rule=rule, trigger=when[0] if when else None,
+                                          script=not doc))
     # One command per tool: the one said to be for a local run, then one started by the project's runner, then the
     # shortest (an example with paths is longer), then the most binding document.
     rank = lambda c: (not c["local"], not c["runner"], len(c["cmd"].split()), c["order"], c["line"])  # noqa: E731
@@ -515,13 +513,15 @@ def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
         targeted = ci_path_scope(trigger, repo.scope)
         if targeted is False:
             continue
-        for number, cmd, cwd, context in ci_runs(lines):
+        for number, cmd, cwd, context in ci_runs(lines, preview=preview is not None):
             if not targeted and not related(repo.scope, cwd, cmd):
                 continue
             local_scripts = package_scripts(repo, cwd + "/")[1] if cwd != "." else scripts
             kind = classify(cmd, local_scripts)
             if kind and preview is not None:
-                preview["checks"].append(dict(command=cmd, cwd=cwd, source=f"{rel}:{number}",
+                # A literal from a workflow isn't necessarily an actual package path.
+                location = cwd if cwd == "." or any(f.startswith(cwd + "/") for f in repo.tracked) else "unverified"
+                preview["checks"].append(dict(command=cmd, cwd=location, source=f"{rel}:{number}",
                                               kind="CI", trigger=trigger, context=context))
             if kind and (scoped or kind["kind"] == "static"):
                 detail = f", {context}" if context else ""
