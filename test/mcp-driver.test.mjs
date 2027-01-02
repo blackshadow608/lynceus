@@ -167,7 +167,7 @@ test('build handoff requires ordered launches and successful gates with either w
   }
 });
 
-test('a driver takes a feature from feature_new to "deliver is next" with next, do and wait only', async () => {
+test('a driver takes a feature from feature_new through agent fixes and a manual recheck to delivery', async () => {
   const made = await ok('feature_new', { repo: 'app', title: 'Drive me', problem: 'No driver run.', goal: 'One run from start to deliver.' });
   assert.match(made, /^Made the feature app\/drive-me: Plans\/app\/drive-me\.md\.\n- Display name: Drive me\n- worktree: .*app-drive-me, branch me-drive-me\nNext: next \{"key":"app\/drive-me"\}\.$/);
   const key = 'app/drive-me', tree = path.join(projects, 'app-drive-me');
@@ -227,8 +227,13 @@ test('a driver takes a feature from feature_new to "deliver is next" with next, 
   assert.match(w.seen.join('\n'), /- The queue fixall:app\/drive-me ended:/);
   assert.match(read('Plans/app/drive-me/reviews/round-2.md'), /^- \[x\] Stub review: add a test.* ✅ /m);
 
-  // Deliver is next: the stage moved on (no remote: the last round with no open comment ends the review).
-  n = w.n;
+  // The stub committed fixes. The original observation cannot cover them.
+  assert.match(w.n.text, /^Code review: stale/m);
+  assert.equal(w.n.tool, undefined);
+  const args = JSON.parse(w.n.text.match(/Manual review: note_act action round, args (\{.*?\})/)[1]);
+  await ok('note_act', { action: 'round', args: { ...args, clean: true, comments: [] } });
+  n = await next(key);
+  assert.match(n.text, /^Code review: current/m);
   assert.match(n.text, /^app\/drive-me · stage Deliver$/m);
   assert.deepEqual([n.tool, n.args], ['do', { key, step: 'deliver' }], n.lines.join('\n'));
   assert.match(n.lines[0], /ask the user before any merge/);

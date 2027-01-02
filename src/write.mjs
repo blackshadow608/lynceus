@@ -1,3 +1,4 @@
+import { issueReview } from './review-state.mjs';
 import { featureId } from '../public/feature-id.js';
 import fs from 'node:fs';
 import { recheck } from './signals.mjs';
@@ -631,7 +632,7 @@ const actions = {
   // was saved meanwhile, the page is old.
   // `pr`: the PR links a round read from a PR ("Read PR comments") came from; written as `**PR:** <url> …`
   // under the date, so its fix sessions push to that PR.
-  round({ folder, title, comments = [], expect, pr, clean = false }) {
+  round({ folder, title, comments = [], expect, pr, clean = false, state }) {
     const prs = pr == null ? [] : (Array.isArray(pr) ? pr : [pr]).map(oneLine);
     if (prs.some((u) => !new RegExp(`^${PR_URL.source}$`).test(u))) throw new Error('A PR link must be a GitHub pull request URL.');
     const feature = scanVault().features.find(f => (f.folder || 'Plans/' + f.key) === folder);
@@ -658,7 +659,12 @@ const actions = {
     const lines = comments.map((c) => oneLine(c).replace(/^(?:[-*]|\d+[.)])\s+(?:\[.\]\s+)?/, '').replace(/#(ai|me)\b/g, '$1')).filter(Boolean);
     if (!clean && !lines.length) throw new Error('Write at least one comment.');
     if (lines.length > 50) throw new Error('A round holds at most 50 comments. Split it in two rounds.');
-    const body = [`# Review round ${n} — ${oneLine(title) || path.basename(dir)}`, '', `**Round:** ${n}`, `**Date:** ${today()}`, ...(clean ? ['**Review:** No findings'] : []), ...(prs.length ? [`**PR:** ${prs.join(' ')}`] : []), '', '## Comments', '', ...lines.map((l) => `- [ ] ${l}`), ''];
+    if (state != null) {
+      if (prs.length || expect !== n) throw new Conflict('Reload the review before saving.');
+      issueReview(feature, n, state);
+    }
+    const body = [`# Review round ${n} — ${oneLine(title) || path.basename(dir)}`, '', `**Round:** ${n}`, `**Date:** ${today()}`, ...(clean ? ['**Review:** No findings'] : []),
+      ...(state || clean ? [`**Code state:** ${state || 'unknown'}`] : []), ...(prs.length ? [`**PR:** ${prs.join(' ')}`] : []), '', '## Comments', '', ...lines.map((l) => `- [ ] ${l}`), ''];
     try {
       if (!feature.folder) fs.mkdirSync(dir);
       if (!fs.existsSync(reviews)) fs.mkdirSync(reviews);

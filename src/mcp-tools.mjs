@@ -258,8 +258,11 @@ function doNow(f, steps, { running, paused }, waiting, started = 0) {
     const tr = offered('ticket_review');
     return [tr ? call(tr) : `Write the tickets (/to-tickets)${plan ? ` in a planning session: ${call(plan)}` : ''}; then review them with "ticket_review".`];
   }
+  if (f.prBlock) return [f.prBlock + ' Stop.'];
+  if (f.reviewBlock) return [`${f.reviewBlock} Stop. Inspect the worktree and record a new manual round using the state from next. If unavailable, verify the checkout first.`];
   if (stage.done === 'reviewed') {
-    if (f.needsMe && f.needsMeItems.length) return [`No "do" step fits now: ${f.needsMeItems.length} item${f.needsMeItems.length === 1 ? ' waits' : 's wait'} for the user (listed above). Tell the user and stop: they answer on the feature page of ${f.key}.`];
+    const waitingItems = f.needsMeItems.filter(i => !i.manualPr).length;
+    if (waitingItems) return [`No "do" step fits now: ${waitingItems} item${waitingItems === 1 ? ' waits' : 's wait'} for the user (listed above). Tell the user and stop: they answer on the feature page of ${f.key}.`];
     const build = offered('build'), pr = offered('open_pr'), fix = offered('fix_all'), read = offered('read_pr_comments'), review = offered('review');
     // W8 step 3: the tickets get their review before the build. `primary`: no ticket started, no tickets round, no such session.
     const tr = offered('ticket_review', (s) => s.primary);
@@ -353,9 +356,14 @@ async function nextText(key) {
   else if (f.nextStep) lines.push(`Next: ${oneLine(f.nextStep.text)}`);
   if (f.progress.total) lines.push(`Progress: ${f.progress.done} of ${f.progress.total} ${f.progress.unit} done`);
   lines.push(stage ? `To leave ${stage.label}: ${stage.rule}` : 'The feature is at its last stage.');
+  if (f.review?.canWrite && !f.review.stateToken && f.progress.total && f.progress.done === f.progress.total)
+    lines.push('Snapshot unavailable (check checkout, size or unsupported files). Review and verify the exact revision manually outside Lynceus. Do not retry automatically.');
+  if (f.reviewState) lines.push('Code review: ' + f.reviewState + (f.reviewBlock ? '. ' + f.reviewBlock : ''));
+  if (f.prBlock) lines.push(f.prBlock);
+  else if (f.externalPr) lines.push('External PR approval pending or unconfirmed.');
   if (f.review?.canWrite && f.progress.total && f.progress.done === f.progress.total) {
     const { folder, nextRound, canConfirm } = f.review;
-    lines.push('Manual review: note_act action round, args ' + JSON.stringify({ folder, expect: nextRound }) +
+    lines.push('Manual review: note_act action round, args ' + JSON.stringify({ folder, expect: nextRound, state: f.review.stateToken || undefined }) +
       ' plus comments (one per entry).' + (canConfirm ? ' After a review with no findings, use comments [] and clean true.' : ''));
   }
   if (f.stageAhead?.length) lines.push(`Files for a later stage exist: ${f.stageAhead.join(', ')}.`);
@@ -641,7 +649,7 @@ export const TOOLS = [
   },
   {
     name: 'note_act',
-    description: 'Use when no dedicated tool fits a page edit. Supply action (deleteTask, taskKey, text, research, answer, bulk, key, round, finish, dropComment) and args (file, line, to, …). For round give folder (Plans/repo/slug), expect (next round number), and comments (array). Only after review with no findings, set clean to true with comments []. The same note and active-task checks apply. Stage is computed. Closing needs user approval and "do close". Key Closed with no value reopens. Keys Now and Next edit status. After rerunning all failed checks successfully, use action key with file, key Rechecked and value "YYYY-MM-DDTHH:mm:ss.sssZ pass description" at the actual UTC completion time.',
+    description: 'Use when no dedicated tool fits a page edit. Supply action (deleteTask, taskKey, text, research, answer, bulk, key, round, finish, dropComment) and args (file, line, to, …). Before review read next. For round return its folder, expect and state unchanged, plus comments (array). Only after review with no findings, set clean to true with comments []. The same note and active-task checks apply. Stage is computed. Closing needs user approval and "do close". Key Closed with no value reopens. Keys Now and Next edit status. After rerunning all failed checks successfully, use action key with file, key Rechecked and value "YYYY-MM-DDTHH:mm:ss.sssZ pass description" at the actual UTC completion time.',
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: { type: 'object', properties: {
       action: { type: 'string', description: `The action: ${NOTE_ACTIONS().join(', ')}.` },
@@ -783,7 +791,7 @@ export const INSTRUCTIONS = [
   '',
   'Read "setup_preview <repo>" with optional package scope. Launch "guide_setup" or "guide_retrospective" only with repo and explicit user choice of provider (claude or codex).',
   'Driver loop (you take one feature through its stages):',
-  '1. "next <key>". 2. "do <key> <step>" only as directed. Stop for a manual PR. Never repeat review to obtain PR approval. 3. "wait <key>": waits for item end, queue pause, agent input or stage change, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh, codex_estimate or health.',
+  '1. "next <key>". 2. "do <key> <step>" only as directed. Stop for a manual PR or stale/unknown review. Pass state from "next" before review to "note_act" round. 3. "wait <key>": waits for item end, queue pause, agent input or stage change, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh, codex_estimate or health.',
   'Do by yourself:',
   '- Answer a waiting agent from the plan: "agents", then "agent_reply" with the `fingerprint` it shows.',
   '- Continue a paused queue: read the reason in "next". Resume retries failed checks. Otherwise it skips the paused item ("Skip it and continue"): to keep it, finish and commit it and tick it done ("next" and "wait" then end the pause), or ask the user. A done item: commit what it left, then resume. With no item: fix the cause, then resume (force: ignore a busy session).',

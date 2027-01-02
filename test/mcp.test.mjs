@@ -840,8 +840,8 @@ for (const [label, step] of [['Ship', 'deliver'], ['Soak', 'monitor']]) {
     withStages(t, customStages);
     put('Plans/app/custom.md', `# Custom\n\n**Stage:** ${label}\n`);
     put('Plans/app/custom/issues/01-test.md', '# Test\n\n**Status:** done\n');
-    put('Plans/app/custom/reviews/round-1.md', '# Review\n- [x] Checked\n');
     git(path.join(projects, 'app'), 'update-ref', 'refs/heads/custom', 'HEAD');
+    await confirmReview('app/custom');
     const f = await page('/api/feature?key=app/custom');
     assert.equal(f.stage, label);
     assert.equal(f[step].open, true);
@@ -1112,7 +1112,9 @@ for (const check of ['round conflict', 'Deliver placeholders']) test('manual rev
   await okText('decision_add', { file, text: 'Read it', why: 'Review' });
   await okText('task_add', { file, owner: 'ai', repo, text: 'Read', done_when: 'Read it' });
   await okText('task_set', { file, line: '- [ ] #ai Read', field: 'state', value: 'done' });
-  const request = { action: 'round', args: { folder: 'Plans/' + key, expect: 1, clean: true, comments: [] } };
+  const { stateToken } = (await page('/api/feature?key=' + key)).review;
+  assert.ok(stateToken);
+  const request = { action: 'round', args: { folder: 'Plans/' + key, expect: 1, state: stateToken, clean: true, comments: [] } };
   const before = fs.readFileSync(path.join(vault, file), 'utf8');
   await okText('note_act', request);
   if (slug === 'race') {
@@ -1134,7 +1136,7 @@ for (const check of ['round conflict', 'Deliver placeholders']) test('manual rev
 test('next stops at a missing external PR only after local review, also under a renamed stage', async t => {
   const clean = '# Review round 1\n**Review:** No findings\n';
   const url = 'https://github.com/example/checks/pull/12';
-  const home = '# Gate\n\n## Tasks\n- [x] Built\n';
+  const home = '# Gate\n**Kind:** feature\n\n## Tasks\n- [x] Built\n';
   const nx = key => okText('next', { key });
   const action = text => text.split('\n').filter(l => l.startsWith('Do now:')).join('\n');
   const manual = /^Do now: .*manually.*\*\*PR:\*\*.*approval.*stop/i;
@@ -1148,13 +1150,15 @@ test('next stops at a missing external PR only after local review, also under a 
       source: 'test', config: { review: { pr: '/open' } }
     }));
     put('Plans/' + repo + '/gate.md', home);
-    put('Plans/' + repo + '/gate/reviews/round-1.md', clean);
+    await confirmReview(repo + '/gate');
   }
   const key = 'outside/gate';
   const detail = () => page('/api/feature?key=' + key);
   assert.ok(await until(async () => !(await detail()).review.pr.reading));
   const first = await nx(key);
   assert.match(action(first), manual);
+  assert.match(first, /Waits for the user: 1/);
+  assert.equal((await detail()).needsMe, 1);
   assert.doesNotMatch(action(first), /do \{|review session/i);
   assert.equal(action(await nx(key)), action(first));
   assert.match(first, /Manual review: note_act/);
@@ -1163,6 +1167,12 @@ test('next stops at a missing external PR only after local review, also under a 
   assert.ok(!f.steps.some(s => ['deliver', 'open_pr'].includes(s.step) && s.offered));
   assert.match(action(await nx('localonly/gate')), /"step":"deliver"/);
   assert.ok(await until(async () => action(await nx('autopr/gate')).includes('"step":"open_pr"')));
+  const auto = path.join(projects, 'autopr');
+  fs.writeFileSync(path.join(auto, 'local'), 'new bytes');
+  await refusal('do', { key: 'autopr/gate', step: 'open_pr' }, /not offered/);
+  const form = await startSession({ key: 'autopr/gate', item: 'open PR', kind: 'pr', cwd: auto, prompt: 'dry', dryRun: true });
+  assert.equal(form.status, 409);
+  assert.match(form.json.error, /Code changed/);
   fs.writeFileSync(local, JSON.stringify({ workflows: { outside: customStages } }));
   t.after(() => fs.unlinkSync(local));
   assert.match(await nx(key), /stage Make/);
@@ -1175,7 +1185,7 @@ test('next stops at a missing external PR only after local review, also under a 
   const review = 'Plans/' + other + '/reviews/round-';
   put(review + '1.md', '# Review\n**Kind:** tickets\n**Review:** No findings\n');
   assert.match(action(await nx(other)), /"step":"review"/);
-  put(review + '2.md', clean);
+  await confirmReview(other);
   assert.match(action(await nx(other)), manual);
   put(ticket, '# One\n**Status:** ready-for-agent\n**Model:** haiku\n');
   assert.match(action(await nx(other)), /"step":"build"/);
@@ -1186,12 +1196,89 @@ test('next stops at a missing external PR only after local review, also under a 
   assert.match(action(await nx(other)), /"step":"fix_all"/);
   put(review + '4.md', clean);
   assert.doesNotMatch(action(await nx(other)), manual);
-  const state = reviewDecision => fs.writeFileSync(path.join(root, 'gh.json'), JSON.stringify({ [url]: { state: 'OPEN', reviewDecision } }));
+  const checkout = path.join(projects, 'outside');
+  const state = (reviewDecision, headRefOid) => fs.writeFileSync(path.join(root, 'gh.json'),
+    JSON.stringify({ [url]: { state: 'OPEN', reviewDecision, headRefOid } }));
   state('REVIEW_REQUIRED');
   put('Plans/' + key + '.md', home.replace('# Gate', '# Gate\n**PR:** ' + url));
   assert.match(action(await nx(key)), /Wait for the PR review/);
+  assert.equal((await detail()).needsMe, 0);
+  assert.match(await nx(key), /External PR approval pending/);
   assert.equal((await detail()).deliver.open, false);
   state('APPROVED');
+  assert.ok(await until(async () => (await detail()).prBlock?.includes('unverified')));
+  state('APPROVED', git(checkout, 'rev-parse', 'HEAD'));
+  assert.ok(await until(async () => (await detail()).deliver.open));
+  git(checkout, 'commit', '-q', '--allow-empty', '-m', 'revision B');
+  assert.equal((await detail()).reviewState, 'stale');
+  const staleForm = await startSession({ key, item: 'deliver', kind: 'deliver', cwd: checkout, prompt: 'dry', dryRun: true });
+  assert.equal(staleForm.status, 409);
+  await confirmReview(key);
+  assert.equal((await detail()).reviewState, 'current');
+  assert.equal((await detail()).deliver.open, false);
+  assert.match(action(await nx(key)), /PR head differs.*Stop/);
+  await refusal('do', { key, step: 'deliver' }, /not offered/);
+  state('APPROVED', git(checkout, 'rev-parse', 'HEAD'));
   assert.ok(await until(async () => (await detail()).deliver.open));
   assert.match(action(await nx(key)), /"step":"deliver"/);
+  fs.writeFileSync(path.join(checkout, 'untracked.txt'), 'local only');
+  await confirmReview(key);
+  assert.match(action(await nx(key)), /Local edits are outside the approved PR.*Stop/);
+});
+
+async function confirmReview(key) {
+  const { folder, stateToken, nextRound } = (await page('/api/feature?key=' + key)).review;
+  assert.ok(stateToken, key);
+  await okText('note_act', { action: 'round', args: { folder, expect: nextRound, state: stateToken, clean: true, comments: [] } });
+}
+
+test('six concurrent review cards agree with HTTP and MCP. A stale form, a forged header and an old round give no clearance', async () => {
+  const keys = [];
+  for (let i = 0; i < 6; i++) {
+    const repo = 'snapshot' + i, dir = path.join(projects, repo), key = repo + '/probe';
+    keys.push(key);
+    fs.mkdirSync(dir);
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+    git(dir, 'remote', 'add', 'origin', 'https://example.invalid/r.git');
+    put('Plans/' + key + '.md', '# Probe\n**Kind:** feature\n\n## Tasks\n- [x] Built\n');
+    await confirmReview(key);
+  }
+  const key = keys.at(-1), dir = path.join(projects, 'snapshot5');
+  const detail = () => page('/api/feature?key=' + key);
+  const rows = async () => (await page('/api/board')).features.filter(r => keys.includes(r.key));
+  for (const list of await Promise.all([rows(), rows()])) {
+    assert.equal(list.length, 6);
+    for (const row of list) {
+      assert.equal(row.reviewState, 'current', row.key);
+      assert.equal(row.needsMe, 1, row.key);
+    }
+  }
+  const { folder, stateToken } = (await detail()).review;
+  const rel = folder + '/reviews/round-1.md';
+  const text = fs.readFileSync(path.join(vault, rel), 'utf8');
+  assert.ok(!text.includes(projects));
+  const code = path.join(dir, 'file');
+  fs.writeFileSync(code, 'private');
+  await refusal('note_act', { action: 'round', args: { folder, expect: 2, state: stateToken, clean: true, comments: [] } }, /changed/);
+  assert.equal((await detail()).reviewState, 'stale');
+  assert.equal((await rows()).find(r => r.key === key).workState, 'Review outdated');
+  assert.match(await okText('next', { key }), /^Do now: Code changed since review\. Stop/m);
+  await refusal('do', { key, step: 'open_pr' }, /not offered/);
+  await refusal('do', { key, step: 'deliver' }, /not offered/);
+  const current = (await detail()).review.stateToken;
+  const second = folder + '/reviews/round-2.md';
+  const fake = '# Review round 2\n**Review:** No findings\n';
+  put(second, fake + '**Code state:** ' + current + '\n');
+  assert.equal((await detail()).reviewState, 'unknown', 'no local receipt');
+  put(second, fake);
+  assert.match(await okText('next', { key }), /^Do now: Reviewed code state is unknown\. Stop/m);
+  assert.equal(fs.readFileSync(path.join(vault, second), 'utf8'), fake);
+  await confirmReview(key);
+  assert.equal((await detail()).reviewState, 'current');
+  assert.ok(!fs.readFileSync(path.join(vault, folder, 'reviews/round-3.md'), 'utf8').includes('private'));
+  fs.symlinkSync(code, path.join(dir, 'link'));
+  const unknown = await okText('next', { key });
+  assert.match(unknown, /Snapshot unavailable/);
+  assert.doesNotMatch(unknown, /^Do now: .*do \{/m);
 });

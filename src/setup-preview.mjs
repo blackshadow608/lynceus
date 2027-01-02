@@ -55,6 +55,9 @@ export async function checkPreview({ repo, cwd, scope = '.' }) {
   const workflowSource = source === 'builtin' ? 'workflow.json' : 'workflows.' + (source === 'repo' ? repo : 'default');
   const has = fact => stages.some(s => s.done === fact);
   const checks = data.checks.map(c => evidence(c, scope));
+  for (const { label, source, cwd, trigger } of data.hints || []) {
+    checks.push(label + ' · ' + citation(source) + (cwd ? ' · config cwd=' + citation(cwd) : '') + ' · ' + trigger);
+  }
   const later = checks.some(line => line.startsWith('CI · After integration'));
   const summary = [
     `${repo} / ${scope} · No checks run. No changes saved.`,

@@ -157,7 +157,7 @@ function reviewRound(s) {
   let n = Number(s.prompt.match(/\(it is (\d+) now\)/)?.[1] || 1);
   while (fs.existsSync(path.join(dir, `round-${n}.md`))) n++;
   const comments = tickets ? 'The stub found nothing.\n' : '- [ ] Stub review: add a test for the new work file\n';
-  fs.writeFileSync(path.join(dir, `round-${n}.md`), `# Review round ${n} — ${tickets ? 'tickets of ' : ''}${title}\n\n**Round:** ${n}\n**Date:** ${new Date().toLocaleDateString('en-CA')}\n${tickets ? '**Kind:** tickets\n' : ''}**Repo:** ${repo}\n\n## Comments\n\n${comments}`);
+  fs.writeFileSync(path.join(dir, `round-${n}.md`), `# Review round ${n} — ${tickets ? 'tickets of ' : ''}${title}\n\n**Round:** ${n}\n**Date:** ${new Date().toLocaleDateString('en-CA')}\n${tickets ? '**Kind:** tickets\n' : ''}**Repo:** ${repo}\n${s.prompt.match(/^\*\*Code state:\*\* .+$/m)?.[0] || ''}\n\n## Comments\n\n${comments}`);
 }
 
 function work(s, n) {

@@ -1,6 +1,7 @@
 """Path evidence for check suggestions. No evaluation of CI expressions or shell input."""
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 import shlex
@@ -201,7 +202,153 @@ def package_evidence(repo, out, preview=None):
     sample = next((f for f in repo.tracked if f.isprintable() and f.startswith(prefix + "tests/") and
                    re.match(r"test_.*\.py$", PurePosixPath(f).name)), None)
     if sample:
+        broad = tuple(prefix + "tests/" + d + "/" for d in ("functional", "integration", "e2e"))
+        if preview is not None and any(f.startswith(broad) for f in repo.tracked):
+            return
         if preview is not None:
             preview["checks"].append(dict(command="pytest tests", source=sample, cwd=repo.scope, kind="layout"))
         out.notes.append(f"Test candidate (not proposed or run): pytest tests ({sample}, cwd={repo.scope}). "
                          "Verify the project runner, plugins and dependencies.")
+
+
+def workspace_manager(repo, prefix, manager):
+    if prefix + "package.json" not in repo.tracked:
+        return manager
+    try:
+        data = json.loads("\n".join(repo.lines(prefix + "package.json")))
+        if "packageManager" in data:
+            match = re.fullmatch(r"(npm|pnpm|yarn|bun)@[^\s]+", str(data["packageManager"]))
+            return match[1] if match else None
+    except (ValueError, TypeError):
+        return manager
+    if not prefix or manager != "npm" or prefix + "package-lock.json" in repo.tracked:
+        return manager
+    # Only a plain, positive packages list. A complex glob or exclusion needs inspection.
+    patterns = []
+    reading = False
+    for line in repo.lines("pnpm-workspace.yaml") if "pnpm-workspace.yaml" in repo.tracked else []:
+        if reading and line.strip() and not line.startswith(" "):
+            break
+        if line.strip() == "packages:":
+            reading = True
+        elif reading and line.strip():
+            m = re.fullmatch(r"""  - ['"]?([\w.-]+(?:/[\w.-]+)*(?:/\*)?)['"]?\s*""", line)
+            if not m:
+                return None
+            patterns.append(m[1])
+    if "pnpm-workspace.yaml" in repo.tracked and not patterns:
+        return None
+    return "pnpm" if any(PurePosixPath("/" + prefix).match("/" + p) for p in patterns) else manager
+
+
+def setup_sources(repo, result):
+    """Fixed labels and citations only. Never return an arbitrary recipe, task body or job name."""
+    hints = result["hints"] = []
+
+    def cite(label, file, line, cwd=None, trigger="verify trigger and environment"):
+        hints.append(dict(label=label, source=f"{file}:{line}", cwd=cwd, trigger=trigger))
+
+    if repo.scope == ".":
+        members = [p for p in repo.tracked if re.fullmatch(r"(?:[\w-]+/){1,2}(?:hatch\.toml|mise\.toml|package\.json)", p)]
+        if members:
+            result["manifests"].extend(members[:12])
+            cite("Package configuration found. Select a package for local checks", members[0], 1)
+    workspace = "pnpm-workspace.yaml"
+    if workspace in repo.tracked:
+        cite("pnpm workspace · check package membership", workspace, 1, ".")
+    for doc in result["rules"]:
+        for n, line in enumerate(repo.lines(doc), 1):
+            if re.search(r"\bDCO\b|Developer Certificate of Origin", line, re.I):
+                cite("Manual policy · verify DCO sign-off", doc, n, trigger="before submitting commits")
+                break
+
+    for folder in (PurePosixPath(repo.scope), *PurePosixPath(repo.scope).parents):
+        cwd = str(folder)
+        for file in ("hatch.toml", "mise.toml", "Makefile"):
+            rel = str(folder / file)
+            if rel not in repo.tracked:
+                continue
+            lines = repo.lines(rel)
+            count = len(hints)
+            if file == "Makefile":
+                targets = {}
+                owner = None
+                for n, line in enumerate(lines, 1):
+                    if line and not line.startswith(("\t", "#")):
+                        match = re.fullmatch(r"([\w-]+):\s*([\w -]*)", line)
+                        owner = match[1] if match else None
+                        if owner:
+                            targets[owner] = match[2].split()
+                            if owner in ("all", "fmt", "test", "lint"):
+                                deps = [x for x in targets[owner] if x in ("fmt", "test", "lint", "install_deps")]
+                                cite("Make target · make " + owner + (" · depends on " + ", ".join(deps) if deps else ""), rel, n, cwd)
+                    if owner and re.match(r"^\t[@+-]?go get\b", line):
+                        parent = "make test dependency" if owner in targets.get("test", []) else "Make recipe"
+                        cite(parent + " · go get may access the network and change dependencies", rel, n, cwd)
+            else:
+                try:
+                    data = tomllib.loads("\n".join(lines))
+                    if file == "hatch.toml":
+                        scripts = data.get("envs", {}).get("default", {}).get("scripts", {})
+                        for name, label in (("unit-tests", "Local unit candidate"), ("integration-tests", "Integration · verify database and credentials first")):
+                            body = scripts.get(name)
+                            if isinstance(body, str):
+                                target = "unit" if name == "unit-tests" else "functional"
+                                if body != "python -m pytest {args:tests/" + target + "}":
+                                    label = "Inspect Hatch task and prerequisites manually"
+                                line = next((i for i, t in enumerate(lines, 1) if re.match(rf"^\s*{name}\s*=", t)), 1)
+                                cite(label + " · hatch run " + name, rel, line, cwd)
+                                for doc in result["rules"]:
+                                    for n, text in enumerate(repo.lines(doc), 1):
+                                        if text.strip() == "hatch run " + name:
+                                            cite("Rule to verify · hatch run " + name, doc, n, cwd)
+                                            break
+                    else:
+                        tools = data.get("tools", {})
+                        if "pnpm" in tools:
+                            node = str(tools.get("node", ""))
+                            cite("mise · pnpm" + (" · Node " + node if re.fullmatch(r"[0-9]{1,2}", node) else ""), rel,
+                                 next((i for i, t in enumerate(lines, 1) if re.match(r"^pnpm\s*=", t)), 1), cwd)
+                        for name, label in (("types", "Types · may emit files"), ("lint", "Lint"),
+                                            ("test/unit", "Unit"), ("test/browser", "Browser · verify browser dependencies"),
+                                            ("test/tz", "Time zones · verify environment")):
+                            task = data.get("tasks", {}).get(name)
+                            if isinstance(task, dict) and "run" in task:
+                                if not isinstance(task["run"], str) or not re.fullmatch(r"pnpm [\w ./:-]+", task["run"]):
+                                    label = "Inspect mise task and prerequisites manually"
+                                line = next((i for i, t in enumerate(lines, 1) if re.match(rf"""^\s*\[tasks\.["']?{name}["']?\]""", t)), 1)
+                                cite(label + " · mise run " + name, rel, line, cwd)
+                except (ValueError, AttributeError, TypeError):
+                    pass
+            if len(hints) == count:
+                cite("Inspect configuration manually", rel, 1, cwd)
+
+    for rel in repo.tracked:
+        if len(hints) >= 32:
+            break
+        if not re.fullmatch(r"\.github/workflows/[\w.-]+\.ya?ml", rel):
+            continue
+        lines = repo.lines(rel)
+        event = ci_trigger(lines)
+        if ci_path_scope(event, repo.scope) is False:
+            continue
+        trigger = "verify events, filters and conditions"
+        if event in ("[push, pull_request]", "[pull_request, push]", "push: pull_request: workflow_dispatch:"):
+            trigger = "push and PR · verify filters and conditions"
+        elif event == "workflow_dispatch":
+            trigger = "manual dispatch · verify conditions"
+        jobs = next((i for i, line in enumerate(lines, 1) if re.match(r"^jobs:", line)), None)
+        if not jobs:
+            continue
+        # A citation is not a claim that the job covers the selected package.
+        if any(c["source"].startswith(rel + ":") and c["kind"] == "CI" for c in result["checks"]):
+            continue
+        found = False
+        for n, line in enumerate(lines[jobs:], jobs + 1):
+            if len(hints) >= 32:
+                break
+            if re.match(r"^  [\w-]+:\s*$", line):
+                cite("CI job · inspect commands and scope", rel, n, trigger=trigger)
+                found = True
+        if not found:
+            cite("CI jobs · inspect commands and scope", rel, jobs, trigger=trigger)

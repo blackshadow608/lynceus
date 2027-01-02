@@ -118,7 +118,7 @@ test('an old monitor result cannot conceal a moved tag or rolled back main, even
     assert.equal(scan().current, 'Build and review');
     assert.equal(row().workState, 'Release unverified');
     assert.match(row().nextStep.text, /Check the direct release/);
-    assert.match(await next(), /Do now: .*"step":"open_pr"/);
+    assert.match(await next(), /Do now: Reviewed code state is unknown\. Stop\./);
     git('tag', '-d', 'v1.2.3');
     assert.equal(scan().current, 'Build and review');
     git('tag', 'v1.2.3', commit);
@@ -192,7 +192,7 @@ test('default remote rules and any recorded PR still require approval and merge'
   page();
   await settleProfiles();
   assert.equal(offered(page(), 'open_pr'), true);
-  assert.match(await next(), /Do now: .*"step":"open_pr"/);
+  assert.match(await next(), /Do now: Reviewed code state is unknown\. Stop\./);
   home(`${direct}\n**PR:** pending`);
   assert.equal(scan().current, 'Build and review');
   const url = 'https://github.com/example/app/pull/42';

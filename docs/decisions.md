@@ -235,3 +235,7 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2027-01-02 Keep trigger-specific evidence behind the stage summary and link approved tickets and code rounds across sessions — why: a matching command does not prove coverage, freshness or permission to merge.
 - 2027-01-02 Use the existing PR readiness facts for the MCP recommendation — why: when only a manual PR remains, another local review cannot supply approval. Keep the review action available.
 - 2027-01-02 Show narrowly recognized package scripts, wrapped inline commands and literal CI directory changes in setup preview only — why: package evidence helps locate the checks but cannot establish a safe queue command, a passing run or a required gate.
+
+- 2027-01-02 Keep a round-specific code digest and a separate local receipt for confirmed saves and review launches — why: the same status and filenames can hide different bytes. Older notes remain unverified. Keep PR head verification separate from the local review.
+- 2027-01-02 Count a manual PR link once and keep external approval separate — why: the owner can supply a link but cannot replace approval by repeating a review.
+- 2027-01-02 Cite workspace, suite and Make dependencies in preview only — why: names like test can hide network access, database dependencies and writes.

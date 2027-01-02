@@ -83,3 +83,5 @@ New feature previews a separate identifier beneath the display name. Board and s
 ## Setup guide
 
 Keep scope and read-only preview in the existing drawer, before the launch controls. Show the stage summary first with a native disclosure for check details, sources and limitations. Render text only. A directory edit clears stale evidence and the package prompt. Preserve the explicit provider choice and return focus to the opener on Escape.
+
+Review shows code state separately from comments. The owner link in Needs you opens Review. Approval pending and Check PR head describe the linked PR separately. The review form keeps its original observation while editing.

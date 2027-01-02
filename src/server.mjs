@@ -10,7 +10,7 @@ import { codexLives } from './codex-runtime.mjs';
 import { claudeIdle, agentByPrefix } from './live.mjs';
 import { listPlugins, runningNow } from './plugins.mjs';
 import { ingest, ingestForWrite, archive, allRuns, allSessions } from './store.mjs';
-import { board, feature, agents, steps, session, sessions, openPath, startSession, taskGroups, writeMovedStages, skillsFor, tasksPage, taskStart } from './model.mjs';
+import { withReview, board, feature, agents, steps, session, sessions, openPath, startSession, taskGroups, writeMovedStages, skillsFor, tasksPage, taskStart } from './model.mjs';
 import { readDoc } from './vault.mjs';
 import { Conflict } from './write.mjs';
 import { actOnNote } from './actnote.mjs';
@@ -203,7 +203,10 @@ async function handle(req, res, url, json) {
     if (!own) return json(403, { error: 'forbidden' });
     if (!fn) return json(404, { error: 'not found' });
     try {
-      return json(200, await fn(await readJson(req)));
+      const body = await readJson(req);
+      const run = () => fn(body);
+      return json(200, await (url.pathname === '/api/act' && body?.action === 'round'
+        ? withReview(body.folder, run) : run()));
     } catch (e) {
       return json(e instanceof Conflict ? 409 : 400, { error: e.message });
     }
@@ -226,7 +229,9 @@ async function handle(req, res, url, json) {
     if (route) {
       // After a file change the logs are read again at once; otherwise at most every 5 s.
       await ingest({ maxAgeMs: takeStale() ? 0 : 5000 });
-      const body = await route(url.searchParams);
+      const run = () => route(url.searchParams);
+      const body = await (['/api/feature', '/api/brief', '/api/board'].includes(url.pathname)
+        ? withReview(url.pathname === '/api/board' ? null : url.searchParams.get('key'), run) : run());
       res.writeHead(body ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body || { error: 'not found' }));
       return;
@@ -250,7 +255,7 @@ console.log(`indexed ${parsed} changed session logs in ${Date.now() - t0} ms`);
 // once, including pins that the cold scan could not safely advance.
 let stageRetry;
 function refreshStages() {
-  ingestForWrite().then(writeMovedStages).catch(e => console.error(`automatic stages: ${e.message}`));
+  ingestForWrite().then(() => withReview(null, writeMovedStages, true)).catch(e => console.error(`automatic stages: ${e.message}`));
 }
 function evidenceChanged() {
   notify();
@@ -262,7 +267,7 @@ onProfile(evidenceChanged);
 // Editors can replace the file by rename, or create it after startup.
 fs.watchFile(localSettingsFile(), { interval: 500, persistent: false }, evidenceChanged);
 onNotesChanged(refreshStages);
-writeMovedStages();
+await withReview(null, writeMovedStages, true);
 
 // Local only: the transcripts hold private work.
 // The background work starts only once the port is ours: a second start whose port is taken dies (EADDRINUSE) and must not

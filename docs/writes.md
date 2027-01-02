@@ -47,3 +47,5 @@ New feature compares the resolved repository path under the projects directory w
 A feature with only a home note uses the same sibling directory as a ticketed feature. Saving its first round creates the directory and reviews subdirectory after validating the scanned owner, path components and expected number. Links and non-directories in the path are refused. The home file stays intact. A manual confirmation stores **Review:** No findings above the Comments heading. Blank comments alone are refused.
 
 A stale round number is a conflict even if a different reviewer just opened a finding. Read the latest round before retrying. Creation still uses exclusive file writes. An existing file or link never receives the new content.
+
+The Review form holds the initial checkout state until save. The round action rechecks it and rejects a mismatch. A successful observed round carries a **Code state** header with the HEAD and an opaque digest. Recording an outcome without state cannot establish freshness. No historical note is upgraded on read. See [review state](stages.md#code-review-state).

@@ -103,7 +103,10 @@ async function checkReads(f, list) {
     const action = f.steps.find(s => s.step === step);
     assert.equal(action.offered, current.done === fact);
     if (action.offered) {
-      assert.ok(lines(next, 'Do now: ').some(line => line.includes(`"step":"${step}"`)), next);
+      if (f.reviewBlock) {
+        assert.match(next, /^Do now: Reviewed code state is unknown\. Stop\./m);
+        assert.doesNotMatch(next, /^Do now: .*do \{/m);
+      } else assert.ok(lines(next, 'Do now: ').some(line => line.includes(`"step":"${step}"`)), next);
     } else {
       const label = f.stages.find(s => s.done === fact).label;
       assert.equal(action.why, `the stage is ${stage}, not ${label}`);
@@ -155,7 +158,7 @@ test('one Board and MCP list keep two workflows separate, including the same man
   const baseline = page(a);
   assert.equal(baseline.stages.length, 7);
   const guidance = lines(await mcp('next', a), 'Do now: ');
-  assert.match(guidance[0], /"step":"deliver"/);
+  assert.match(guidance[0], /Reviewed code state is unknown\. Stop\./);
 
   configure({ custom });
   const rows = board().features;

@@ -1,5 +1,5 @@
 import { act } from './write.mjs';
-import { taskFacts } from './model.mjs';
+import { taskFacts, withReview } from './model.mjs';
 import { plansOf } from './queue.mjs';
 import { busyWhy } from './busy.mjs';
 import { ingestForWrite } from './store.mjs';
@@ -10,7 +10,7 @@ export function actOnNote(body) {
   // Only Close and setting a workflow header need fresh session evidence.
   // The page and MCP Close await this before entering the atomic note edit.
   if (body?.action === 'close' || (body?.action === 'key' && ['Stage', 'Closed'].includes(body.key) && String(body.value ?? '').trim())) {
-    return ingestForWrite().then(() => act(body));
+    return ingestForWrite().then(() => withReview(body.file || body.key, () => act(body)));
   }
   if (body?.action === 'text' || body?.action === 'moveTask') {
     const facts = taskFacts(body.file, body.line);

@@ -18,6 +18,10 @@ export function activeWork(f, source = f.workflowSource) {
 
 // Explain progress inside the stage that needs a clean review.
 export function workState(f, agents) {
+  if (f.reviewBlock && f.reviewState === 'stale') return 'Review outdated';
+  if (f.manualPr) return 'PR link needed';
+  if (f.prBlock) return 'Check PR head';
+  if (f.externalPr) return 'PR approval pending';
   if (!f.stages.some((s) => s.state === 'current' && stageFact(s) === 'reviewed')) return f.current;
   if (agents.working) return 'Agent working';
   if (agents.waiting) return 'Needs input';
@@ -33,6 +37,7 @@ export function workState(f, agents) {
     if (f.rounds.some(r => r.kind === 'code' && r.comments.some(c => c.state !== 'done'))) return 'Changes requested';
     if (round.status === 'open') return 'Ready for review';
     if (f.unverified) return 'Release unverified';
+    if (f.reviewBlock) return 'Review unverified';
     return f.kv.some((k) => /^pr$/i.test(k.key) && k.value) ? 'PR review' : 'Review complete';
   }
   if (has('blocked') && !has('ready') && !has('todo')) return 'Blocked';

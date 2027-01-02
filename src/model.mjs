@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { inspectReviews, reviewToken, issueReview } from './review-state.mjs';
 import { activeWork, workState } from './work-state.mjs';
 import { canMove } from './workflow-config.mjs';
 import { attachEstimates } from './estimate-steps.mjs';
@@ -106,6 +107,10 @@ function itemDone(f, item) {
   return same.length > 0 && same.every((x) => closed(x) || (label != null && x.research?.phase && x.research.phase !== 'research'));
 }
 
+export function withReview(key, fn, autoOnly = false) {
+  return inspectReviews(() => scanVault().features, key, fn, autoOnly);
+}
+
 function load() {
   const vault = scanVault({ withSessions: true });
   const { sessions, ctx, forFeature } = vault.links;
@@ -142,6 +147,11 @@ function load() {
     const strong = f.sessions.filter((s) => s.reasons.some((x) => STRONG.includes(x)));
     f.lastActivity = maxTs([...f.docs.map((d) => d.mtime), ...strong.map((s) => s.endTs)]);
     f.progress = progressOf(f);
+    if (f.reviewState === 'current' && f.stages.some(s => s.state === 'current' && s.done === 'reviewed')) {
+      const p = prOf(f);
+      if (p.needsLink && !p.step && !p.reading) f.manualPr = 'Open or link the PR and add **PR:** <url> to the home note.';
+      if (p.urls.length) f.externalPr = true;
+    }
     f.needsMe = needsMeItems(f).length;
     f.seen = seen[f.key] || null;
     f.unseen = !!f.lastActivity && (!f.seen || f.lastActivity > f.seen);
@@ -179,6 +189,7 @@ const kvOf = (f, re) => f.kv.find((k) => re.test(k.key))?.value || '';
 // `other`: a task line of another note of the feature (`f.noteTasks`); the feature page opens its note.
 const needItem = (x, text, rel, ref) => ({ text, rel, ref, answers: x.needs.why === 'answers', why: x.needs.text });
 const needsMeItems = (f) => [
+  ...(f.manualPr ? [{ text: f.manualPr, rel: f.home, manualPr: true }] : []),
   ...f.tickets.filter((t) => t.needs).map((t) => needItem(t, `${t.num} ${t.title}`, t.rel)),
   ...f.tasks.filter((t) => t.needs).map((t) => needItem(t, t.label, t.file)),
   ...(f.noteTasks || []).filter((t) => t.needs).map((t) => ({ ...needItem(t, t.label, t.file), other: true })),
@@ -187,6 +198,10 @@ const needsMeItems = (f) => [
 
 // The next step: what the note says, or else the first item that is not done.
 function nextOf(f, said) {
+  if (f.reviewBlock && (f.stamped || !f.unverified)) return { state: null, text: f.reviewBlock + ' Review the current worktree again.' };
+  if (f.prBlock) return { state: null, text: f.prBlock };
+  if (f.manualPr) return { state: null, text: f.manualPr };
+  if (f.externalPr) return { state: null, text: 'Check external PR approval.' };
   if (f.release && f.monitoring && !f.finished) return { state: null, text: f.monitoring.reason };
   if (said) return { state: null, text: said };
   if (f.release) return { state: null, text: f.finished ? 'Finish cleanup and close the feature' : `Monitor ${f.release.tag}` };
@@ -377,7 +392,8 @@ const brief = (f) => {
   return {
     cleanupEligible: !f.closeBlock && cleanupEligible(f),
     cleanupTree: tree ? { branch: tree.branch, dir: tree.dir } : null,
-    workState: workState(f, agents),
+    workState: workState(f, agents), reviewState: f.reviewState, reviewBlock: f.reviewBlock, manualPr: f.manualPr,
+    externalPr: f.externalPr, prBlock: f.prBlock,
     key: f.key, kind: f.kind, repo: f.repo, title: f.title, stage: f.current, stages: stagesWithMoves(f), stageSource: f.source, stageAhead: f.ahead,
     workflowSource: f.workflowSource, workflowErrors: f.workflowErrors, stalePin: f.stalePin,
     blockedPin: f.blockedPin, closeBlock: f.closeBlock,
@@ -642,6 +658,8 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     // A stage form can outlive a workflow edit or withdrawn evidence. Check again
     // after any profile and duplicate-session waits, before dispatch.
     const step = kind || (item === CLEANUP_ITEM ? 'cleanup' : item);
+    if (!callbacks.fromQueue && (step === 'pr' || item === OPEN_PR_ITEM || step === 'deliver' || item === DELIVER_ITEM)
+        && (current?.prBlock || (current?.reviewBlock && current.stamped))) throw new Conflict(current.prBlock || current.reviewBlock + ' Review again.');
     if (!callbacks.fromQueue && ['deliver', 'monitor', 'cleanup'].includes(step)) {
       if (!key || !feature(key, { visit: false })?.[step]?.open) {
         throw new Conflict('This step is no longer available. Reload the feature and check its stage.');
@@ -671,7 +689,22 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
         if (attempt === 2) throw new Error('Codex folder trust keeps changing. Check config.toml and try again.');
       }
     } else if (executable) await checkTrust();
-    // Keep the synchronous guards last.
+    // Refresh after trust checks and again on resumed provider dispatch.
+    const review = reviewOfItem(item);
+    if (key && !callbacks.fromQueue && (review || ['pr', 'deliver'].includes(kind) || [OPEN_PR_ITEM, DELIVER_ITEM].includes(item))) {
+      return withReview(key, () => {
+        validateLaunch();
+        const f = featureOf(scanVault());
+        if (!f) throw new Conflict('Feature unavailable.');
+        if ((kind === 'pr' || item === OPEN_PR_ITEM) && !feature(key, { visit: false })?.review.pr.open) throw new Conflict('Open PR is no longer available.');
+        if (!dryRun && review && prompt.includes('**Code state:** ')) {
+          const token = reviewToken(f, review.n);
+          if (!token || !prompt.includes('**Code state:** ' + token) || f.rounds.some(r => r.n >= review.n) ||
+              dir !== (f.worktrees[0]?.dir || mainOf(f.repo))) throw new Conflict('Review changed. Reload the feature.');
+          issueReview(f, review.n, token);
+        }
+      });
+    }
     validateLaunch();
   };
   if (String(prompt || '').includes(READING_REF)) { await profileNow(dir); prompt = String(prompt).split(READING_REF).join(profileRef(dir)); }
@@ -848,6 +881,7 @@ function reviewOf(f) {
   const nextRound = Math.max(0, ...f.rounds.map((r) => r.n)) + 1;
   const lean = (c) => ({ id: `${c.file}#${c.label}`, line: c.line, text: c.text, label: c.label, state: c.state, result: c.result, blockedWhy: c.blockedWhy, doneDate: c.doneDate, research: c.research });
   return {
+    stateToken: reviewToken(f, nextRound),
     canWrite: !!folder, folder, canConfirm: reviewFacts(f).built && !open && !blocked && !kvOf(f, /^closed/i), base: baseOf(f), bases: treeBases(f), rules: Object.fromEntries((f.worktrees || []).filter((w) => w.dir).map((w) => [w.dir, rulesVars(f, w.dir)])), rulesMain: rulesVars(f, placeOf(f).dir), nextRound, item: reviewItem(nextRound, f.repo), items: Object.fromEntries((f.worktrees || []).filter((w) => w.dir).map((w) => [w.dir, reviewItem(nextRound, w.repo)])), open, blocked, answers, pr: prOf(f),
     ready: open ? fixItems(f.key).items.filter((i) => i.ready && !i.done).length : 0,
     rounds: f.rounds.map((r) => ({ n: r.n, repo: r.repo, kind: r.kind, id: `fixall:${f.key}#round-${r.n}`, rel: r.rel, date: r.date, mtime: r.mtime, done: r.done, total: r.total, status: r.status, comments: [...r.comments, ...r.dropped].map(lean) })),
@@ -864,6 +898,8 @@ function prOf(f) {
   if (f.release) return { step: null, remote: false, urls: [], open: false, why: `direct release ${f.release.tag} verified`,
     item: OPEN_PR_ITEM, prompt: null, reading: false };
   const s = prStepOf(f);
+  if (f.reviewBlock && f.stamped) return { step: null, remote: s.remote, urls: s.urls, open: false,
+    why: f.reviewBlock, item: OPEN_PR_ITEM, prompt: null, reading: false };
   const place = placeOf(f);
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const step = String(prof.config?.review?.pr || '').trim() || null;
@@ -900,7 +936,7 @@ function deliverOf(f) {
   const doc = String(cfg.doc || '').trim() || null;
   const byProfile = cfg.merge === 'agent';
   const closed = !!kvOf(f, /^closed/i);
-  const why = !here || closed ? null : f.workflowBlock || f.deliveryBlock || place.why;
+  const why = !here || closed ? null : f.workflowBlock || f.deliveryBlock || f.prBlock || (f.stamped && f.reviewBlock) || place.why;
   const open = here && !closed && !why && !!place.dir;
   const tpl = workflow().prompts || {};
   const rules = {

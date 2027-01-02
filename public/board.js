@@ -60,7 +60,7 @@ export function boardView(b, ui, helpers) {
   const { esc, enc, plain, plural, count, head, more } = helpers;
   const total = b.needs.reduce((a, f) => a + f.items.length, 0);
   // One row per feature: its name, how many items wait, and the first one.
-  const needs = b.needs.map((f) => `<a class="row" href="#/f/${enc(f.key)}?tab=work"><span class="need-name one"><b>${esc(f.title)}</b></span>${count(f.items.length)}
+  const needs = b.needs.map((f) => `<a class="row" href="#/f/${enc(f.key)}?tab=${f.items[0].manualPr ? 'review' : 'work'}"><span class="need-name one"><b>${esc(f.title)}</b></span>${count(f.items.length)}
     <span class="txt one">${esc(plain(f.items[0].text))}${f.items.length > 1 ? ` <span class="meta">+ ${f.items.length - 1} more</span>` : ''}</span></a>`).join('');
   const chips = [['all', 'All', b.features.length], ['me', 'Needs you', b.features.filter((f) => f.needsMe).length], ['failed', 'Failed checks', b.features.filter((f) => !f.closed && f.failedChecks).length], ['active', 'Active features', b.features.filter((f) => f.active).length],
     ['new', 'Changed', b.features.filter((f) => f.unseen).length], ['stalled', 'Stalled', b.features.filter((f) => f.stalled).length]];

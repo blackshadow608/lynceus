@@ -530,3 +530,38 @@ jobs:
     assert "PRIVATE" not in json.dumps(checks)
     git(root, "rm", "--cached", "-q", "tests/test_a.py")
     assert not any(c["command"] for c in setup_preview(root)["checks"])
+
+
+def test_mixed_suites_and_workspace_sources_do_not_publish_recipes(tmp_path):
+    root = make_repo(tmp_path / "pkg", {
+        "ad/tests/unit/test_local.py": "", "ad/tests/functional/test_db.py": "",
+        "ad/hatch.toml": '[envs.default.scripts]\nunit-tests="python -m pytest {args:tests/unit}"\n'
+                         'integration-tests="python -m pytest {args:tests/functional}"',
+        "AGENTS.md": "hatch run unit-tests\nhatch run integration-tests\n",
+        "pnpm-workspace.yaml": "packages:\n  - libs/*\n",
+        "mise.toml": '[tools]\npnpm="latest"\n[tasks.types]\nrun="PRIVATE"\n',
+        "libs/ui/mise.toml": '[tasks."test/unit"]\nrun="PRIVATE"\n[tasks."test/browser"]\nrun="PRIVATE"\n'
+                             '[tasks."test/tz"]\nrun="PRIVATE"\n',
+        "libs/ui/package.json": '{"scripts":{"test":"vitest run"}}',
+        "Makefile": "all: fmt test\nfmt:\n\t@echo PRIVATE\ntest: install_deps\ninstall_deps:\n\tgo get PRIVATE\n",
+        "CONTRIBUTING.md": "Developer Certificate of Origin\n",
+        ".github/workflows/test.yml": "on: [push, pull_request]\njobs:\n  secret:\n    if: PRIVATE\n"
+                                      "    steps:\n      - run: touch PRIVATE\n",
+    })
+    base = setup_preview(root)
+    assert "ad/hatch.toml" in base["manifests"]
+    ad = setup_preview(root / "ad")
+    assert all(c["command"] != "pytest tests" for c in ad["checks"])
+    assert any(h["source"] == "AGENTS.md:1" and h["cwd"] == "ad" for h in ad["hints"])
+    assert any("Integration" in h["label"] and h["source"] == "ad/hatch.toml:3" for h in ad["hints"])
+    ui = setup_preview(root / "libs/ui")
+    assert "pnpm test" in [c["command"] for c in ui["checks"]]
+    assert any(h["cwd"] == "." and "types" in h["label"] for h in ui["hints"])
+    for part in ["unit", "browser", "tz"]:
+        assert any(h["cwd"] == "libs/ui" and "test/" + part in h["label"] for h in ui["hints"])
+    for label in ["DCO", "make all", "make fmt", "go get", "CI job"]:
+        assert any(label in h["label"] for h in base["hints"])
+    assert "PRIVATE" not in json.dumps([ui, ad, base])
+    assert not (root / "PRIVATE").exists()
+    (root / "libs/ui/package.json").write_text('{"packageManager":"yarn@3","scripts":{"test":"vitest run"}}')
+    assert "yarn test" in [c["command"] for c in setup_preview(root / "libs/ui")["checks"]]

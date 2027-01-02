@@ -127,7 +127,7 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
       prompt: reviewOk ? fillPrompt(tpl, {
         vault: f.vaultPath, title: f.title, path: abs(f.home), round: r.nextRound, roundPath: abs(`${r.folder}/reviews/round-${r.nextRound}.md`),
         reviewsDir: abs(`${r.folder}/reviews`), base: (r.bases?.[dir] || { base: r.base }).base, folder: abs(r.folder), ...(r.rules?.[dir] || r.rulesMain),
-      }) : null,
+      }) + (r.stateToken ? '\n\nFor the assigned round only, copy this header above Comments after checking the actual HEAD, staged and unstaged changes and new files. If the code changes, stop and request a new review.\n**Code state:** ' + r.stateToken : '') : null,
       rules: r.rules, items: r.items, bases: Object.fromEntries(Object.entries(r.bases || {}).map(([dir, b]) => [dir, b.base])),
     }),
   }));

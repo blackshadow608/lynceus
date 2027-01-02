@@ -24,4 +24,4 @@ fs.appendFileSync(`${file}.calls`, `${url}\n`);
 const row = cmd === 'pr' && sub === 'view' ? state()[url] : null;
 if (row?.error) { console.error(row.error); process.exit(1); }
 if (!row) { console.error('no pull requests found'); process.exit(1); }
-console.log(JSON.stringify({ state: row.state, reviewDecision: row.reviewDecision ?? '' }));
+console.log(JSON.stringify({ state: row.state, headRefOid: args.at(-1)?.includes('headRefOid') ? row.headRefOid : undefined, reviewDecision: row.reviewDecision ?? '' }));

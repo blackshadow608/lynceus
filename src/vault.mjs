@@ -5,6 +5,7 @@ import { stableMonitor } from './stable-monitor.mjs';
 import path from 'node:path';
 import { config, today as todayNow } from './config.mjs';
 import { FACTS, factProse, workflowError, workflowFor } from './workflow-config.mjs';
+import { reviewStatus, committedReviewHead } from './review-state.mjs';
 import { activeWork } from './work-state.mjs';
 import { worktreesOf } from './links.mjs';
 import { featureBranch, profileOf, treeSettings } from './profile.mjs';
@@ -330,6 +331,9 @@ function stagesOf(f, sessionsFor) {
     (policies.length && (closedNote || pinned?.done === 'monitored' || pinnedFinal)));
   const release = checkDirect && evidence.length === 1 && singleRepo(f)
     ? verifiedRelease(mainOf(f.repo), evidence[0], f.worktrees.map((w) => w.branch).filter(Boolean)) : null;
+  const reviewState = isFeature && !closedNote && !release && defs.some(s => s.done === 'reviewed')
+    ? reviewStatus(f) : null;
+  const stamped = f.rounds.find(r => r.kind === 'code')?.codeState != null;
   const monitoring = stableMonitor(config.dataDir, f.key, policies, release, closedNote);
   let delivery = null;
   // An old monitor result must not hide a withdrawn release when the worktree is gone.
@@ -344,6 +348,19 @@ function stagesOf(f, sessionsFor) {
       deliveryBlock = 'Resolve the open review comments before delivery.';
     }
   }
+  // A local review never approves a different open PR head. Historical
+  // merges and direct releases have independent delivery evidence.
+  const approvalGap = () => {
+    if (reviewState !== 'current') return null;
+    for (const p of dl().prs) {
+      const facts = dl().facts(p);
+      if (!prApproved(facts) || prMerged(facts)) continue;
+      if (facts.error || !facts.headRefOid) return 'PR head unverified. Check the linked PR and its approval before delivery.';
+      if (!committedReviewHead(f)) return 'Local edits are outside the approved PR. Check the linked PR before delivery.';
+      if (facts.headRefOid !== committedReviewHead(f)) return 'PR head differs from the reviewed HEAD. Check the linked PR and approval for this revision.';
+    }
+    return null;
+  };
   const test = (rule) => {
     // A closed feature asks no PR and no git: what it needed is held, so its stage can reach Done.
     if (closedNote && isFeature && (rule === 'reviewed' || rule === 'delivered')) return true;
@@ -368,8 +385,12 @@ function stagesOf(f, sessionsFor) {
     if (rule === 'reviewed') {
       if (!built || !clean) return false;
       if (!isFeature || release) return true;
+      // Preserve historical deliveries, including merged PRs. A newer snapshot
+      // cannot take an unfinished feature past a stale review.
       const d = dl();
-      return !d.remote || (d.prs.length > 0 && d.prs.every((p) => prApproved(d.facts(p))));
+      if (stamped && reviewState !== 'current' && !(monitoredOk && !guarded && !direct) &&
+          (!(d.trees.length || d.prs.length) || !test('delivered'))) return false;
+      return !d.remote || (d.prs.length > 0 && d.prs.every((p) => prApproved(d.facts(p))) && !approvalGap());
     }
     // Deliver: a local repo, the feature branch is in the branch of the main checkout; a repo with a remote, every PR is merged.
     if (rule === 'delivered') {
@@ -452,7 +473,11 @@ function stagesOf(f, sessionsFor) {
   });
   const now = stages.find((s) => s.state === 'current');
   const unverified = checkDirect && !release && (now?.done === 'reviewed' || now?.done === 'delivered');
-  return { stages, ahead, moved, release, monitoring, unverified, workflowSource, workflowErrors, stalePin,
+  const pending = ['reviewed', 'delivered'].includes(now?.done);
+  const prBlock = pending && built && clean ? approvalGap() : null;
+  const reviewBlock = pending && built && clean && reviewState && reviewState !== 'current'
+    ? (reviewState === 'stale' ? 'Code changed since review.' : 'Reviewed code state is unknown.') : null;
+  return { stages, ahead, moved, release, monitoring, unverified, reviewState, reviewBlock, prBlock, stamped, workflowSource, workflowErrors, stalePin,
     workflowBlock, deliveryBlock, closeBlock, blockedPin, source: explicit >= 0 && !blockedPin ? 'note' : 'files',
     current: now?.label || defs.at(-1).label, finished: !closeBlock && (!now || now.final) };
 }
@@ -503,7 +528,11 @@ function roundsOf(f) {
       const legacy = md.match(/^# Review round (\d+)\b/i)?.[1] === String(n) && /^## Comments\s*$/m.test(md)
         && /^## Comments\s*(?:Nothing found\.?|No findings\.?)?\s*$/i.test(md.slice(md.indexOf('## Comments')));
       const clean = !all.length && (explicit || legacy);
-      return { n, rel: d.rel, date, repo, kind, prs, mtime: d.mtime, comments, dropped, done, total: comments.length,
+      const stamps = [...md.matchAll(/^\*\*Code state:\*\*[ \t]*(.*)$/gim)];
+      const unique = stamps.length === 1 && !/^## /m.test(md.slice(0, stamps[0].index)) &&
+        (md.match(/^\*\*Repo:\*\*/gim) || []).length === Number(!!repo);
+      const codeState = unique ? stamps[0][1] : stamps.length ? 'unknown' : null;
+      return { n, rel: d.rel, date, repo, kind, codeState, prs, mtime: d.mtime, comments, dropped, done, total: comments.length,
         status: clean ? 'clean' : all.length && done === comments.length ? 'fixed' : comments.some((c) => c.state !== 'todo') ? 'fixing' : 'open' };
     }).sort((a, b) => b.n - a.n);
 }
@@ -528,6 +557,9 @@ function build(base) {
   f.questions = questionsOf(md, f.home);
   f.tasks = f.home ? tasksOf(md, f.home) : [];
   f.worktrees = worktreesOf(md);
+  const sections = md.split(/^##+\s+Worktrees[ \t]*$/im).slice(1);
+  f.unclearTree = sections.length > 1 || sections.some(s =>
+    s.split(/^##+ /m, 1)[0].split('\n').filter(line => line.trim()).length !== f.worktrees.length);
   f.docs = f.docRels.map((rel) => ({ rel, mtime: mtimeOf(rel) }));
   delete f.docRels;
   // A project's document list includes its features. Only its own issues are project tickets.

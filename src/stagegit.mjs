@@ -126,12 +126,13 @@ function ask(url) {
   running.add(url);
   asked.set(url, Date.now());
   const job = new Promise((resolve) => {
-    execFile(ghBin(), ['pr', 'view', url, '--json', 'state,reviewDecision'], { timeout: 20_000, maxBuffer: 1e6 }, (err, out, errOut) => {
+    execFile(ghBin(), ['pr', 'view', url, '--json', 'state,reviewDecision,headRefOid'], { timeout: 20_000, maxBuffer: 1e6 }, (err, out, errOut) => {
       let next;
       try {
         if (err) throw new Error(String(errOut || err.message).trim().split('\n').pop().slice(0, 200));
         const j = JSON.parse(out);
-        next = { state: String(j.state || '').toUpperCase(), reviewDecision: String(j.reviewDecision || '').toUpperCase(), at: Date.now() };
+        const headRefOid = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(j.headRefOid) ? j.headRefOid : null;
+        next = { ...(headRefOid && { headRefOid }), state: String(j.state || '').toUpperCase(), reviewDecision: String(j.reviewDecision || '').toUpperCase(), at: Date.now() };
       } catch (e) {
         // A failed ask keeps the last good answer and tries again after the cache time.
         const was = prs.get(url);
@@ -140,7 +141,7 @@ function ask(url) {
       const was = prs.get(url);
       prs.set(url, next);
       save();
-      if (!was || was.state !== next.state || was.reviewDecision !== next.reviewDecision || !!was.error !== !!next.error) {
+      if (!was || was.state !== next.state || was.reviewDecision !== next.reviewDecision || was.headRefOid !== next.headRefOid || !!was.error !== !!next.error) {
         for (const fn of followers) { try { fn(); } catch (e) { console.error(e.message); } }
       }
       resolve();

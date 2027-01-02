@@ -20,7 +20,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_scope import ci_path_scope, ci_runs, ci_trigger, package_evidence, preview_run, related, tracked_dir  # noqa: E402
+from check_scope import ci_path_scope, ci_runs, ci_trigger, package_evidence, preview_run, related, tracked_dir, setup_sources, workspace_manager  # noqa: E402
 from delivery_config import CONFIG_RELPATH, DEFAULT_MONITOR_SUCCESS, _squash  # noqa: E402
 
 SECTIONS = ("git", "worktree", "checks", "review", "deliver", "monitor", "done")
@@ -456,6 +456,7 @@ def setup_preview(start):
     result = {"scope": repo.scope, "head": repo.git("rev-parse", "--verify", "--quiet", "HEAD"),
               "remote": bool(repo.git("remote")), "manifests": [], "rules": [], "checks": []}
     detect_checks(repo, out, result)
+    setup_sources(repo, result)
     for check in result["checks"]:
         command = check["command"]
         target = re.fullmatch(r"uv run --group dev (?:ruff check ([\w.-]+(?:/[\w.-]+)*)"
@@ -494,7 +495,8 @@ def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
             prefix + f for f in ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")
             if prefix + f in repo.tracked]
         if preview is not None:
-            for name in ("pyproject.toml", "go.mod", "package.json", "pnpm-lock.yaml", "package-lock.json",
+            manager = workspace_manager(repo, prefix, manager)
+            for name in ("hatch.toml", "mise.toml", "pnpm-workspace.yaml", "pyproject.toml", "go.mod", "package.json", "pnpm-lock.yaml", "package-lock.json",
                          "yarn.lock", "uv.lock", "Cargo.toml", "Makefile"):
                 if prefix + name in repo.tracked:
                     preview["manifests"].append(prefix + name)
@@ -508,7 +510,7 @@ def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
         if preview is not None:
             names += ("test-types", "format:check")
         for name in names:
-            if where.get(name):
+            if manager and where.get(name):
                 cmd = f"{manager} test" if name == "test" else f"{manager} run {name}"
                 kind = check_kind(cmd, scripts, preview)
                 if kind:

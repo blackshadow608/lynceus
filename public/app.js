@@ -367,6 +367,7 @@ function reviewTab(f) {
   const queue = `#/queue?scope=${enc('fix:' + f.key)}`;
   const form = current.addingRound ? `<div class="card pad form${r.rounds.length ? '' : ' blue'}"><div class="label">Round ${r.nextRound}: record your review</div>
       <p style="margin:0">After reviewing, save your comments or confirm that you found no issues. To have an agent do the review, press Cancel and use "Start an agent review".</p>
+      <p class="meta">${r.stateToken ? 'Review this checkout at ' + esc(r.stateToken.split('.')[0]) + ' including staged, unstaged and new files. Reload if it changes.' : 'Snapshot unavailable. Check checkout, size or unsupported files. Verify this revision manually outside Lynceus. Saving cannot verify it.'}</p>
       <textarea id="round-text" rows="8" placeholder="One comment per line: what is wrong, and what you want instead."></textarea>
       <div class="bar"><button type="button" class="btn primary" data-round="save">Save my comments</button>${r.canConfirm ? '<button type="button" class="btn" data-round="clean">Reviewed without findings</button>' : ''}<button type="button" class="btn" data-round="start">Save and go to the fixes ›</button><button type="button" class="btn" data-form="">Cancel</button></div>
       <p class="meta">Saving writes a new note <code>${esc(r.folder)}/reviews/round-${r.nextRound}.md</code>, one line per comment. Nothing runs yet. "Go to the fixes" opens the page where one session fixes all of them; a session starts only when you press Run there.</p></div>`
@@ -395,8 +396,9 @@ function reviewTab(f) {
       <span class="meta">${rd.date ? dayShort(rd.date) : ''}</span><span class="spacer"></span><a href="#" class="btn small" data-doc="${esc(rd.rel)}">Open the note</a></div>
     <div class="card">${rd.comments.map((c) => comment(c, rd)).join('') || '<p class="empty">No comment lines in this note.</p>'}</div></section>`;
   const prCard = current.addingRound ? '' : prStep(f);
-  const agent = offered(f, 'review') && !current.addingRound ? `<button type="button" class="btn${r.open || offered(f, 'open_pr') ? '' : ' primary'}" data-start="stage" data-prompt="review" title="An agent reads the changes and the home note, and writes its findings as round ${r.nextRound}">▶ Start an agent review</button>` : '';
-  return `<section>${runBanner(plan)}${current.addingRound ? '' : `<p class="meta" style="margin-bottom:10px">Round ${r.nextRound} is next. A round is one list of review comments: an agent can write it, or you can.</p>`}<div class="bar">${agent}${form}<span class="spacer"></span><span class="meta">${r.rounds.length ? `${plural(r.rounds.length, 'round')} so far` : 'No round yet'}</span></div>${next}${prCard}
+  const agent = offered(f, 'review') && !current.addingRound ? `<button type="button" class="btn${f.reviewBlock || f.manualPr || f.externalPr || r.open || offered(f, 'open_pr') ? '' : ' primary'}" data-start="stage" data-prompt="review" title="An agent reads the changes and the home note, and writes its findings as round ${r.nextRound}">▶ Start an agent review</button>` : '';
+  const proof = f.reviewState ? `<p class="meta">Code review: ${esc(f.reviewState)}. ${esc(f.reviewBlock || f.prBlock || '')}</p>` : '';
+  return `<section>${runBanner(plan)}${proof}${current.addingRound ? '' : `<p class="meta" style="margin-bottom:10px">Round ${r.nextRound} is next. A round is one list of review comments: an agent can write it, or you can.</p>`}<div class="bar">${agent}${form}<span class="spacer"></span><span class="meta">${r.rounds.length ? `${plural(r.rounds.length, 'round')} so far` : 'No round yet'}</span></div>${next}${prCard}
     ${r.rounds.length ? '' : '<p class="empty">Read what the agents built, then write your comments here. They are saved as a note and the next step fixes them.</p>'}</section>${r.rounds.map(round).join('')}`;
 }
 
@@ -404,6 +406,7 @@ function reviewTab(f) {
 // (its open review comments become the next round). A repo whose profile has no `[review] pr` gets no PR button.
 function prStep(f) {
   const r = f.review, p = r.pr;
+  if (f.reviewBlock) return '<p class="meta">Inspect the current checkout and record a new manual review. If the snapshot is unavailable, verify the revision outside Lynceus.</p>';
   if (offered(f, 'open_pr')) return `<div class="card pad blue" style="margin-top:16px"><div class="bar"><div><b>The review is clean. Next: open the PR.</b>
       <div class="meta">A session runs <code>${esc(p.step)}</code> in the feature's worktree: it pushes the branch, opens the PR and writes the <code>**PR:**</code> line in the home note.</div></div>
       <span class="spacer"></span><button type="button" class="btn primary" data-start="pr">▶ Open PR ›</button></div></div>`;
@@ -411,7 +414,7 @@ function prStep(f) {
       <div class="meta">"Read PR comments" turns its open review comments into round ${r.nextRound}. Comments already in a round are skipped.</div></div>
       <span class="spacer"></span><button type="button" class="btn" data-pr-read="1">Read PR comments ›</button></div></div>`;
   if (p.step && p.why) return `<p class="meta" style="margin-top:12px">Open PR (<code>${esc(p.step)}</code>) waits: ${esc(p.why)}.</p>`;
-  if (p.remote && !p.step && !p.reading) return '<p class="meta" style="margin-top:12px">This repo\'s profile has no <code>[review] pr</code> step, so there is no PR button. Open the PR yourself and add a line <code>**PR:** &lt;url&gt;</code> to the home note.</p>';
+  if (f.manualPr) return '<p class="meta" style="margin-top:12px">This repo\'s profile has no <code>[review] pr</code> step, so there is no PR button. Open the PR yourself and add a line <code>**PR:** &lt;url&gt;</code> to the home note.</p>';
   return '';
 }
 
@@ -516,8 +519,8 @@ function featureTab(f, tab) {
   const comments = f.needsMeItems.filter((n) => n.ref);
   const commentNeed = (n) => `<a class="row" href="#/f/${enc(f.key)}?tab=review&comment=${enc(n.ref)}" title="${esc(n.why)}"><span class="tag">comment</span><span class="txt one">${esc(plain(n.text))} <span class="meta">${esc(n.why)}</span></span></a>`;
   // Tasks of the feature's other notes (not the home note or a work note) open their note.
-  const others = f.needsMeItems.filter((n) => n.other);
-  const otherNeed = (n) => `<a href="#" class="row" data-doc="${esc(n.rel)}" title="${esc(n.why)}"><span class="tag">${esc(docName(n.rel, f.folder))}</span><span class="txt one">${esc(plain(n.text))} <span class="meta">${esc(n.why)}</span></span></a>`;
+  const others = f.needsMeItems.filter((n) => n.other || n.manualPr);
+  const otherNeed = (n) => n.manualPr ? `<a class="row" href="#/f/${enc(f.key)}?tab=review"><span class="tag">PR</span><span class="txt">${esc(n.text)}</span></a>` : `<a href="#" class="row" data-doc="${esc(n.rel)}" title="${esc(n.why)}"><span class="tag">${esc(docName(n.rel, f.folder))}</span><span class="txt one">${esc(plain(n.text))} <span class="meta">${esc(n.why)}</span></span></a>`;
   const open = all.filter((i) => !i.needs && ['doing', 'review', 'ready', 'todo', 'blocked'].includes(i.state)).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   const about = f.kv.filter((k) => !/^(stage|now|next|kind)/i.test(k.key));
   const newSessions = f.since ? f.since.sessions.filter((s) => s.prompts > 0).length : 0;
@@ -838,7 +841,10 @@ function featureView(f) {
   // One prominent action (the stage's own session, deliver, monitor, or a fresh plan) stands alone in the bar;
   // everything rarer (estimate, Obsidian, worktree, set stage, close) groups behind "⋯ More" so it never wraps
   // into an orphaned "Close feature" on a narrow screen.
-  const suggested = f.closed ? '' : stageStartButton(f, esc) || deliverButton(f) || monitorButton(f);
+  const reviewStop = f.reviewBlock || f.manualPr || f.externalPr || f.prBlock;
+  const suggested = f.closed ? '' : reviewStop
+    ? '<button type="button" class="btn small primary" data-tab="review">Inspect review ›</button>'
+    : stageStartButton(f, esc) || deliverButton(f) || monitorButton(f);
   const nextAction = f.closed ? '' : (suggested
     || (offered(f, 'plan') ? '<button type="button" class="btn small primary" data-start="plan" title="Starts with a resume brief: summary, state, decisions and open questions">▶ New planning session</button>' : ''));
   const secondary = [
@@ -2700,7 +2706,8 @@ async function saveRound(mode) {
   const clean = mode === 'clean';
   if (clean && value.trim()) return toast('Save your comments or clear them before confirming.', true);
   const comments = clean ? [] : value.split('\n');
-  try { await post('/api/act', { action: 'round', clean, folder: f.review.folder, title: f.title, comments, expect: f.review.nextRound }); } catch (e) { toast(e.message, true); return; }
+  const { stateToken, folder, nextRound } = current.roundObservation;
+  try { await post('/api/act', { action: 'round', clean, state: stateToken, folder, title: f.title, comments, expect: nextRound }); } catch (e) { toast(e.message, true); return; }
   current.addingRound = false;
   current.text = null;
   if (mode === 'start') { location.hash = `#/queue?scope=${enc('fixall:' + f.key)}`; toast('Round saved'); return; }
@@ -2917,6 +2924,7 @@ document.addEventListener('click', (e) => {
     current.addingTask = el.dataset.form === 'task';
     current.addingFeature = el.dataset.form === 'feature';
     current.addingRound = el.dataset.form === 'round';
+    current.roundObservation = current.addingRound ? current.data.review : null;
     current.answering = el.dataset.form === 'answer' ? +el.dataset.q : null;
     if (current.addingTask && current.tab !== 'work') setTab('work'); else paint(true);
     document.getElementById(current.addingDecision ? 'dec-text' : current.addingTask ? 'task-text' : current.addingFeature ? 'nf-title' : current.addingRound ? 'round-text' : 'answer-text')?.focus();

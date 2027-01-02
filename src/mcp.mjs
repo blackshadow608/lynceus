@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ROOT } from './config.mjs';
 import { ingest } from './store.mjs';
 import { takeStale } from './events.mjs';
+import { withReview } from './model.mjs';
 import { TOOLS, INSTRUCTIONS, Refusal, fit } from './mcp-tools.mjs';
 
 // The MCP endpoint `POST /mcp`: JSON-RPC by hand, stateless (one `application/json` answer per POST, no session id, no SSE).
@@ -40,7 +41,10 @@ async function callTool(id, params, ctx = {}) {
     // The logs are read as a GET route reads them: again at once after a file change, else at most every 5 s.
     // Evidence only needs stored runs. Setup preview needs no sessions. Leave the log index and its stale flag untouched.
     if (!tool.skipIngest) await ingest({ maxAgeMs: takeStale() ? 0 : 5000 });
-    return result(await tool.handler(args, ctx));
+    const run = () => tool.handler(args, ctx);
+    if (tool.name === 'note_act' && args.action === 'round') return result(await withReview(args.args?.folder, run));
+    if (['feature', 'features', 'next', 'do'].includes(tool.name)) return result(await withReview(args.key, run));
+    return result(await run());
   } catch (e) {
     if (e instanceof Refusal) return result(fit(e.message.split('\n'), 'ask again with a narrower argument'), true);
     console.error(e);

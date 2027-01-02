@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { feature, planRules, fillTpl } from './model.mjs';
+import { feature, planRules, fillTpl, withReview } from './model.mjs';
 import { readDoc, handoffsOf, scanVault } from './vault.mjs';
 import { ingest } from './store.mjs';
 import { config, workflow } from './config.mjs';
@@ -62,6 +62,7 @@ export function briefText(f) {
     ...(headings.length ? ['', `Sections of the home note: ${headings.join(' · ')}`] : []),
     '', '## State', '',
     `- Stage: ${f.kind === 'doc' ? 'single plan file, no stages' : `${f.stage} (${f.stageSource === 'note' ? 'set in the note' : 'guessed from the files'})`}`,
+    ...(f.reviewState ? [`- Code review: ${f.reviewState}. ${f.reviewBlock || f.prBlock || f.manualPr || ''}`] : []),
     ...(p.total ? [`- Progress: ${p.done} of ${p.total} ${p.unit} done`] : []),
     ...(f.now ? [`- Now: ${f.now}`] : []),
     ...(next ? [`- Next: ${next}`] : []),
@@ -113,5 +114,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   await ingest();
   // model.mjs starts file watchers and a timer on import; exit after stdout is flushed.
-  process.stdout.write(planPrompt(hits[0]).prompt + '\n', () => process.exit(0));
+  process.stdout.write(await withReview(hits[0], () => planPrompt(hits[0]).prompt) + '\n', () => process.exit(0));
 }
