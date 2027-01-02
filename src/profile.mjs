@@ -47,7 +47,11 @@ function pythonVersion(file) {
 const pythonTooOld = async (file) => { const v = await pythonVersion(file); return !!v && isOld(v); };
 // Warming unrelated profiles can run before readiness. Never probe an
 // interpreter supplied by a managed checkout, even through an absolute link.
-const NO_PYTHON = 'Choose a Python interpreter outside the projects folder.';
+function pythonError() {
+  const name = config.profile.python;
+  if (name && !resolveExecutable(name)) return 'the profile loader failed: ' + name + ' not found';
+  return 'Choose a Python interpreter outside the projects folder.';
+}
 export async function pythonFile() {
   let projects = config.projectsDir;
   try { projects = fs.realpathSync.native(projects); } catch { /* no projects yet */ }
@@ -132,7 +136,7 @@ function read(dir) {
     if (cmd.error) return resolve({ source: null, warnings: [], config: null, error: cmd.error });
     (async () => {
       const file = cmd.file || await pythonFile();
-      if (!file) return resolve({ source: null, warnings: [], config: null, error: NO_PYTHON });
+      if (!file) return resolve({ source: null, warnings: [], config: null, error: pythonError() });
       if (!cmd.file && await pythonTooOld(file)) return resolve({ source: null, warnings: [PYTHON_OLD], config: null, error: null });
       execFile(file, cmd.args, { env: cmd.env, timeout: TIMEOUT, encoding: 'utf8', maxBuffer: 4e6 },
         (e, out, err) => resolve(e ? failed({ ...e, stderr: err }, file) : parse(String(out))));
@@ -183,7 +187,7 @@ export async function profileForGuide(dir) {
 // read-only, no cache. `{ ok, text }`, `text` = the proposed TOML, or JSON with `json`, or the reason it failed.
 export async function detectText(dir, { json = false } = {}) {
   const file = await pythonFile();
-  if (!file) return { ok: false, text: NO_PYTHON };
+  if (!file) return { ok: false, text: pythonError() };
   if (await pythonTooOld(file)) return { ok: false, text: `the profile detector ${PYTHON_OLD}` };
   const args = ['-B', path.join(ROOT, 'profile-loader', 'detect.py'), ...(json ? ['--json'] : []), path.resolve(dir)];
   return new Promise((resolve) => execFile(file, args, { timeout: TIMEOUT * 4, encoding: 'utf8', maxBuffer: 8e6 },
