@@ -463,9 +463,14 @@ jobs:
 """,
     })
     preview = setup_preview(root / "schema")
-    assert [c["command"] for c in preview["checks"]] == ["go test ./..."]
-    assert preview["checks"][0]["cwd"] == "client"
-    assert "schema/**" in preview["checks"][0]["trigger"]
+    assert [(c["kind"], c["command"], c["cwd"]) for c in preview["checks"]] == [
+        ("layout", "ruff check .", "schema"),
+        ("CI", "go test ./...", "client"),
+    ]
+    layout, consumer = preview["checks"]
+    assert layout["source"] == "schema/pyproject.toml:1"
+    assert consumer["source"] == ".github/workflows/consumer.yml:8"
+    assert "schema/**" in consumer["trigger"]
     assert "make lint" not in to_json(detect(root / "schema"))
     assert not any(c["command"] == "go test ./..." for c in setup_preview(root / "client")["checks"])
     assert "checks.run" not in detect(root / "schema").keys
