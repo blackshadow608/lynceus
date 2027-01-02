@@ -239,3 +239,7 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2027-01-02 Keep a round-specific code digest and a separate local receipt for confirmed saves and review launches — why: the same status and filenames can hide different bytes. Older notes remain unverified. Keep PR head verification separate from the local review.
 - 2027-01-02 Count a manual PR link once and keep external approval separate — why: the owner can supply a link but cannot replace approval by repeating a review.
 - 2027-01-02 Cite workspace, suite and Make dependencies in preview only — why: names like test can hide network access, database dependencies and writes.
+
+- 2027-01-02 Preserve explicit owner holds through dependency chains and recheck before dispatch. Checked acceptance criteria cannot supply a missing human decision.
+- 2027-01-02 Show owner tasks separately from ticket progress in the built-in workflow and count them in configured progress. Keep manual stage pins and Plan alternatives unchanged.
+- 2027-01-02 Refresh session evidence after asynchronous review observation immediately before writing an automatic stage. A late session can invalidate the proposed move.

@@ -39,3 +39,7 @@ The queue preview names the file that supplied `checks.run`, including a local f
 Queue status reads use `git --no-optional-locks status --porcelain`. Polling still reports uncommitted changes and leaves the index available for the active writer.
 
 Empty files under `data/review-states/` record issuance of a code state at manual confirmation or agent dispatch. Names hash the feature, round and token. No source, credentials or filenames are stored. Losing this local data makes the corresponding notes unverified. This supports local consistency checks only. It cannot authenticate a reviewer or protect against a writer controlling both roots.
+
+## Owner holds
+
+A ticket awaiting a human decision and its unresolved dependents stay out of automatic and deferred starts. Recheck at dispatch even after provider preparation. Unrelated ready tickets remain eligible. The last Done when check does not release a hold. Explicit done and cancelled statuses retain their meaning.

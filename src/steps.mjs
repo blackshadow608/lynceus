@@ -88,7 +88,7 @@ export function stepsOf(f, { rounds = [], runs = [], hasGit = () => true } = {})
   for (const t of f.tickets) {
     const q = queue.find((x) => x.id === t.rel);
     const answers = t.research?.phase === 'answers';
-    out.push(step('start_item', !answers, 'it waits for your answers to its research questions', {
+    out.push(step('start_item', !answers && !t.humanHold, t.humanHold || 'it waits for your answers to its research questions', {
       id: t.rel, label: 'Start session', ready: !!q?.ready, readyWhy: q?.why || null, state: t.state,
       ...form('ticket', {
         item: `${q?.phase === 'research' ? 'Research: ' : ''}${t.num} ${t.title}`,

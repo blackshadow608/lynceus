@@ -210,12 +210,16 @@ function ticketOf(rel) {
   };
 }
 
+const explicitDone = /^(done|merged|closed|delivered)/i;
+export const awaitsOwner = status => /^(needs[- ]human|blocked on me)\b/i.test(status);
+
 // done · review · needs-me · doing · blocked · ready · todo
 function ticketStates(tickets) {
   const first = (t) => {
     const s = t.status.toLowerCase();
     if (/^(cancel|dropped|won.t do)/.test(s)) return 'cancelled';
-    if (/^(done|merged|closed|delivered)/.test(s)) return 'done';
+    if (explicitDone.test(s)) return 'done';
+    if (awaitsOwner(s)) return 'needs-me';
     if (t.total > 0 && t.done === t.total) return 'done';
     if (/^(implemented|in review|review|pr )/.test(s)) return 'review';
     if (/needs-human|needs human|blocked on me/.test(s)) return 'needs-me';
@@ -223,6 +227,27 @@ function ticketStates(tickets) {
     return /ready/.test(s) ? 'ready' : 'todo';
   };
   for (const t of tickets) t.state = first(t);
+  // Propagate an explicit human hold even through a chain of tickets.
+  // Normal dependency readiness and the manual-start rules remain separate.
+  const dependents = new Map(), pending = [];
+  for (const t of tickets) {
+    if (t.state === 'needs-me') {
+      t.humanHold = `Ticket ${t.num} needs you: ${t.status}`;
+      pending.push(t);
+    }
+    for (const n of t.blockedBy) {
+      if (!dependents.has(n)) dependents.set(n, []);
+      dependents.get(n).push(t);
+    }
+  }
+  for (const parent of pending) {
+    for (const t of dependents.get(parent.num) || []) {
+      if (t.humanHold || t.state === 'cancelled' || explicitDone.test(t.status)) continue;
+      t.humanHold = parent.humanHold;
+      t.state = 'blocked';
+      pending.push(t);
+    }
+  }
   const byNum = Object.fromEntries(tickets.map((t) => [t.num, t]));
   for (const t of tickets) {
     if ((t.state === 'ready' || t.state === 'todo') && t.blockedBy.some((n) => byNum[n] && byNum[n].state !== 'done')) t.state = 'blocked';
@@ -445,6 +470,11 @@ function stagesOf(f, sessionsFor) {
     ...(missing && i > gate ? { blockedBy: missing } : {}),
   }));
   const RULES = { ...FACTS };
+  if (!isFeature) RULES.hasPlan = 'a home note or an active ticket or task exists';
+  if (workflowSource === 'builtin' && f.tickets.length && f.tasks.length) {
+    RULES.allTicketsDone = 'every active ticket is done (tasks outside tickets are separate)';
+    RULES.reviewed = FACTS.reviewed.replace('every ticket and task is done', RULES.allTicketsDone);
+  }
   if (monitoring) RULES.monitored = monitoring.reason;
   if (release) {
     RULES.reviewed = 'work is complete and the last code review has no open comments';

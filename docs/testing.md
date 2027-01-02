@@ -96,3 +96,7 @@ The guide entry suite observes the real server’s profile notifications and ses
 Run `node --test test/mcp.test.mjs test/guide-entry.test.mjs` to check the manual PR stop and setup preview. The PR test exercises repeated calls, changes in work and review state, a custom stage, profile opening and stubbed approval. Preview compares actual HTTP and MCP output including grouped uv checks, wrapped commands and a literal CI directory change. The detector tests also check removal from the index, write flags and omitted arguments.
 
 Use test/mcp.test.mjs for the six-card Board, stale HTTP forms, manual recovery and PR head changes through stub-gh. test/mcp-driver.test.mjs covers an agent review followed by a fixing commit. In profile-loader/tests, test_review_snapshot.py compares linked checkout bytes including stage changes and rejects unsupported files. test_detect.py exercises workspace and mixed-suite citations. In scratch Chrome, use Enter to save a fresh review after a change, then follow the single owner link from the Board at 390px.
+
+## Owner decisions
+
+Use the MCP and mixed-provider queue suites for the human hold, stale launch, mixed work and Plan cases. With the fixture driver, introduce a request during thread preparation and verify that no turn starts. In the scratch browser open a blocked dependency, then use Set status on its prerequisite and check Work again.

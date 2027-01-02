@@ -6,7 +6,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config, today } from './config.mjs';
 import { canMove } from './workflow-config.mjs';
-import { planningNext, planningNow, reviewFacts, reviewFolder, ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo, headerField } from './vault.mjs';
+import { awaitsOwner, planningNext, planningNow, reviewFacts, reviewFolder, ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo, headerField } from './vault.mjs';
 import { pluginOfNote, runningNow } from './plugins.mjs';
 import { PR_URL } from './stagegit.mjs';
 import { TASK, fenced, subLines, checkPriority, setPriority, setDoneDate, setWeek, setDue, checkWeek, checkDue, setWords, checkWords, setKey, setOwner, checkKey, ownerOf } from './markers.mjs';
@@ -764,7 +764,7 @@ const actions = {
   },
 
   // `expect`: the status the caller saw, '' for no line. Another value raises Conflict.
-  status({ file, status, expect }) {
+  status({ file, status, expect }, { fromMcp = false } = {}) {
     const text = oneLine(status);
     if (!STATUS.test(text)) throw new Error('Unknown ticket status.');
     if (typeof expect !== 'string') throw new Error('The page did not say which status it showed. Reload and try again.');
@@ -772,6 +772,9 @@ const actions = {
       const i = lines.findIndex((l) => /^\*\*Status:\*\*/i.test(l));
       if ((i < 0 ? '' : lines[i].replace(/^\*\*Status:\*\*\s*/i, '').trim()) !== expect.trim()) {
         throw new Conflict('A ticket changed since this page loaded. Reload and try again.');
+      }
+      if (fromMcp && awaitsOwner(expect.trim())) {
+        throw new Error('Only the owner can change a held ticket. Use Set status on the Work tab.');
       }
       if (i >= 0) lines[i] = `**Status:** ${text}`;
       else lines.splice(lines.findIndex((l) => /^# /.test(l)) + 1, 0, '', `**Status:** ${text}`);

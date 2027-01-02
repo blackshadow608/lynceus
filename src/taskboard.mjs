@@ -10,18 +10,26 @@ import { pluginsView } from './plugins.mjs';
 export { ownerOf };
 
 // "Needs you": why an item waits for me, or null. One rule for the Tasks page, the Board and the
-// feature pages (`src/model.mjs`). Open `#me` tasks are not "needs you": they are my work in Now / Next.
+// feature pages (`src/model.mjs`). Surface #me work alongside tickets so it cannot disappear behind ticket progress.
 //   answers      research questions wait for my answers
 //   waiting      a session waits for my reply (the strip only; `waiting` of `buildBoard`)
 //   needs-human  a ticket with that status
 //   blocked      an agent task or a review comment with a `blocked:` line
 //   overdue      an open task past its 📅 date: a task with an owner, or a line of the Inbox (the lines the Tasks page reads)
 //   plugin       a plugin has open `[ ]` lines or its last run failed: one line per plugin (the strip only)
-export const NEEDS = ['blocked', 'answers', 'waiting', 'needs-human', 'overdue', 'plugin'];
-export function needsOf(x, kind, today) {
+export const NEEDS = ['blocked', 'answers', 'waiting', 'needs-human', 'overdue', 'owner-task', 'plugin'];
+export function needsOf(x, kind, today, feature) {
   if (x.state === 'done' || x.state === 'cancelled') return null;
+  if (kind === 'ticket' && x.state === 'needs-me') return { why: 'needs-human', text: `status: ${x.status || 'needs-human'}` };
+  if (kind === 'task' && x.owner === 'me' && feature?.kind === 'feature' && feature.tickets.length &&
+      feature.tasks.some(t => t.file === x.file && t.line === x.line)) {
+    const required = ['repo', 'default'].includes(feature.workflowSource);
+    const reason = required ? 'required for stage progress' : 'outside ticket progress';
+    const due = x.due && today && x.due < today ? ', past its date ' + x.due : '';
+    return { why: 'owner-task', required, text: '#me · ' + reason + due };
+  }
   if (x.research?.phase === 'answers' && x.state !== 'review') return { why: 'answers', text: waitsWhy(x.research) };
-  if (kind === 'ticket') return x.state === 'needs-me' ? { why: 'needs-human', text: `status: ${x.status || 'needs-human'}` } : null;
+  if (kind === 'ticket') return null;
   if (x.state === 'blocked' && (kind === 'comment' || x.owner === 'ai')) return { why: 'blocked', text: `blocked: ${x.blockedWhy || 'no reason given'}` };
   if (kind === 'task' && x.due && today && x.due < today && (x.owner || x.file === INBOX)) return { why: 'overdue', text: `past its date ${x.due}` };
   return null;
@@ -133,16 +141,16 @@ export function buildBoard({ lines, vault, today, marks = new Map(), waiting = [
   const where = { main, noOwner, doneToday, leftOpen };
   const comments = new Map();
   // Each row gets its agent mark, and why it waits for me (on rows the page shows open).
-  const finish = (row, raw, p) => {
+  const finish = (row, raw, p, feature) => {
     row.agent = row.state === 'done' || row.state === 'cancelled' ? null : markOf(marks, row);
-    row.needs = p === 'main' || p === 'noOwner' ? needsOf(raw, row.kind, today) : null;
+    row.needs = p === 'main' || p === 'noOwner' ? needsOf(raw, row.kind, today, feature) : null;
     return row;
   };
   const add = (row, f, raw) => {
     const p = place(row, f, today);
     if (!p) return;
     row.group = groupOf(row, f, vault);
-    where[p].push(finish(row, raw, p));
+    where[p].push(finish(row, raw, p, f));
   };
   for (const t of lines) {
     const f = owner(t.file);

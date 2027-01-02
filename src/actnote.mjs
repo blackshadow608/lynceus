@@ -6,16 +6,16 @@ import { ingestForWrite } from './store.mjs';
 
 // One edit of a note with every check of `POST /api/act`: the page route and the MCP tools both call this, never `act` alone.
 // A text edit and a move also wait for the agent: the session and the queue are known here, not in the note write.
-export function actOnNote(body) {
+export function actOnNote(body, { fromMcp = false } = {}) {
   // Only Close and setting a workflow header need fresh session evidence.
   // The page and MCP Close await this before entering the atomic note edit.
   if (body?.action === 'close' || (body?.action === 'key' && ['Stage', 'Closed'].includes(body.key) && String(body.value ?? '').trim())) {
-    return ingestForWrite().then(() => withReview(body.file || body.key, () => act(body)));
+    return withReview(body.file || body.key, async () => { await ingestForWrite(); return act(body); });
   }
   if (body?.action === 'text' || body?.action === 'moveTask') {
     const facts = taskFacts(body.file, body.line);
     const why = facts && busyWhy({ ...facts, places: plansOf().map((p) => p.places), move: body.action === 'moveTask' });
     if (why) throw new Error(why);
   }
-  return act(body);
+  return act(body, { fromMcp });
 }

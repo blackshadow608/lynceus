@@ -187,3 +187,7 @@ When the checkout and default branch differ or cannot be compared, `feature_new`
 At a stage with the `reviewed` fact, a completed feature with a clean code round and a remote may need only a PR. If it has no link and no configured opening step, follow the manual stop in **Do now**. Ask the user to open or link the PR, add `**PR:** <url>` to the home note and wait for approval. Recheck `next` after the external state changes. The list still includes optional review actions. Another local round cannot supply GitHub approval.
 
 Stop on stale or unknown review state. Never substitute a newer token after inspection. Follow [Code review state](stages.md#code-review-state) for manual recovery. A changed PR head calls for checking the linked PR. It never requests a second PR. A local review does not certify external approval.
+
+## Owner decisions
+
+When `next` reports a human hold, relay its reason. The owner changes the ticket status in Work. Neither `ticket_status` nor `note_act` can release it. Read `tasks` for a mixed feature's open `#me` steps. Built-in ticket progress excludes those steps. Configured progress includes them. A feature can satisfy Plan with a spec, an Approach header, a decision or active work. A project can use its home note.

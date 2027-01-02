@@ -139,7 +139,7 @@ test('fix prompts: a tickets round says notes only, no commit, no push; a code r
   for (const p of prompts(1)) {
     assert.ok(p.includes(TICKETS_RULE.replace('round N)', 'round 1)')), p);
     assert.match(p, /Make no code change, no commit and no push in the repo/);
-    assert.match(p, /only on a ticket whose status is exactly `needs-human \(ticket review round 1\)`, and only when no open `blocker:` line of this round is left for that ticket/);
+    assert.match(p, /Leave every ticket status unchanged, including `needs-human \(ticket review round 1\)`.*only the owner can release the hold/);
     assert.doesNotMatch(p, /commit your work on a branch|One commit per comment/);
     assert.doesNotMatch(p, /\{\w+\}/);
   }

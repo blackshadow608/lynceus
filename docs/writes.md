@@ -49,3 +49,7 @@ A feature with only a home note uses the same sibling directory as a ticketed fe
 A stale round number is a conflict even if a different reviewer just opened a finding. Read the latest round before retrying. Creation still uses exclusive file writes. An existing file or link never receives the new content.
 
 The Review form holds the initial checkout state until save. The round action rechecks it and rejects a mismatch. A successful observed round carries a **Code state** header with the HEAD and an opaque digest. Recording an outcome without state cannot establish freshness. No historical note is upgraded on read. See [review state](stages.md#code-review-state).
+
+## Releasing a ticket
+
+Use Set status on the Work tab or edit the ticket's status line by hand to release `needs-human`. The UI checks the previous value. MCP cannot clear the hold. This distinction governs the normal entry points. Local file access and the board HTTP API do not authenticate a separate human role.

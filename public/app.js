@@ -450,7 +450,10 @@ function featureTab(f, tab) {
     const runBox = workPlan ? runBanner(workPlan) : f.queue.length ? `<div class="card pad${ready ? ' blue' : ''}" style="margin-bottom:16px"><div class="bar"><div><b>Run this work one by one</b>
       <div class="meta">${ready} of ${f.queue.length} open items can start now. One fresh session per item, in the repo folder.</div></div><span class="spacer"></span>
       <a class="btn${ready ? ' primary' : ''}" href="#/queue?scope=${enc(f.key)}">Open the queue ›</a></div></div>` : '';
-    return `<section>${runBox}${taskForm(f)}<div class="bar"><b>${f.progress.done} of ${f.progress.total} ${f.progress.unit} done</b>${ticketReviewButton(f)}${f.home && !current.addingTask ? '<button type="button" class="btn small" data-form="task">+ Add task</button>' : ''}<span class="spacer"></span>
+    const holds = f.tickets.filter(t => t.state === 'needs-me').map(t => t.humanHold);
+    const owners = f.needsMeItems.filter(i => i.ownerTask).map(i => i.text + ' · ' + i.why.replace(/^#me · /, ''));
+    const reason = [...holds, ...owners].map(text => `<p class="meta">${esc(text)}</p>`).join('');
+    return `<section>${reason}${runBox}${taskForm(f)}<div class="bar"><b>${f.progress.done} of ${f.progress.total} ${f.progress.unit} done</b>${ticketReviewButton(f)}${f.home && !current.addingTask ? '<button type="button" class="btn small" data-form="task">+ Add task</button>' : ''}<span class="spacer"></span>
       ${btn('open', `Open ${count(openCount)}`)}${btn('all', `All ${count(all.length)}`)}${f.tickets.length ? btn('map', 'Dependency map') : ''}</div>
       ${view === 'map' ? `<div style="margin-top:14px">${ticketGraph(f.tickets)}</div>` : lists.trim() || `<div class="card pad" style="margin-top:14px">${badge('done')} Nothing is open. Press "All" to see finished work.</div>`}
       ${view === 'open' && real.length ? `<section>${head('Sessions doing this work', '', `<button type="button" class="btn small" data-tab="sessions">All sessions ›</button>`)}<div class="card">${real.slice(0, 3).map((s) => sessionRow(s)).join('')}</div></section>` : ''}</section>`;
@@ -842,7 +845,10 @@ function featureView(f) {
   // everything rarer (estimate, Obsidian, worktree, set stage, close) groups behind "⋯ More" so it never wraps
   // into an orphaned "Close feature" on a narrow screen.
   const reviewStop = f.reviewBlock || f.manualPr || f.externalPr || f.prBlock;
-  const suggested = f.closed ? '' : reviewStop
+  const ownerWork = f.needsMeItems.some(i => i.ownerTask && i.required) || f.tickets.some(t => t.state === 'needs-me');
+  const suggested = f.closed ? '' : ownerWork && !offered(f, 'build')
+    ? '<button type="button" class="btn small primary" data-tab="work">Open work ›</button>'
+    : reviewStop
     ? '<button type="button" class="btn small primary" data-tab="review">Inspect review ›</button>'
     : stageStartButton(f, esc) || deliverButton(f) || monitorButton(f);
   const nextAction = f.closed ? '' : (suggested
@@ -1058,7 +1064,7 @@ const startBits = (t) => {
   const queue = t.scope ? `<a class="btn small" href="#/queue?scope=${enc(t.scope)}" data-qlink title="Open its queue on the Queue page">Queue ›</a>` : '';
   return go + why + queue;
 };
-const NEEDS_WORD = { blocked: 'agent blocked', answers: 'questions', waiting: 'agent waits', 'needs-human': 'needs you', overdue: 'past due', plugin: 'plugin' };
+const NEEDS_WORD = { 'owner-task': 'your task', blocked: 'agent blocked', answers: 'questions', waiting: 'agent waits', 'needs-human': 'needs you', overdue: 'past due', plugin: 'plugin' };
 
 function needsStrip(list, d) {
   if (!list.length) return '';
@@ -2073,6 +2079,7 @@ async function openDoc(rel) {
   const actions = ticket ? `<div class="card pad" style="margin-bottom:16px"><div class="bar"><span class="label" style="margin:0">Set status</span>
       ${[['ready-for-agent', 'Ready for agent'], ['needs-human', 'Needs me'], ['done', 'Done']].map(([v, l]) => `<button type="button" class="btn small" data-act="status" data-rel="${esc(rel)}" data-value="${v}">${l}</button>`).join('')}
       <span class="spacer"></span>${!offered(current.data, 'start_item', (s) => s.id === rel) ? '' : `<button type="button" class="btn small primary" data-start="ticket" data-rel="${esc(rel)}">▶ Start ${ticket.research?.phase === 'research' ? 'research' : 'session'}</button>`}</div></div>
+      ${ticket.humanHold ? `<p class="meta">${esc(ticket.humanHold)}. Only the owner can release this hold.</p>` : ''}
       ${researchCard(ticket.research, { file: rel, line: '', panel: `doc:${rel}`, open: tOpen })}` : '';
   showDrawer(title,
     `${ticket ? badge(ticket.state) : ''}${doc ? `<a class="btn small" href="obsidian://open?vault=${enc(doc.vault)}&file=${enc(rel.replace(/\.md$/, ''))}">Open in Obsidian</a>` : ''}<span>${esc(rel)}</span>`,

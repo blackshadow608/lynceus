@@ -141,7 +141,7 @@ function load() {
     // A closed feature or a feature in stage Done waits for nobody (`shutFeature`, the rule of the Tasks page).
     const needs = shutFeature(f) ? () => null : needsOf;
     for (const t of f.tickets) t.needs = needs(t, 'ticket', today);
-    for (const t of f.tasks) t.needs = needs(t, 'task', today);
+    for (const t of f.tasks) t.needs = needs(t, 'task', today, f);
     for (const r of f.rounds) for (const c of r.comments) c.needs = needs(c, 'comment', today);
     for (const t of f.noteTasks) t.needs = needs(t, 'task', today);
     const strong = f.sessions.filter((s) => s.reasons.some((x) => STRONG.includes(x)));
@@ -191,7 +191,9 @@ const needItem = (x, text, rel, ref) => ({ text, rel, ref, answers: x.needs.why 
 const needsMeItems = (f) => [
   ...(f.manualPr ? [{ text: f.manualPr, rel: f.home, manualPr: true }] : []),
   ...f.tickets.filter((t) => t.needs).map((t) => needItem(t, `${t.num} ${t.title}`, t.rel)),
-  ...f.tasks.filter((t) => t.needs).map((t) => needItem(t, t.label, t.file)),
+  ...f.tasks.filter((t) => t.needs).map(t => t.needs.why === 'owner-task'
+    ? { ...needItem(t, '#me ' + t.label, t.file), ownerTask: true, required: t.needs.required }
+    : needItem(t, t.label, t.file)),
   ...(f.noteTasks || []).filter((t) => t.needs).map((t) => ({ ...needItem(t, t.label, t.file), other: true })),
   ...f.rounds.flatMap((r) => r.comments.map((c, i) => c.needs && needItem(c, c.label, c.file, `${r.n}:${i}`))).filter(Boolean),
 ];
@@ -200,6 +202,10 @@ const needsMeItems = (f) => [
 function nextOf(f, said) {
   if (f.reviewBlock && (f.stamped || !f.unverified)) return { state: null, text: f.reviewBlock + ' Review the current worktree again.' };
   if (f.prBlock) return { state: null, text: f.prBlock };
+  const waiting = f.tickets.find(t => t.state === 'needs-me');
+  if (waiting) return { state: waiting.state, text: waiting.humanHold };
+  const task = f.tasks.find(t => t.needs?.why === 'owner-task' && t.needs.required);
+  if (task) return { state: task.state, text: '#me ' + task.label + ' · open Work' };
   if (f.manualPr) return { state: null, text: f.manualPr };
   if (f.externalPr) return { state: null, text: 'Check external PR approval.' };
   if (f.release && f.monitoring && !f.finished) return { state: null, text: f.monitoring.reason };
@@ -634,10 +640,23 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
   validateTask();
   const featureOf = (vault) => vault?.features.find((f) => f.key === key);
   const initial = key ? featureOf(scanVault()) : null;
+  // The ticket button and older forms identify the ticket by its displayed
+  // item. Bind that identity across waits, including research launches.
+  const label = researchOfItem(item) ?? item;
+  const matching = f => f?.tickets.filter(t => `${t.num} ${t.title}` === label) || [];
+  const direct = !callbacks.fromQueue && (!kind || kind === 'ticket');
+  const ticket = direct && matching(initial)[0];
+  const checkTicket = f => {
+    if (!direct) return;
+    const matches = matching(f);
+    if ((ticket || kind === 'ticket') && (matches.length !== 1 || matches[0].rel !== ticket?.rel))
+      throw new Conflict('Ticket changed. Reload the feature.');
+    if (matches[0]?.humanHold) throw new Conflict(matches[0].humanHold);
+  };
+  checkTicket(initial);
   // Older tabs send only the item label. Honor an explicit provider in the ticket there too.
   if (key && item && !provider) {
-    const label = researchOfItem(item) ?? item;
-    provider = initial?.tickets.find((t) => `${t.num} ${t.title}` === label)?.note.provider;
+    provider = matching(initial)[0]?.note.provider;
   }
   provider ||= 'claude';
   const start = executorFor(provider, callbacks.fromQueue);
@@ -648,6 +667,7 @@ async function launch({ key, cwd, prompt, name, item, claim, taskContext, kind, 
     const vault = callbacks.fromQueue ? load().vault : key ? scanVault() : null;
     callbacks.checkActive?.(vault);
     const current = featureOf(vault);
+    checkTicket(current);
     if (initial && !current) throw new Error('This feature is no longer in the vault.');
     if (initial?.worktrees.length && !current.worktrees.length) throw new Error('The worktree assignment changed. Reload and try again.');
     if (launchFolder(dir, current?.worktrees).target !== target) throw new Error('The launch folder changed. Reload and try again.');
@@ -830,8 +850,8 @@ export function featureItems(key, { build = false, vault = load().vault } = {}) 
   const byNum = Object.fromEntries(f.tickets.map((t) => [t.num, t]));
   const tickets = f.tickets.map((t) => {
     const { dir, why: noDir } = placeOf(f, t.repo);
-    const why = t.owner === 'me' || t.state === 'needs-me' ? 'needs you' : t.state === 'blocked' ? `blocked by ${t.blockedBy.join(', ')}`
-      : t.state === 'doing' ? 'already in progress' : noDir;
+    const why = t.owner === 'me' || t.state === 'needs-me' ? 'needs you' : t.humanHold ? t.humanHold
+      : t.state === 'blocked' ? `blocked by ${t.blockedBy.join(', ')}` : t.state === 'doing' ? 'already in progress' : noDir;
     const done = t.state === 'done' || t.state === 'review' || t.state === 'cancelled';
     const item = staged({
       runInput: ticketRunInput(t),
@@ -841,7 +861,7 @@ export function featureItems(key, { build = false, vault = load().vault } = {}) 
     // Blocked only by other open tickets of this feature: a run starts it once they are done
     // (`runOrder`). Not when it will still need me: my answers, another provider, no folder.
     const provider = item.runInput.note?.provider;
-    item.after = t.state === 'blocked' && t.owner !== 'me' && !noDir && item.phase !== 'answers' && !queueRestriction(provider)
+    item.after = t.state === 'blocked' && !t.humanHold && t.owner !== 'me' && !noDir && item.phase !== 'answers' && !queueRestriction(provider)
       ? t.blockedBy.filter((n) => byNum[n] && byNum[n].state !== 'done').map((n) => byNum[n].rel) : [];
     return item;
   });
@@ -1072,7 +1092,7 @@ const pushRule = (r) => (r.kind === 'tickets' ? 'Do not push.' : r.prs?.length
   : 'Do not push.');
 
 // `{ticketsRule}` of the fix prompts: empty for a code round (the bullet is dropped).
-export const TICKETS_RULE = 'This round reviews the tickets, not code. The fix is a change to the ticket and spec files in the vault. Make no code change, no commit and no push in the repo. Put `**Status:** ready-for-agent` back only on a ticket whose status is exactly `needs-human (ticket review round N)`, and only when no open `blocker:` line of this round is left for that ticket. Any other status stays as it is.';
+export const TICKETS_RULE = 'This round reviews the tickets, not code. The fix is a change to the ticket and spec files in the vault. Make no code change, no commit and no push in the repo. Leave every ticket status unchanged, including `needs-human (ticket review round N)`. Even after resolving the last blocker, only the owner can release the hold.';
 const ticketsRule = (r) => (r.kind === 'tickets' ? TICKETS_RULE.replace('round N)', `round ${r.n})`) : '');
 // `{commitRule}` of the fix prompts (`prompts.<name>Commit`): empty for a tickets round, which makes no commit.
 const commitRule = (r, name) => (r.kind === 'tickets' ? '' : fillTpl(workflow().prompts?.[name], { push: pushRule(r) }));

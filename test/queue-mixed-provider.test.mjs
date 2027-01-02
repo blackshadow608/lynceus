@@ -188,3 +188,30 @@ test('Stop leaves a running Codex session alone, and a restart does not start a 
   const sessions = fs.readdirSync(path.join(root, 'codex/sessions'), { recursive: true }).filter((f) => f.endsWith('.jsonl'));
   assert.equal(sessions.length, 1);
 });
+
+test('a human hold posted during thread startup stops the dependent ticket before its turn', t => {
+  const { root, vault, app, env } = scratch(t, 'hold-race');
+  const issues = path.join(vault, 'Plans/app/hold-race/issues');
+  const parent = path.join(issues, '01.md'), child = path.join(issues, '02.md');
+  const parentNote = '# Check\n**Status:** done\n\n## Done when\n- [x] All\n';
+  fs.writeFileSync(parent, parentNote);
+  fs.writeFileSync(child, ticket(2, 'Dependent', '**Status:** ready-for-agent\n**Blocked by:** 01\n**Provider:** codex'));
+  const trace = path.join(root, 'requests'), python = path.join(root, 'trust-reader');
+  fs.writeFileSync(path.join(env.CODEX_HOME, 'config.toml'), `[projects."${app}"]\ntrust_level = "trusted"\n`);
+  fs.writeFileSync(env.LYNCEUS_CONFIG_LOCAL, JSON.stringify({ profile: { python } }));
+  fs.writeFileSync(python, `#!/bin/sh
+if [ -f "$STUB_CODEX_TRACE" ] && grep -qx thread/start "$STUB_CODEX_TRACE"; then
+  printf '%s' '${parentNote.replace('done', 'needs-human (confirm)')}' > "$HOLD_NOTE"
+fi
+echo trusted
+`, { mode: 0o700 });
+  const run = action(env, 'app/hold-race', 'start', { wait: true,
+    extraEnv: { STUB_CODEX_TRACE: trace, HOLD_NOTE: parent, STUB_CODEX_MODE: 'fail-start' } });
+  const methods = fs.readFileSync(trace, 'utf8').split('\n');
+  assert.ok(methods.includes('thread/start'));
+  assert.ok(!methods.includes('turn/start'));
+  assert.equal(run.status, 'paused', run.reason);
+  assert.match(run.reason, /ticket changed/i);
+  assert.match(fs.readFileSync(parent, 'utf8'), /needs-human \(confirm\)/);
+  assert.deepEqual(fs.readdirSync(env.LYNCEUS_CODEX_SESSIONS), []);
+});

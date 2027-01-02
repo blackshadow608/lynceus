@@ -253,15 +253,24 @@ function doNow(f, steps, { running, paused }, waiting, started = 0) {
     const make = offered('worktree_make', (s) => s.repo === f.repo);
     return [make ? call(make, { repo: make.repo }) : `No worktree can be made in ${f.repo}: ${reason('worktree_make') || 'not offered'}.`];
   }
-  if (stage.done === 'hasPlan') return [plan ? `${call(plan)}, or write the plan, an Approach line or a decision in the home note.` : 'Write the plan in the home note.'];
+  if (stage.done === 'hasPlan') {
+    const advice = f.kind === 'feature' ? 'add a spec, an Approach header or a decision' : 'add a home note or an active ticket or task';
+    return [plan ? `${call(plan)}, or ${advice}.` : `To proceed, ${advice}.`];
+  }
   if (stage.done === 'hasTickets') {
     const tr = offered('ticket_review');
     return [tr ? call(tr) : `Write the tickets (/to-tickets)${plan ? ` in a planning session: ${call(plan)}` : ''}; then review them with "ticket_review".`];
   }
   if (f.prBlock) return [f.prBlock + ' Stop.'];
   if (f.reviewBlock) return [`${f.reviewBlock} Stop. Inspect the worktree and record a new manual round using the state from next. If unavailable, verify the checkout first.`];
+  if (['reviewed', 'allTicketsDone'].includes(stage.done)) {
+    const held = f.tickets.find(t => t.state === 'needs-me');
+    if (held) return [`${oneLine(held.humanHold)}. Ask the owner to set its status on the Work tab. Stop.`];
+    const task = f.needsMeItems.find(i => i.ownerTask && i.required);
+    if (task && !offered('build')) return [`Ask the owner to complete ${oneLine(task.text)} in Work (tasks ${f.key}). Stop.`];
+  }
   if (stage.done === 'reviewed') {
-    const waitingItems = f.needsMeItems.filter(i => !i.manualPr).length;
+    const waitingItems = f.needsMeItems.filter(i => !i.manualPr && !i.ownerTask).length;
     if (waitingItems) return [`No "do" step fits now: ${waitingItems} item${waitingItems === 1 ? ' waits' : 's wait'} for the user (listed above). Tell the user and stop: they answer on the feature page of ${f.key}.`];
     const build = offered('build'), pr = offered('open_pr'), fix = offered('fix_all'), read = offered('read_pr_comments'), review = offered('review');
     // W8 step 3: the tickets get their review before the build. `primary`: no ticket started, no tickets round, no such session.
@@ -277,7 +286,13 @@ function doNow(f, steps, { running, paused }, waiting, started = 0) {
     if (f.review.pr.needsLink) {
       if (f.review.pr.reading) return ['The PR step is loading. Stop and check next again when the profile is ready.'];
       if (f.review.pr.step) return [`Open PR is unavailable (${reason('open_pr')}). Tell the user and stop.`];
-      return ['Ask the user to manually open or link the PR, record **PR:** <url> in the home note and wait for approval. Stop here.'];
+      const side = f.needsMeItems.find(i => i.ownerTask && !i.required);
+      const extra = side ? ` Separately, ${oneLine(side.text)} is outside ticket progress (tasks ${f.key}).` : '';
+      return ['Ask the user to manually open or link the PR, record **PR:** <url> in the home note and wait for approval.' + extra + ' Stop here.'];
+    }
+    if (!f.tickets.some(t => !['done', 'cancelled'].includes(t.state)) && f.progress.done < f.progress.total) {
+      const open = f.tasks.find(t => !['done', 'cancelled'].includes(t.state));
+      if (open) return [`Check ${open.owner ? '#' + open.owner + ' ' : ''}${oneLine(open.label)} in Work (tasks ${f.key}). Stop.`];
     }
     if (review && f.progress.total && f.progress.done === f.progress.total) return [call(review)];
     return [`No "do" step fits now: ${reason('build') || 'no ticket is ready'}. Read "tickets ${f.key}": it says why each open ticket cannot start. If the cause is not yours to fix (an answer of the user, a blocker, a ticket that starts only on the page), tell the user and stop.`];
@@ -318,7 +333,9 @@ function stepLines(f, steps) {
   if (ready.length > SHOWN_ITEMS) lines.push(`  … ${ready.length - SHOWN_ITEMS} more ready items: "tickets ${f.key}"`);
   // A done or cancelled ticket keeps its "Start session" button, but it is not open work: it is not counted.
   const byHand = items.filter((s) => !s.ready && !['done', 'cancelled'].includes(s.state)).length;
-  if (byHand) lines.push(`  - start_item by hand: ${byHand} open ticket${byHand === 1 ? ' or task' : 's or tasks'} the queue does not take now ("tickets ${f.key}" says why)`);
+  if (byHand && !f.tickets.some(t => !['done', 'cancelled'].includes(t.state))) {
+    lines.push(`  - Task details: "tasks ${f.key}". Leave #me work to the owner.`);
+  } else if (byHand) lines.push(`  - start_item by hand: ${byHand} open ticket${byHand === 1 ? ' or task' : 's or tasks'} the queue does not take now ("tickets ${f.key}" says why)`);
   if (lines.length === 1) lines.push('  none');
   const off = [];
   for (const name of new Set(steps.map((s) => s.step))) {
@@ -383,6 +400,7 @@ async function nextText(key) {
   const mine = f.needsMeItems || [];
   lines.push(`Waits for the user: ${mine.length}`);
   for (const i of mine.slice(0, 8)) lines.push(`  - ${oneLine(i.text)}${i.why ? ` (${i.why})` : ''}`);
+  if (mine.some(i => i.ownerTask)) lines.push(`Open the Work tab or read "tasks ${f.key}" for #me items.`);
   if (mine.length > 8) lines.push(`  … ${mine.length - 8} more: "tasks ${key}"`);
 
   const u = usageView();
@@ -400,7 +418,7 @@ async function nextText(key) {
 // the reason of the write in its words, with the page words ("Reload", "the page loaded") turned into what an agent does.
 function write(body, reread = 'Read the line again with "tasks" (the full raw line)') {
   try {
-    return actOnNote(body);
+    return actOnNote(body, { fromMcp: true });
   } catch (e) {
     const msg = e.message.replace(/\s*Reload and try again\./g, '').replace(/(?:the|this) page loaded/g, 'you read it');
     if (e instanceof Conflict && e.roundKey) {
@@ -591,7 +609,7 @@ export const TOOLS = [
   },
   {
     name: 'ticket_status',
-    description: 'Use it to mark a ticket done, cancelled, needs-human or ready. Sets the "**Status:**" line of a ticket: ready-for-agent, needs-human, done, cancelled (a reason may follow in brackets). expect is the status you read before, so a ticket that changed meanwhile is refused. Answers the new line.',
+    description: 'Use it to mark a ticket done, cancelled, needs-human or ready. A needs-human ticket waits for the owner to set its status on the Work tab. Sets the "**Status:**" line of a ticket: ready-for-agent, needs-human, done, cancelled (a reason may follow in brackets). expect is the status you read before, so a ticket that changed meanwhile is refused. Answers the new line.',
     annotations: WRITE,
     inputSchema: { type: 'object', properties: {
       file: { type: 'string', description: 'The ticket note, as "tickets" shows it.' },

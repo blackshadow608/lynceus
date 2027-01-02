@@ -378,7 +378,7 @@ test('next: stage, what is missing, queue, agents, what waits, usage and the Do 
   const t = textOf(r);
   assert.match(t, /^app\/board · stage Build and review/);
   assert.match(t, /^Now: wire the board$/m);
-  assert.match(t, /^To leave Build and review: every ticket and task is done and the last review round/m);
+  assert.match(t, /^To leave Build and review: every active ticket is done \(tasks outside tickets are separate\) and the last review round/m);
   assert.match(t, /^Queue: no run for this feature\.$/m);
   assert.match(t, /^Agents: \d+ working, \d+ waiting/m);
   assert.match(t, /^Waits for the user: \d+/m);
@@ -1281,4 +1281,121 @@ test('six concurrent review cards agree with HTTP and MCP. A stale form, a forge
   const unknown = await okText('next', { key });
   assert.match(unknown, /Snapshot unavailable/);
   assert.doesNotMatch(unknown, /^Do now: .*do \{/m);
+});
+
+test('human hold survives all boxes, cascades and blocks stale direct and queue dispatch until the owner acts', async () => {
+  const key = 'app/held', base = 'Plans/' + key, issue = base + '/issues/';
+  const main = path.join(projects, 'app'), file = issue + '01-check.md';
+  const ask = 'needs-human (confirmation of scope)';
+  const held = '# Check\n**Status:** ' + ask + '\n**Model:** haiku\n\n## Done when\n- [x] One\n- [x] Two\n';
+  put(base + '.md', '# Held\n**Kind:** feature\n');
+  put(file, '# Check\n**Status:** done\n');
+  put(issue + '02-after.md', '# After\n**Status:** ready-for-agent\n**Blocked by:** 01\n**Model:** haiku\n');
+  put(issue + '03-final.md', '# Final\n**Status:** ready-for-agent\n**Blocked by:** 02\n**Model:** haiku\n');
+  const get = () => page('/api/feature?key=' + key);
+  const post = (body, pathname) => call(body, { pathname, headers: { origin: 'http://127.0.0.1:' + port } });
+  const control = (await get()).steps.find(s => s.step === 'start_item' && s.item === '02 After');
+  assert.equal(control.offered, true);
+  const form = { key, kind: 'ticket', cwd: main, prompt: control.prompt, item: control.item, name: 'guard', model: 'haiku' };
+  // Existing sessions update their poll counters. A new dispatch would add a session id.
+  const sessions = () => fs.existsSync(path.join(root, 'state.json'))
+    ? JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')).map(s => s.id) : [];
+  const before = sessions();
+  put(file, held.replace('[x] Two', '[ ] Two'));
+  assert.equal((await get()).tickets[0].state, 'needs-me');
+  put(file, held);
+  const f = await get();
+  assert.deepEqual(f.tickets.map(t => t.state), ['needs-me', 'blocked', 'blocked']);
+  assert.equal(f.needsMe, 1);
+  assert.match((await okText('next', { key })), /^Do now: .*confirmation of scope.*[Ss]top/m);
+  for (const item of ['01', '02', '03']) {
+    await refusal('do', { key, step: 'start_item', item }, /confirmation of scope/);
+  }
+  await refusal('do', { key, step: 'build' }, /not offered/);
+  const start = await startSession(form);
+  assert.equal(start.status, 409);
+  assert.match(start.json.error, /confirmation of scope/);
+  assert.equal((await startSession({ ...form, kind: undefined, item: 'Research: 03 Final' })).status, 409);
+  assert.equal((await post({ op: 'start', count: 2, scope: key }, '/api/queue')).status, 400);
+  assert.deepEqual((await page('/api/queue?scope=' + key)).order, []);
+  assert.deepEqual(sessions(), before);
+  assert.equal(note(file), held);
+  put(issue + '04-other.md', '# Separate\n**Status:** ready-for-agent\n**Model:** haiku\n');
+  assert.deepEqual((await page('/api/queue?scope=' + key)).order, [issue + '04-other.md']);
+  assert.equal((await startSession({ ...form, item: '04 Separate', dryRun: true })).status, 200);
+  const after = issue + '02-after.md', ready = note(after);
+  put(after, ready + '\n## Done when\n- [x] Local part\n');
+  assert.deepEqual((await get()).tickets.slice(0, 3).map(t => t.state), ['needs-me', 'blocked', 'blocked']);
+  put(after, ready);
+  const change = { action: 'status', file, status: 'done', expect: ask };
+  await refusal('ticket_status', { file, expect: ask, status: 'done' }, /owner/);
+  await refusal('note_act', { action: 'status', args: { file, expect: ask, status: 'ready-for-agent' } }, /owner/);
+  assert.equal((await post({ ...change, expect: 'ready-for-agent' }, '/api/act')).status, 409);
+  assert.equal((await post(change, '/api/act')).status, 200);
+  assert.equal((await get()).tickets[1].state, 'ready');
+  assert.equal((await startSession({ ...form, dryRun: true })).status, 200);
+  assert.equal((await post({ ...change, status: ask, expect: 'done' }, '/api/act')).status, 200);
+  assert.equal((await startSession(form)).status, 409);
+  assert.deepEqual(sessions(), before);
+  assert.equal(note(file), held);
+});
+
+test('mixed feature routes the owner to tasks, separates ticket-first side work from configured gates and PR', async t => {
+  const key = 'mixed/steps', file = 'Plans/' + key + '.md', dir = path.join(projects, 'mixed');
+  fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+  git(dir, 'remote', 'add', 'origin', 'https://example.invalid/r.git');
+  const home = '# Mixed\n**Kind:** feature\n\n## Tasks\n- [ ] #me Verify spelling\n';
+  put(file, home);
+  put('Plans/' + key + '/issues/01-built.md', '# Built\n**Status:** done\n');
+  await confirmReview(key);
+  const get = () => page('/api/feature?key=' + key);
+  const next = () => okText('next', { key });
+  assert.ok(await until(async () => (await get()).manualPr));
+  const builtin = await get();
+  assert.deepEqual(builtin.progress, { unit: 'tickets', done: 1, total: 1 });
+  assert.equal(builtin.needsMe, 2);
+  assert.match(await okText('tasks', { key }), /Verify spelling/);
+  assert.doesNotMatch(await okText('tickets', { key }), /Verify spelling/);
+  assert.match(await next(), /#me Verify spelling.*outside ticket progress/);
+  assert.match(await next(), /^Do now: .*manually open/m);
+  fs.writeFileSync(local, JSON.stringify({ workflows: { mixed: customStages } }));
+  t.after(() => fs.unlinkSync(local));
+  for (const open of [true, false, true]) {
+    put(file, open ? home : home.replace('[ ]', '[x]'));
+    const f = await get(), text = await next();
+    assert.equal(f.progress.total, 2);
+    assert.equal(f.progress.done, open ? 1 : 2);
+    assert.equal(f.needsMe, 1);
+    assert.equal(f.needsMeItems.filter(x => x.manualPr).length, open ? 0 : 1);
+    if (open) {
+      assert.match(text, /^Do now: .*#me Verify spelling.*tasks mixed\/steps.*[Ss]top/m);
+      assert.doesNotMatch(text, /^Do now: .*(?:tickets |do \{)/m);
+    } else assert.match(text, /^Do now: .*manually open/m);
+  }
+});
+
+test('plan alternatives use the actual card rule in MCP and HTTP without changing the fact', async () => {
+  const key = 'app/choices', base = 'Plans/' + key;
+  const h = '# Choices\n**Kind:** feature\n\n## Worktrees\n- app: ' + tree + ' — branch me-board\n';
+  const get = () => page('/api/feature?key=' + key);
+  const rule = f => f.stages.find(s => s.done === 'hasPlan').rule;
+  put(base + '.md', h);
+  const empty = await get();
+  assert.equal(empty.stage, 'Plan');
+  assert.match(rule(empty), /any one.*spec.*Approach.*decision.*ticket or task/i);
+  assert.ok((await okText('next', { key })).includes('To leave Plan: ' + rule(empty)));
+  for (const [md, stage] of [[h.replace('## Worktrees', '**Approach:** small\n## Worktrees'), 'Tickets'],
+    [h + '\n## Decisions\n- Choose A\n', 'Tickets'], [h + '\n## Tasks\n- [ ] #me Read\n', 'Build and review'], [h, 'Plan']]) {
+    put(base + '.md', md);
+    assert.equal((await get()).stage, stage);
+  }
+  put(base + '/spec.md', '# Spec\n');
+  assert.equal((await get()).stage, 'Tickets');
+  put('Plans/otherplan/project.md', '# Other\n**Stage:** Plan\n');
+  const project = await page('/api/feature?key=otherplan');
+  assert.match(rule(project), /home note or/i);
+  assert.doesNotMatch(rule(project), /Approach/);
+  assert.ok((await okText('next', { key: 'otherplan' })).includes('To leave Plan: ' + rule(project)));
 });

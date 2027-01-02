@@ -77,7 +77,7 @@ const board = taskBoard({ marks, waiting: [{ id: 's-wait', title: 'a session tha
 const rows = () => [...Object.values(board.state).flat(), ...board.noOwner, ...board.comments.flatMap((c) => c.rows)];
 const row = (l) => rows().find((r) => r.label === l);
 
-test('the strip: blocked agent work, answers, waiting sessions, needs-human tickets, overdue tasks, in this order', () => {
+test('the strip: blocked agent work, answers, waiting sessions, needs-human tickets, overdue tasks, then side work in a mixed feature', () => {
   assert.deepEqual(board.needs.map((n) => [n.needs.why, n.label]), [
     ['blocked', 'agent blocked'],
     ['blocked', 'comment blocked'],
@@ -85,6 +85,7 @@ test('the strip: blocked agent work, answers, waiting sessions, needs-human tick
     ['waiting', 'a session that asks'],
     ['needs-human', '01 human'],
     ['overdue', 'my late task'],
+    ['owner-task', 'doing four in a feature'],
   ]);
   assert.equal(board.needs[0].needs.text, 'blocked: needs a key');
 });
@@ -96,7 +97,7 @@ test('a session that waits on an item of the strip is not listed twice; a closed
   assert.ok(board.comments.some((c) => c.rows.some((r) => r.label === 'old comment blocked')), 'the comment still shows in its group');
 });
 
-test('open #me tasks and my blocked tasks are not "needs you"; done or closed-feature tasks neither', () => {
+test('standalone #me tasks and my blocked tasks are not "needs you"; done or closed-feature tasks neither', () => {
   for (const l of ['my open task', 'my blocked one', 'doing one', 'waiting blocked me']) assert.equal(row(l).needs, null, l);
   assert.ok(!board.needs.some((n) => /done late|old late/.test(n.label)));
 });

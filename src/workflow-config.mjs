@@ -13,7 +13,7 @@ import { profileOf, profileReading } from './profile.mjs';
 // The prose `stagesOf` in `src/vault.mjs` shows for each named fact.
 export const FACTS = {
   planted: 'the home note lists a worktree under ## Worktrees, or the repo has no git folder, or the feature is monitored or closed, or it already has tickets, tasks, a spec or a plan file',
-  hasPlan: 'a plan or spec file exists; for a feature also an **Approach:** line or a decision in the home note',
+  hasPlan: 'any one of these is present — a spec or plan inside the feature folder, another supporting file outside review rounds, a nonempty **Approach:** header, a decision, or an active ticket or task',
   hasTickets: 'tickets or tasks exist',
   allTicketsDone: 'every ticket and task is done',
   reviewed: 'every ticket and task is done and the last review round has no open comment; a repo with a remote also needs a **PR:** line and an approved PR',
