@@ -868,7 +868,8 @@ function prOf(f) {
   const prof = profileOf(place.dir || path.join(config.projectsDir, f.repo));
   const step = String(prof.config?.review?.pr || '').trim() || null;
   const closed = !!kvOf(f, /^closed/i);
-  const open = !!step && s.remote && s.built && s.clean && !s.urls.length && !closed && !!place.dir;
+  const needsLink = s.remote && s.built && s.clean && !s.urls.length && !closed;
+  const open = !!step && needsLink && !!place.dir;
   const why = !step || s.urls.length || closed ? null : !s.remote ? 'the repo has no remote'
     : !s.built ? 'not every ticket or task is done' : !s.clean ? 'the last review round has open comments, or there is no round yet' : place.why;
   const last = f.rounds[0]?.n || null;
@@ -878,7 +879,8 @@ function prOf(f) {
     branch: f.worktrees.find((w) => w.repo === f.repo)?.branch || 'the branch this folder is on',
     ...rulesVars(f, place.dir),
   }) : null;
-  return { step, remote: s.remote, urls: s.urls, open, why, item: OPEN_PR_ITEM, prompt, reading: !!prof.reading };
+  return { step, remote: s.remote, urls: s.urls, needsLink: f.kind === 'feature' && needsLink,
+    open, why, item: OPEN_PR_ITEM, prompt, reading: !!prof.reading };
 }
 
 // The deliver step: "Deliver ›" in stage Deliver opens the start form with the repo's own deliver rules (the profile's

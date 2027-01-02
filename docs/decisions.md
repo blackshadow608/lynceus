@@ -233,3 +233,5 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2027-01-02 Share a read-only setup preview between Rules and MCP. Validate the package at preview and launch. The main checkout still owns the session and profile. Inspection grants no execution or extra allow rule.
 - 2027-01-02 Use an unpublished main-checkout snapshot and skip session ingestion for setup preview — why: an inspection must never refresh stages, index other sessions or start a custom loader.
 - 2027-01-02 Keep trigger-specific evidence behind the stage summary and link approved tickets and code rounds across sessions — why: a matching command does not prove coverage, freshness or permission to merge.
+- 2027-01-02 Use the existing PR readiness facts for the MCP recommendation — why: when only a manual PR remains, another local review cannot supply approval. Keep the review action available.
+- 2027-01-02 Show narrowly recognized package scripts, wrapped inline commands and literal CI directory changes in setup preview only — why: package evidence helps locate the checks but cannot establish a safe queue command, a passing run or a required gate.

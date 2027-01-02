@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -19,7 +20,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_scope import ci_path_scope, ci_runs, ci_trigger, package_evidence, related  # noqa: E402
+from check_scope import ci_path_scope, ci_runs, ci_trigger, package_evidence, preview_run, related, tracked_dir  # noqa: E402
 from delivery_config import CONFIG_RELPATH, DEFAULT_MONITOR_SUCCESS, _squash  # noqa: E402
 
 SECTIONS = ("git", "worktree", "checks", "review", "deliver", "monitor", "done")
@@ -153,12 +154,13 @@ def prose(repo: Repo, rel: str) -> list[tuple[int, str]]:
     return out
 
 
-def commands_in(repo: Repo, rel: str) -> list[dict]:
+def commands_in(repo: Repo, rel: str, *, preview=False) -> list[dict]:
     """Commands of one document: lines of a shell block, and inline code that the sentence, list item or table row
     presents as something to run (a tool that prose only mentions is no command)."""
     found, section, sections = [], [], []
     fence = None
-    for number, line in enumerate(repo.lines(rel), 1):
+    lines = repo.lines(rel)
+    for number, line in enumerate(lines, 1):
         mark = re.match(r"\s*(`{3,}|~{3,})\s*([\w-]*)", line)
         if fence is None and mark:
             fence = (mark[1], mark[2].lower())
@@ -176,6 +178,11 @@ def commands_in(repo: Repo, rel: str) -> list[dict]:
             sections.append("\n".join(section))
             section = []
         section.append(line)
+        # One soft wrap inside an inline package command. Keep physical source lines.
+        if (preview and number < len(lines) and line.count("`") % 2
+                and re.search(r"`(?:npm|pnpm|yarn|bun)(?: run)?\s*$", line)
+                and re.match(r"^\s*(?:run )?[\w:-]+`", lines[number])):
+            line = line.rstrip() + " " + lines[number].lstrip()
         for m in re.finditer(r"`([^`]+)`", line):
             before, after = re.sub(r"`[^`]*`", "``", line[:m.start()]), line[m.end():]
             shown = (re.match(r"\s*\|", line) or re.fullmatch(r"\s*([-*+]|\d+[.)])\s+", before)
@@ -183,7 +190,8 @@ def commands_in(repo: Repo, rel: str) -> list[dict]:
                      or re.match(r"\s+(must |should )?pass", after))
             refused = re.search(r"\b(do not|don't|never|no longer|instead of|optional\w*)\b[^.]*$", before, re.I)
             if shown and not refused and " " in m[1].strip():
-                found.append({"cmd": m[1].replace("\\|", "|").strip(), "line": number, "raw": m[0],
+                end = number + int(m.end() > len(lines[number - 1]))
+                found.append({"end": end, "cmd": m[1].replace("\\|", "|").strip(), "line": number, "raw": m[0],
                               "local": bool(re.search(r"\blocally:?\s*$", before, re.I)), "section": len(sections)})
     sections.append("\n".join(section))
     for c in found:
@@ -425,12 +433,45 @@ def package_scripts(repo: Repo, prefix: str = "") -> tuple[str, dict[str, str], 
     return manager, scripts, where
 
 
+def check_kind(command, scripts, preview):
+    kind = classify(command, scripts)
+    if kind or preview is None:
+        return kind
+    # Script evidence only. In particular tsc without --noEmit can write files.
+    match = re.fullmatch(r"(?:npm|pnpm|yarn|bun) run (lint|typecheck|test-types|format:check)", command)
+    if not match or any(scripts.get(h + match[1]) for h in ("pre", "post")):
+        return None
+    body = scripts.get(match[1], "")
+    for part in body.split("&&"):
+        part = part.strip()
+        if not (re.fullmatch(r"tsc(?: (?:--?p|--project) [\w.-]+\.json)?|oxfmt --check \.", part)
+                or (re.fullmatch(r"oxlint(?: --[\w-]+(?:=[\w-]+)?)*(?: \.)?", part) and classify(part))):
+            return None
+    return {"kind": "script", "key": match[1], "runner": False}
+
+
 def setup_preview(start):
     """Use only the check pass of the detector, without proposing any profile changes."""
     repo, out = Repo(start), Proposal()
     result = {"scope": repo.scope, "head": repo.git("rev-parse", "--verify", "--quiet", "HEAD"),
               "remote": bool(repo.git("remote")), "manifests": [], "rules": [], "checks": []}
     detect_checks(repo, out, result)
+    for check in result["checks"]:
+        command = check["command"]
+        target = re.fullmatch(r"uv run --group dev (?:ruff check ([\w.-]+(?:/[\w.-]+)*)"
+                              r"|(?:--python [0-9]{1,2}(?:\.[0-9]{1,2}){0,2} )?pytest (tests))/", command)
+        if target and tracked_dir(repo, str(PurePosixPath(check["cwd"]) / (target[1] or target[2]))):
+            check["verifiedTarget"] = True
+        else:
+            # The internal JSON is also inspectable. Do not copy unknown shell arguments to it.
+            relative = posixpath.relpath(repo.scope, check["cwd"])
+            scoped_test = relative != "." and command == f"pytest {relative}/tests"
+            if not scoped_test and not re.fullmatch(
+                r"(?:npm|pnpm|yarn|bun) (?:test|run (?:lint|check|typecheck|test|test-types|format:check))"
+                r"|make (?:check|lint|test)|go (?:test|vet) \./\.\.\.|node --test"
+                r"|(?:uv run )?(?:ruff check|pytest)(?: \.| src| tests)?", command
+            ):
+                check["command"] = ""
     return result
 
 
@@ -459,26 +500,32 @@ def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
                     preview["manifests"].append(prefix + name)
             preview["rules"].extend(docs)
         for order, rel in enumerate(docs):
-            for c in commands_in(repo, rel):
-                kind = classify(c["cmd"], scripts)
+            for c in commands_in(repo, rel, preview=preview is not None):
+                kind = check_kind(c["cmd"], scripts, preview)
                 if kind and related(repo.scope, cwd, c["cmd"]):
                     found.append({**c, **kind, "order": order, "cwd": cwd})
-        for name in ("lint", "typecheck", "check", "test"):
+        names = ("lint", "typecheck", "check", "test")
+        if preview is not None:
+            names += ("test-types", "format:check")
+        for name in names:
             if where.get(name):
                 cmd = f"{manager} test" if name == "test" else f"{manager} run {name}"
-                kind = classify(cmd, scripts)
+                kind = check_kind(cmd, scripts, preview)
                 if kind:
                     found.append({**kind, "cmd": cmd, "file": prefix + "package.json", "line": where[name],
                                   "raw": f'"{name}"', "local": False, "required": True, "order": 1000, "cwd": cwd})
     if preview is not None:
         for c in found:
             # A script name or a requirement elsewhere in the section is not a mandate.
-            line = repo.lines(c["file"])[c["line"] - 1]
+            first = c["line"]
+            end = c.get("end", first)
+            location = str(first) if end == first else f"{first}-{end}"
+            line = " ".join(repo.lines(c["file"])[first - 1:end])
             doc = not c["file"].endswith("package.json")
             rule = doc and states_requirement(line)
-            when = re.search(r"\b(?:before|after|on) (?:each )?(?:committing|commit|push|review|merge|release|delivery|PR)\b",
+            when = re.search(r"\b(?:before|after|on) (?:each )?(?:committing|commit|push|review|merge|release|delivery|PR|submitting pull requests?)\b",
                              line, re.I) if doc else None
-            preview["checks"].append(dict(command=c["cmd"], cwd=c["cwd"], source=f'{c["file"]}:{c["line"]}',
+            preview["checks"].append(dict(command=c["cmd"], cwd=c["cwd"], source=f'{c["file"]}:{location}',
                                           kind=c["kind"], rule=rule, trigger=when[0] if when else None,
                                           script=not doc))
     # One command per tool: the one said to be for a local run, then one started by the project's runner, then the
@@ -514,14 +561,17 @@ def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
         if targeted is False:
             continue
         for number, cmd, cwd, context in ci_runs(lines, preview=preview is not None):
+            if preview is not None:
+                run = preview_run(repo, cmd, cwd, context)
+                if not run:
+                    continue
+                cmd, cwd, context = run
             if not targeted and not related(repo.scope, cwd, cmd):
                 continue
             local_scripts = package_scripts(repo, cwd + "/")[1] if cwd != "." else scripts
-            kind = classify(cmd, local_scripts)
+            kind = check_kind(cmd, local_scripts, preview)
             if kind and preview is not None:
-                # A literal from a workflow isn't necessarily an actual package path.
-                location = cwd if cwd == "." or any(f.startswith(cwd + "/") for f in repo.tracked) else "unverified"
-                preview["checks"].append(dict(command=cmd, cwd=location, source=f"{rel}:{number}",
+                preview["checks"].append(dict(command=cmd, cwd=cwd, source=f"{rel}:{number}",
                                               kind="CI", trigger=trigger, context=context))
             if kind and (scoped or kind["kind"] == "static"):
                 detail = f", {context}" if context else ""

@@ -71,6 +71,39 @@ def ci_path_scope(trigger, scope):
     return package.is_relative_to(target) or target.is_relative_to(package)
 
 
+def tracked_dir(repo, directory):
+    """Only show literal directories backed by the index and still present without redirects."""
+    if directory == ".":
+        return True
+    if not re.fullmatch(r"\w[\w.-]*(?:/\w[\w.-]*)*", directory):
+        return False
+    if not any(f.startswith(directory + "/") for f in repo.tracked):
+        return False
+    path = repo.root / directory
+    try:
+        return path.resolve() == path and path.is_dir()
+    except (OSError, RuntimeError):
+        return False
+
+
+def preview_run(repo, cmd, cwd, context):
+    """Resolve just one literal cd. Never evaluate shell syntax or guess where a chain ends."""
+    if not tracked_dir(repo, cwd):
+        return None
+    if re.match(r"cd\b", cmd):
+        move = re.fullmatch(r"cd\s+((?:\./)?[\w.-]+(?:/[\w.-]+)*/?)\s*&&\s*([^&;|<>$`()]+)", cmd)
+        if not move or ".." in PurePosixPath(move[1]).parts:
+            return None
+        target = posixpath.normpath(posixpath.join(cwd, move[1]))
+        if not tracked_dir(repo, target):
+            return None
+        context = context.replace("cwd source=", "start cwd source=")
+        cmd, cwd, context = move[2], target, f"{context}, start cwd={cwd}, then cd"
+    elif re.search(r"&&\s*cd\b", cmd):
+        return None
+    return cmd, cwd, context
+
+
 def ci_runs(lines, preview=False):
     """Simple block-style Actions steps. Retain job and step metadata in either order."""
     # Keep references to the enclosing mappings until their last line. Do not
@@ -129,6 +162,8 @@ def ci_runs(lines, preview=False):
         if any(not isinstance(value, str) or "secrets." in value for value in context.values()):
             continue
         if not isinstance(cwd, str) or not re.fullmatch(r"[\w./ -]+", cwd):
+            continue
+        if preview and ".." in PurePosixPath(cwd).parts:
             continue
         cwd = posixpath.normpath(cwd)
         if cwd.startswith("/") or ".." in PurePosixPath(cwd).parts:

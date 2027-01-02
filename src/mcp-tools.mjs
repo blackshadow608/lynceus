@@ -271,6 +271,11 @@ function doNow(f, steps, { running, paused }, waiting, started = 0) {
     if (pr) return [call(pr)];
     if (fix) return [call(fix, { round: fix.round })];
     if (read) return [`Wait for the PR review (${read.urls.join(' ')}), then ${call(read)}.`];
+    if (f.review.pr.needsLink) {
+      if (f.review.pr.reading) return ['The PR step is loading. Stop and check next again when the profile is ready.'];
+      if (f.review.pr.step) return [`Open PR is unavailable (${reason('open_pr')}). Tell the user and stop.`];
+      return ['Ask the user to manually open or link the PR, record **PR:** <url> in the home note and wait for approval. Stop here.'];
+    }
     if (review && f.progress.total && f.progress.done === f.progress.total) return [call(review)];
     return [`No "do" step fits now: ${reason('build') || 'no ticket is ready'}. Read "tickets ${f.key}": it says why each open ticket cannot start. If the cause is not yours to fix (an answer of the user, a blocker, a ticket that starts only on the page), tell the user and stop.`];
   }
@@ -445,7 +450,7 @@ export const TOOLS = [
   },
   {
     name: 'next',
-    description: 'Where one feature stands and what to do now: stage and what is missing to leave it, the queue run with its pause reason, working and waiting agents, what waits for the user, the usage meters, and a last "Do now:" line. Use it to decide the next step of a feature, and again after every "wait". Then make the call its "Do now:" line names.',
+    description: 'Where one feature stands and what to do now: stage and what is missing to leave it, the queue run with its pause reason, working and waiting agents, what waits for the user, the usage meters, and a last "Do now:" line. Use it to decide the next step of a feature, and again after every "wait". Follow "Do now:". Stop for an external PR even if review is still offered.',
     inputSchema: { type: 'object', properties: { key: { type: 'string', description: 'Feature key from "features".' } }, required: ['key'] },
     handler: async ({ key }) => fit(await nextText(keyOf(key)), 'read "agents <key>" and "tasks <key>" for the rest'),
   },
@@ -778,7 +783,7 @@ export const INSTRUCTIONS = [
   '',
   'Read "setup_preview <repo>" with optional package scope. Launch "guide_setup" or "guide_retrospective" only with repo and explicit user choice of provider (claude or codex).',
   'Driver loop (you take one feature through its stages):',
-  '1. "next <key>". 2. "do <key> <step>" for a step it offers (start a session, run the queue, make or remove a worktree, close). 3. "wait <key>": waits for item end, queue pause, agent input or stage change, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh, codex_estimate or health.',
+  '1. "next <key>". 2. "do <key> <step>" only as directed. Stop for a manual PR. Never repeat review to obtain PR approval. 3. "wait <key>": waits for item end, queue pause, agent input or stage change, or 4 minutes ("Nothing changed": call it again). 4. "next" again. Stop when the feature is ready to merge. "feature_new" makes a feature, "job" runs plugin_run, summary_rebuild, usage_refresh, codex_estimate or health.',
   'Do by yourself:',
   '- Answer a waiting agent from the plan: "agents", then "agent_reply" with the `fingerprint` it shows.',
   '- Continue a paused queue: read the reason in "next". Resume retries failed checks. Otherwise it skips the paused item ("Skip it and continue"): to keep it, finish and commit it and tick it done ("next" and "wait" then end the pause), or ask the user. A done item: commit what it left, then resume. With no item: fix the cause, then resume (force: ignore a busy session).',

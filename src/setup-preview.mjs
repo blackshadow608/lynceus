@@ -5,8 +5,9 @@ import { workflowFor } from './workflow-config.mjs';
 // Output is also read by agents. Send citations and familiar check names, never arbitrary arguments,
 // profile instructions, custom stage labels, condition expressions or snippets from a repository.
 const citation = value => /^[\p{L}\p{N}_.@+/: -]{1,200}$/u.test(value) ? value : '[inspect source locally]';
-const known = /^(?:(?:npm|pnpm|yarn|bun) (?:test|run (?:lint|check|typecheck|test))|make (?:check|lint|test)|go (?:test|vet) \.\/\.\.\.|node --test|(?:uv run )?(?:ruff check|pytest)(?: \.| src| tests)?)$/;
-function commandName(command, dir, scope) {
+const known = /^(?:(?:npm|pnpm|yarn|bun) (?:test|run (?:lint|check|typecheck|test|test-types|format:check))|make (?:check|lint|test)|go (?:test|vet) \.\/\.\.\.|node --test|(?:uv run )?(?:ruff check|pytest)(?: \.| src| tests)?)$/;
+function commandName(command, dir, scope, verifiedTarget = false) {
+  if (verifiedTarget && /^uv run --group dev (?:ruff check \w[\w.-]*(?:\/\w[\w.-]*)*|(?:--python \d{1,2}(?:\.\d{1,2}){0,2} )?pytest tests)\/$/.test(command)) return command;
   if (known.test(command)) return command;
   const target = path.posix.relative(dir, scope);
   if (target && command === `pytest ${target}/tests`) return command;
@@ -21,14 +22,15 @@ function eventOf(trigger) {
   return 'Verify events, branches and paths';
 }
 
-function evidence({ command, cwd, source, kind, rule, script, trigger, context }, scope) {
-  const check = `${commandName(command, cwd, scope)} · ${citation(source)}`;
+function evidence({ command, cwd, source, kind, rule, script, trigger, context, verifiedTarget }, scope) {
+  const check = `${commandName(command, cwd, scope, verifiedTarget)} · ${citation(source)}`;
   if (kind === 'CI') {
     // Detector projects context onto known platform values and presence flags.
     const environment = context.replace(/(?:job|step) if=verify/g, 'condition to verify');
     return `CI · ${eventOf(trigger)} · ${check} · cwd=${citation(cwd)} · ${environment}`;
   }
-  const label = rule ? 'Rule to verify' : kind === 'static' ? 'Static check candidate' : 'Review candidate';
+  const label = rule ? 'Rule to verify' : kind === 'static' ? 'Static check candidate'
+    : kind === 'script' ? 'Script candidate (inspect effects)' : 'Review candidate';
   const when = trigger || (kind === 'layout' ? 'suggested before review' : 'trigger unknown');
   return `${label} · ${check} · ${script ? 'package' : 'inferred'} cwd=${citation(cwd)} · ${when}`;
 }
@@ -85,9 +87,9 @@ export async function checkPreview({ repo, cwd, scope = '.' }) {
     }
   }
   if (profile.warnings?.length) details.push('Profile warnings. Verify sources before proposing changes.');
-  if (has('reviewed') && data.remote) details.push('Remote present. Normally verify PR approval separately.');
+  if (has('reviewed') && data.remote) details.push('Remote present. Standard review requires a linked, approved PR unless direct release is verified.');
   if (has('delivered')) details.push('Check merged PRs, local ancestry or a verified direct release.');
-  details.push('Queue, manual and CI checks have separate triggers. Verify cwd, tools, filters and environment. No host status checked.',
+  details.push('Queue, manual and CI checks have separate triggers. Verify cwd, tools, filters and environment. Inspect complex paths and shell steps manually. No host status checked.',
     ...checks.slice(0, 32));
   if (checks.length > 32) details.push(`${checks.length - 32} more. Narrow the scope or inspect sources.`);
   details.push('If authorized, record agreed scope and checks in the plan or ticket. Without a feature, repeat this preview with the same scope.');

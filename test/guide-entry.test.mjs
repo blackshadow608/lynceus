@@ -413,3 +413,67 @@ test('a spent Claude meter refuses an MCP guide without switching providers', as
   assert.equal(runs().length, count);
   assert.match((await call('setup', { ...args, provider: 'codex' })).content[0].text, /session: codex:/);
 });
+
+test('preview distinguishes package scripts, a wrapped rule, a literal cd and a scoped Ruff target', async () => {
+  const dir = at('projects/web');
+  const files = {
+    'client/package.json': JSON.stringify({ scripts: {
+      lint: 'oxlint --deny-warnings && tsc --p tsconfig.app.json', 'format:check': 'oxfmt --check .',
+      'test-types': 'tsc', test: 'vitest run', 'lint:fix': 'oxlint --fix', 'test-PRIVATE': 'touch marker',
+    } }),
+    'client/pnpm-lock.yaml': '',
+    'client/CONTRIBUTING.md': 'Please run `pnpm test` and `pnpm\nrun test-types` before submitting pull requests.\n',
+    'client/AGENTS.md': 'Run `uv run --group dev ruff check src/` before review.\nRun `uv run --group dev --python 3.11 pytest tests/`.\n',
+    'client/src/lib.py': '',
+    'client/tests/test_lib.py': '',
+    '.github/workflows/ui.yml': `on: pull_request
+jobs:
+  verify:
+    if: inputs.PRIVATE
+    steps:
+      - run: cd client && pnpm test
+      - run: pnpm run test-types
+        working-directory: client
+      - run: uv run --group dev ruff check client/src/
+      - run: uv run --group PRIVATE ruff check client/src/
+      - run: uv run --group dev ruff check client/PRIVATE/
+      - run: cd client && pnpm test --PRIVATE
+      - run: cd client && pnpm test && touch marker
+      - run: cd ../PRIVATE && pnpm test
+      - run: cd client && cd src && pnpm test
+      - run: cd client && pnpm test
+        working-directory: PRIVATE
+      - run: uv run --group dev pytest tests/
+        working-directory: client
+      - run: uv run --group dev --python PRIVATE pytest tests/
+        working-directory: client
+      - run: uv run --group dev pytest tests/ --PRIVATE
+        working-directory: client
+      - run: uv run --group PRIVATE pytest tests/
+        working-directory: client
+`,
+  };
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  execFileSync('git', ['add', '--', ...Object.keys(files)], { cwd: dir });
+  const { text, form } = (await preview('web', 'client')).body;
+  assert.equal(text, (await inspect('web', 'client')).content[0].text);
+  assert.match(text, /uv run --group dev --python 3\.11 pytest tests\/ .*client\/AGENTS.md:2/);
+  assert.match(text, /CI .*uv run --group dev pytest tests\/ .*ui.yml:18.*cwd=client/);
+  assert.equal(text.match(/uv run --group dev .*?pytest tests\//g)?.length, 2);
+  assert.match(text, /uv run --group dev ruff check src\/ .*client\/AGENTS.md:1.*inferred cwd=client/);
+  assert.match(text, /pnpm run lint .*client\/package.json:1/);
+  assert.match(text, /pnpm run format:check .*client\/package.json:1/);
+  assert.match(text, /pnpm run test-types .*CONTRIBUTING.md:1-2.*before submitting pull requests/);
+  assert.match(text, /CI .*pnpm run test-types .*ui.yml:7.*cwd=client/);
+  assert.match(text, /CI .*pnpm test .*ui.yml:6 .*cwd=client .*condition to verify.*cd/);
+  assert.match(text, /CI .*uv run --group dev ruff check client\/src\/ .*ui.yml:9.*cwd=\./);
+  assert.equal(text.split('\n').filter(x => x.startsWith('CI ') && x.includes('pnpm test')).length, 1);
+  assert.doesNotMatch(JSON.stringify({ text, form }), /PRIVATE|touch marker|lint:fix|--deny-warnings|tsconfig.app/);
+  assert.ok(!fs.existsSync(path.join(dir, 'client/marker')));
+  fs.renameSync(path.join(dir, 'client/tests'), path.join(dir, 'client/saved'));
+  fs.symlinkSync(at('projects/api'), path.join(dir, 'client/tests'));
+  assert.doesNotMatch((await inspect('web', 'client')).content[0].text, /uv run .*pytest tests/);
+});

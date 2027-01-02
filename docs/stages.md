@@ -106,3 +106,5 @@ After planning or review, the board and MCP hide the exact generated planning pl
 ## Agreed checks across sessions
 
 Planning can preserve agreed scope and checks in an authorized plan or ticket edit. Review reads those notes in a fresh session and records Check evidence before the Date header of the authorized code round. Deliver points to the ticket folder and the latest matching code round, excluding ticket reviews and other repositories. A legacy round without Repo belongs to the feature repository. Recheck the actual worktree, conditions, local edits and exact SHA. A review does not give permission to merge. These prompts add no parser, automatic check, permission or stage transition. See [the setup guide](guides/workflow-setup.md#carry-agreed-checks-into-review).
+
+For the MCP recommendation, the same readiness facts as the PR button identify a missing PR link. When no opening step is configured, the driver stops for a manual link and approval. The review tab and its actions stay available. A clean round is a fact about the recorded comments. It has no automatic binding to the current commit. Check the reviewed revision again if the work changed.

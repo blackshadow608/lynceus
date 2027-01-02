@@ -128,6 +128,7 @@ test('instructions: under 4,096 characters, every tool named in double quotes ex
   assert.match(text, /Before step close, and before any merge/);
   assert.match(text, /usage limit is spent/);
   assert.match(text, /plan has no answer/);
+  assert.match(text, /Stop for a manual PR/);
   assert.match(text, /does not call "do", "feature_new", "job", "guide_setup", "guide_retrospective", "wait", "queue_op", "agent_reply" or "agent_stop"/);
   // The jobs the instructions name are the jobs "job" runs.
   const jobs = /"job" runs ([a-z_, ]+?) or ([a-z_]+)\./.exec(text);
@@ -1128,4 +1129,69 @@ for (const check of ['round conflict', 'Deliver placeholders']) test('manual rev
       assert.ok((await okText('next', { key })).includes(value));
     }
   }
+});
+
+test('next stops at a missing external PR only after local review, also under a renamed stage', async t => {
+  const clean = '# Review round 1\n**Review:** No findings\n';
+  const url = 'https://github.com/example/checks/pull/12';
+  const home = '# Gate\n\n## Tasks\n- [x] Built\n';
+  const nx = key => okText('next', { key });
+  const action = text => text.split('\n').filter(l => l.startsWith('Do now:')).join('\n');
+  const manual = /^Do now: .*manually.*\*\*PR:\*\*.*approval.*stop/i;
+  for (const repo of ['outside', 'localonly', 'autopr']) {
+    const dir = path.join(projects, repo);
+    fs.mkdirSync(dir);
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+    if (repo !== 'localonly') git(dir, 'remote', 'add', 'origin', 'https://example.invalid/r.git');
+    if (repo === 'autopr') fs.writeFileSync(path.join(root, 'profiles/autopr.json'), JSON.stringify({
+      source: 'test', config: { review: { pr: '/open' } }
+    }));
+    put('Plans/' + repo + '/gate.md', home);
+    put('Plans/' + repo + '/gate/reviews/round-1.md', clean);
+  }
+  const key = 'outside/gate';
+  const detail = () => page('/api/feature?key=' + key);
+  assert.ok(await until(async () => !(await detail()).review.pr.reading));
+  const first = await nx(key);
+  assert.match(action(first), manual);
+  assert.doesNotMatch(action(first), /do \{|review session/i);
+  assert.equal(action(await nx(key)), action(first));
+  assert.match(first, /Manual review: note_act/);
+  const f = await detail();
+  assert.ok(f.steps.some(s => s.step === 'review' && s.offered));
+  assert.ok(!f.steps.some(s => ['deliver', 'open_pr'].includes(s.step) && s.offered));
+  assert.match(action(await nx('localonly/gate')), /"step":"deliver"/);
+  assert.ok(await until(async () => action(await nx('autopr/gate')).includes('"step":"open_pr"')));
+  fs.writeFileSync(local, JSON.stringify({ workflows: { outside: customStages } }));
+  t.after(() => fs.unlinkSync(local));
+  assert.match(await nx(key), /stage Make/);
+  assert.match(action(await nx(key)), manual);
+  const other = 'outside/other';
+  put('Plans/' + other + '.md', '# Other\n');
+  const ticket = 'Plans/' + other + '/issues/01-one.md';
+  put(ticket, '# One\n**Status:** done\n');
+  assert.match(action(await nx(other)), /"step":"review"/);
+  const review = 'Plans/' + other + '/reviews/round-';
+  put(review + '1.md', '# Review\n**Kind:** tickets\n**Review:** No findings\n');
+  assert.match(action(await nx(other)), /"step":"review"/);
+  put(review + '2.md', clean);
+  assert.match(action(await nx(other)), manual);
+  put(ticket, '# One\n**Status:** ready-for-agent\n**Model:** haiku\n');
+  assert.match(action(await nx(other)), /"step":"build"/);
+  put(ticket, '# One\n**Status:** done\n');
+  put(review + '3.md', '# Review round 3\n');
+  assert.match(action(await nx(other)), /"step":"review"/);
+  put(review + '3.md', '# Review\n- [ ] Fix\n');
+  assert.match(action(await nx(other)), /"step":"fix_all"/);
+  put(review + '4.md', clean);
+  assert.doesNotMatch(action(await nx(other)), manual);
+  const state = reviewDecision => fs.writeFileSync(path.join(root, 'gh.json'), JSON.stringify({ [url]: { state: 'OPEN', reviewDecision } }));
+  state('REVIEW_REQUIRED');
+  put('Plans/' + key + '.md', home.replace('# Gate', '# Gate\n**PR:** ' + url));
+  assert.match(action(await nx(key)), /Wait for the PR review/);
+  assert.equal((await detail()).deliver.open, false);
+  state('APPROVED');
+  assert.ok(await until(async () => (await detail()).deliver.open));
+  assert.match(action(await nx(key)), /"step":"deliver"/);
 });

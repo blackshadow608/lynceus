@@ -474,3 +474,59 @@ jobs:
     assert "make lint" not in to_json(detect(root / "schema"))
     assert not any(c["command"] == "go test ./..." for c in setup_preview(root / "client")["checks"])
     assert "checks.run" not in detect(root / "schema").keys
+
+
+def test_literal_ci_directory_and_preview_only_script_evidence(tmp_path):
+    root = make_repo(tmp_path / "r", {
+        "packages/ui/package.json": json.dumps({"scripts": {
+            "test-types": "tsc", "format:check": "oxfmt --check .", "test": "vitest run",
+            "lint": "oxlint --fix", "check": "tsc && touch marker",
+        }}),
+        "packages/ui/CONTRIBUTING.md": "Run `npm\nrun test-types` before submitting pull requests.",
+        ".github/workflows/client.yml": """on: pull_request
+jobs:
+  unit:
+    defaults:
+      run:
+        working-directory: packages
+    steps:
+      - run: cd ./ui && npm test
+      - run: cd ../untracked && npm test
+      - run: cd ui && npm run test-types
+      - run: cd ui && cd absent && npm test
+""",
+    })
+    checks = setup_preview(root / "packages/ui")["checks"]
+    assert [(c["command"], c["cwd"]) for c in checks if c["kind"] == "CI"] == [
+        ("npm test", "packages/ui"), ("npm run test-types", "packages/ui")]
+    assert any(c["source"].endswith("CONTRIBUTING.md:1-2") and c["command"] == "npm run test-types" for c in checks)
+    assert any(c["command"] == "npm run format:check" for c in checks)
+    assert not any(c["command"] in ("npm run lint", "npm run check") for c in checks)
+    assert "checks.run" not in values(root)
+
+
+def test_dev_group_preview_only_validates_literal_tracked_targets(tmp_path):
+    root = make_repo(tmp_path / "r", {
+        "tests/test_a.py": "",
+        "package.json": json.dumps({"scripts": {"format:check": "oxfmt --write ."}}),
+        ".github/workflows/simple.yml": """on: pull_request
+jobs:
+  verify:
+    steps:
+      - run: uv run --group dev pytest tests/
+      - run: uv run --group dev --python 3.11 pytest tests/
+      - run: uv run --group dev --python PRIVATE pytest tests/
+      - run: uv run --group dev pytest tests/ --PRIVATE
+      - run: uv run --group dev ruff check missing/
+      - run: uv run --group PRIVATE pytest tests/
+      - run: pytest --name PRIVATE
+        if: inputs.PRIVATE
+""",
+    })
+    checks = setup_preview(root)["checks"]
+    assert [c["command"] for c in checks if c["command"]] == [
+        "uv run --group dev pytest tests/", "uv run --group dev --python 3.11 pytest tests/"]
+    assert all(c.get("verifiedTarget") for c in checks if c["command"])
+    assert "PRIVATE" not in json.dumps(checks)
+    git(root, "rm", "--cached", "-q", "tests/test_a.py")
+    assert not any(c["command"] for c in setup_preview(root)["checks"])

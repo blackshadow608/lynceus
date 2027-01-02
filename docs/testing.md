@@ -92,3 +92,5 @@ In the preflight suite the checkout-local parser case awaits profile warming as 
 ## Setup preview isolation and handoff
 
 The guide entry suite observes the real server’s profile notifications and session directory scans, SQLite data version and a scratch note after the 100 ms retry window. Exercise HTTP and MCP with cold and changed profiles. Verify ordinary Rules still publishes and synthetic private values stay out of responses. Review and Deliver run through both stub adapters on actual worktrees. A fixture supplies a prior SHA and additional unrelated rounds. Tests verify the references and instructions sent, without claiming an agent performed the checks.
+
+Run `node --test test/mcp.test.mjs test/guide-entry.test.mjs` to check the manual PR stop and setup preview. The PR test exercises repeated calls, changes in work and review state, a custom stage, profile opening and stubbed approval. Preview compares actual HTTP and MCP output including grouped uv checks, wrapped commands and a literal CI directory change. The detector tests also check removal from the index, write flags and omitted arguments.
