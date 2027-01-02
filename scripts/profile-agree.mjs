@@ -25,6 +25,7 @@ const files = args.map((f) => path.resolve(process.env.INIT_CWD || process.cwd()
 for (const f of files) if (!fs.existsSync(f)) fail(`${f}: no such file`);
 
 const python = await pythonFile();
+if (!python) fail('Choose a Python interpreter outside the projects folder.');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lynceus-agree-'));
 let read, error;
 try {

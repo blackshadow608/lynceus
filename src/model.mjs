@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { setupState } from './setup-state.mjs';
 import { guideLaunch } from './rules.mjs';
-import { reviewFolder, reviewFacts, tasksOf, scanVault, scanQueue, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
+import { planningNext, planningNow, reviewFolder, reviewFacts, tasksOf, scanVault, scanQueue, taskRepo, rankOf, readDoc, taskRunInput, waitsWhy, prStepOf, cleanupEligible } from './vault.mjs';
 import { profileOf, profileNow, profileLabel, profileReference, featureBranch } from './profile.mjs';
 import { hasRemote, mainOf } from './stagegit.mjs';
 import { ownerOf, needsOf, taskBoard, shutFeature } from './taskboard.mjs';
@@ -186,9 +186,8 @@ const needsMeItems = (f) => [
 ];
 
 // The next step: what the note says, or else the first item that is not done.
-function nextOf(f) {
+function nextOf(f, said) {
   if (f.release && f.monitoring && !f.finished) return { state: null, text: f.monitoring.reason };
-  const said = kvOf(f, /^next/i);
   if (said) return { state: null, text: said };
   if (f.release) return { state: null, text: f.finished ? 'Finish cleanup and close the feature' : `Monitor ${f.release.tag}` };
   if (f.unverified) return { state: null, text: 'Check the direct release evidence or use the normal delivery process' };
@@ -366,6 +365,13 @@ function stagesWithMoves(f) {
 
 const brief = (f) => {
   const checks = checksOf(f);
+  // Only suppress the exact starter text in the read model. Keep the note
+  // intact and let the current stage and real open items supply the guidance.
+  const planned = f.finished || f.stages.some(s => s.state === 'done' && ['hasPlan', 'hasTickets', 'reviewed'].includes(s.done));
+  const nowText = kvOf(f, /^now/i), nextText = kvOf(f, /^next/i);
+  const date = nowText.match(/^Created (\d{4}-\d{2}-\d{2})\./)?.[1];
+  const now = planned && date && nowText === planningNow(date) ? '' : nowText;
+  const next = planned && nextText === planningNext ? '' : nextText;
   const [tree] = f.worktrees;
   const agents = { working: linkedAgents(f, 'working'), waiting: linkedAgents(f, 'waiting') };
   return {
@@ -385,7 +391,7 @@ const brief = (f) => {
     doing: newestDoing(f),
     release: f.release, monitoring: f.monitoring, monitorPolicy: f.monitoring ? kvOf(f, /^monitoring$/i) : null,
     failedChecks: checks.failed.length, passedCheck: checks.passed,
-    next: kvOf(f, /^next/i), now: kvOf(f, /^now/i), nextStep: nextOf(f),
+    next, now, nextStep: nextOf(f, next),
     ...health(f),
   };
 };

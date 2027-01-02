@@ -1,4 +1,4 @@
-import { test, mock, after } from 'node:test';
+import { test, mock, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -69,7 +69,7 @@ process.env.CALLS = calls;
 delete process.env.MODE;
 const { preflightFor } = await import('../src/preflight.mjs');
 
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
 
 // The CLI and sign-in rows are cached per provider and executable for 60 s: jump past that window
 // before a case that needs a fresh run, so cases do not see another case's cached pass/fail by accident.
@@ -325,6 +325,7 @@ async function startServer(mode = 'ok', env = {}) {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  servers.push(child);
   let log = '';
   child.stderr.on('data', (c) => { log += c; });
   await new Promise((resolve, reject) => {
@@ -333,15 +334,21 @@ async function startServer(mode = 'ok', env = {}) {
     setTimeout(() => reject(new Error(`server did not start: ${log}`)), 20_000).unref();
   });
   child.removeAllListeners('exit');
-  servers.push(child);
   const base = `http://127.0.0.1:${port}`;
   return {
     base,
     post: (r, body) => fetch(base + r, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }),
   };
 }
-after(async () => {
-  for (const c of servers) if (c.exitCode === null) await new Promise((r) => { c.once('exit', r); c.kill(); });
+// Stop each test's servers before removing the shared files they watch.
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map(async child => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await new Promise(resolve => {
+      child.once('exit', resolve);
+      child.kill();
+    });
+  }));
 });
 
 test('POST /api/preflight refuses a provider this install does not offer', async () => {
@@ -806,6 +813,8 @@ test('a provider replaced during model lookup cannot dispatch the turn', async (
 
 test('a broken or checkout-local parser cannot establish trust or run a local probe', async () => {
   const { dir, file, invocations } = localCodex('no-parser');
+  // Force startup profile warming even when running this case on its own.
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
   const server = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli' });
   for (const invalid of ['false', '"trusted"\n[broken']) {
     fs.writeFileSync(path.join(codexHomeDir, 'config.toml'), '[projects."' + dir + '"]\ntrust_level = ' + invalid);
@@ -818,6 +827,12 @@ test('a broken or checkout-local parser cannot establish trust or run a local pr
     const settings = path.join(root, 'unsafe-python.json');
     fs.writeFileSync(settings, JSON.stringify({ profile: { python } }));
     const s = await startServer('ok', { LYNCEUS_CODEX: './fixture-cli', LYNCEUS_CONFIG_LOCAL: settings });
+    // Also await the startup operation directly. The server may finish
+    // readiness before it has even started probing the profile interpreter.
+    execFileSync(process.execPath, ['--input-type=module', '-e',
+      'import { warmProfiles } from "./src/profile.mjs"; await warmProfiles([process.argv[1]])', dir],
+    { cwd: path.resolve(here, '..'), env: { ...process.env, LYNCEUS_CONFIG_LOCAL: settings,
+      LYNCEUS_PROJECTS: projects, LYNCEUS_PROFILE_CMD: '' } });
     const answer = await (await s.post('/api/preflight', { provider: 'codex', dir })).json();
     assert.deepEqual(answer.checks.map(c => c.status), ['skip', 'skip', 'warn']);
     assert.equal(answer.blocked, false);

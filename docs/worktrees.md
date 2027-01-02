@@ -26,3 +26,5 @@ The [release driver](releases.md#finish-a-verified-release) has standing approva
 ## Feature creation and review
 
 The feature identifier names both the note and worktree. A Russian display title stays intact. Its default identifier uses transliteration. An explicit identifier accepts 1–60 lowercase ASCII letters, digits and internal hyphens. The names project, reviews and issues are reserved. A conflicting note or directory requires choosing another identifier.
+
+A base refusal on MCP reports the checkout, default and comparison failure. Only verified local tips are listed as choices. A missing remote-tracking tip is never silently replaced by the checkout. Both entry points recheck the selected branch before creating anything.

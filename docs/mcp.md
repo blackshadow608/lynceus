@@ -180,3 +180,5 @@ Expired usage windows omit the previous percentage. The old marker applies to ag
 ## Feature creation and review
 
 Use feature_new with a display title and optional slug. Russian letters transliterate automatically. Supply a different slug after a collision. For a manual review read next and use note_act with action round. Pass folder (Plans/repo/slug), expect (the next round number) and comments (one string per finding) in args. To record a completed review without findings explicitly send clean true and comments []. Re-read next on a conflict. The first save creates the review folder when needed.
+
+When the checkout and default branch differ or cannot be compared, `feature_new` and `worktree_make` explain the comparison and list only locally resolvable base choices. Confirm the base before retrying. A conflict saving a round names the feature and latest round. Read `next` and the saved review before considering another round. Retrying the same number never overwrites the review. After planning, exact starter Now and Next lines no longer appear in status responses. The note retains them until the author edits it.

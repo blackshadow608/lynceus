@@ -19,6 +19,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_scope import ci_runs, package_evidence, related  # noqa: E402
 from delivery_config import CONFIG_RELPATH, DEFAULT_MONITOR_SUCCESS, _squash  # noqa: E402
 
 SECTIONS = ("git", "worktree", "checks", "review", "deliver", "monitor", "done")
@@ -43,7 +44,13 @@ class Repo:
         top = self.git("rev-parse", "--show-toplevel")
         if not top:
             raise DetectError("this folder has no git working tree")
+        self.start = self.root
         self.root = Path(top).resolve()
+        if not self.start.is_relative_to(self.root):
+            raise DetectError("the selection is outside the working tree")
+        self.scope = self.start.relative_to(self.root).as_posix()
+        if not self.scope.isprintable():
+            raise DetectError("unsupported control character in selection")
         listed = self.git("ls-files", "-z")
         self.tracked = sorted({f for f in listed.split("\0") if f})
         self._lines: dict[str, list[str]] = {}
@@ -400,12 +407,12 @@ def detect_worktree(repo: Repo, out: Proposal) -> None:
                                    "needs them fails in a new worktree until something installs them.")
 
 
-def package_scripts(repo: Repo) -> tuple[str, dict[str, str], dict[str, int]]:
-    """(package manager, scripts, line of each script) of the root package.json."""
-    manager = next((m for m, f in (("pnpm", "pnpm-lock.yaml"), ("yarn", "yarn.lock"), ("bun", "bun.lock")) if f in repo.tracked), "npm")
-    if "package.json" not in repo.tracked:
+def package_scripts(repo: Repo, prefix: str = "") -> tuple[str, dict[str, str], dict[str, int]]:
+    """(package manager, scripts, line of each script) of the selected package.json."""
+    manager = next((m for m, f in (("pnpm", "pnpm-lock.yaml"), ("yarn", "yarn.lock"), ("bun", "bun.lock")) if prefix + f in repo.tracked), "npm")
+    if prefix + "package.json" not in repo.tracked:
         return manager, {}, {}
-    lines = repo.lines("package.json")
+    lines = repo.lines(prefix + "package.json")
     try:
         raw = json.loads("\n".join(lines)).get("scripts")
         scripts = {k: v for k, v in raw.items() if isinstance(v, str)}
@@ -419,30 +426,46 @@ def package_scripts(repo: Repo) -> tuple[str, dict[str, str], dict[str, int]]:
 
 
 def detect_checks(repo: Repo, out: Proposal) -> None:
-    manager, scripts, where = package_scripts(repo)
+    scoped = repo.scope != "."
     found = []
-    for order, rel in enumerate(rule_docs(repo)):
-        for c in commands_in(repo, rel):
-            kind = classify(c["cmd"], scripts)
-            if kind:
-                found.append({**c, **kind, "order": order})
-    for name in ("lint", "typecheck", "check", "test"):
-        if where.get(name):
-            cmd = f"{manager} test" if name == "test" else f"{manager} run {name}"
-            kind = classify(cmd, scripts)
-            if kind:
-                found.append({**kind, "cmd": cmd, "file": "package.json", "line": where[name], "raw": f'"{name}"',
-                              "local": False, "required": True, "order": 1000})
+    if scoped:
+        out.notes.append(f"Check scope: {repo.scope} relative to the Git root. Git and delivery policies remain repository-wide. "
+                         "Candidates do not replace configured checks.")
+        package_evidence(repo, out)
+    # A local rule supplements the policies at its ancestors. Neither a
+    # package script nor a scoped command is a repository-wide queue check.
+    scope = PurePosixPath(repo.scope)
+    for folder in (scope, *scope.parents):
+        cwd = str(folder)
+        prefix = "" if cwd == "." else cwd + "/"
+        manager, scripts, where = package_scripts(repo, prefix)
+        docs = rule_docs(repo) if not prefix else [
+            prefix + f for f in ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")
+            if prefix + f in repo.tracked]
+        for order, rel in enumerate(docs):
+            for c in commands_in(repo, rel):
+                kind = classify(c["cmd"], scripts)
+                if kind and related(repo.scope, cwd, c["cmd"]):
+                    found.append({**c, **kind, "order": order, "cwd": cwd})
+        for name in ("lint", "typecheck", "check", "test"):
+            if where.get(name):
+                cmd = f"{manager} test" if name == "test" else f"{manager} run {name}"
+                kind = classify(cmd, scripts)
+                if kind:
+                    found.append({**kind, "cmd": cmd, "file": prefix + "package.json", "line": where[name],
+                                  "raw": f'"{name}"', "local": False, "required": True, "order": 1000, "cwd": cwd})
     # One command per tool: the one said to be for a local run, then one started by the project's runner, then the
     # shortest (an example with paths is longer), then the most binding document.
     rank = lambda c: (not c["local"], not c["runner"], len(c["cmd"].split()), c["order"], c["line"])  # noqa: E731
     best = {}
-    for c in sorted((c for c in found if c["kind"] == "static" and c["required"]), key=rank):
+    for c in sorted((c for c in found if not scoped and c["kind"] == "static" and c["required"]), key=rank):
         src = source(repo, c["file"], c["line"], c["raw"])
         if src and c["key"] not in best:
             best[c["key"]] = {**c, "src": src}
     chosen = sorted(best.values(), key=lambda c: (c["order"], c["line"], c["cmd"]))
-    if chosen:
+    if scoped:
+        out.miss("checks.run", "a package selection cannot set repository-wide automatic checks.")
+    elif chosen:
         out.put_list("checks.run", [(c["cmd"], c["src"], None) for c in chosen])
     else:
         out.miss("checks.run", "no document requires a static check and package.json has no lint, typecheck or check "
@@ -451,22 +474,26 @@ def detect_checks(repo: Repo, out: Proposal) -> None:
     # use a different OS or working directory. Never promote it to checks.run.
     candidates = {}
     for c in sorted(found, key=rank):
-        if c["kind"] == "static" and c["key"] not in best:
-            candidates.setdefault(c["cmd"], []).append(f'{c["file"]}:{c["line"]}')
+        if scoped or (c["kind"] == "static" and c["key"] not in best):
+            candidates.setdefault(c["cmd"], []).append(f'{c["file"]}:{c["line"]}, cwd={c["cwd"]}')
     for rel in repo.tracked:
         if not re.fullmatch(r"\.github/workflows/[\w.-]+\.ya?ml", rel):
             continue
-        for number, line in enumerate(repo.lines(rel), 1):
-            match = re.fullmatch(r"\s*(?:-\s+)?run:\s+([^#]+)", line)
-            if not match:
+        if not rel.isprintable():
+            continue
+        for number, cmd, cwd, context in ci_runs(repo.lines(rel)):
+            if not related(repo.scope, cwd, cmd):
                 continue
-            cmd = match[1].strip()
-            kind = classify(cmd, scripts)
-            if kind and kind["kind"] == "static" and kind["key"] not in best:
-                candidates.setdefault(cmd, []).append(f"CI {rel}:{number}")
+            local_scripts = package_scripts(repo, cwd + "/")[1] if cwd != "." else scripts
+            kind = classify(cmd, local_scripts)
+            if kind and (scoped or kind["kind"] == "static"):
+                detail = f", {context}" if context else ""
+                candidates.setdefault(cmd, []).append(f"CI {rel}:{number}, cwd={cwd}{detail}")
     for cmd, sources in candidates.items():
         out.notes.append(f"checks.run candidate (not proposed or run): {cmd} ({', '.join(sources)}). "
                          "Verify its directory and requirements before approval.")
+    if scoped:
+        return
     suites = sorted((c for c in found if c["kind"] == "suite"), key=lambda c: (len(c["cmd"].split()), c["order"], c["line"]))
     if suites:
         s = suites[0]

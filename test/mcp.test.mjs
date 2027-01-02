@@ -1099,3 +1099,33 @@ test('MCP Cyrillic title, ID conflict and first manual review without a folder',
   await okText('note_act', { action: 'round', args: { folder: 'Plans/' + key, expect: 1, clean: true, comments: [] } });
   assert.equal((await page('/api/feature?key=' + encodeURIComponent(key))).review.rounds[0].status, 'clean');
 });
+
+for (const check of ['round conflict', 'Deliver placeholders']) test('manual review: ' + check, async () => {
+  const slug = check.startsWith('round') ? 'race' : 'template';
+  const repo = 'manual' + slug, key = repo + '/' + slug, file = 'Plans/' + key + '.md';
+  const dir = path.join(projects, repo);
+  fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+  await okText('feature_new', { repo, title: slug });
+  await okText('decision_add', { file, text: 'Read it', why: 'Review' });
+  await okText('task_add', { file, owner: 'ai', repo, text: 'Read', done_when: 'Read it' });
+  await okText('task_set', { file, line: '- [ ] #ai Read', field: 'state', value: 'done' });
+  const request = { action: 'round', args: { folder: 'Plans/' + key, expect: 1, clean: true, comments: [] } };
+  const before = fs.readFileSync(path.join(vault, file), 'utf8');
+  await okText('note_act', request);
+  if (slug === 'race') {
+    await refusal('note_act', request, /round 1.*manualrace\/race.*next.*"expect":2/i);
+    assert.deepEqual(fs.readdirSync(path.join(vault, request.args.folder, 'reviews')), ['round-1.md']);
+  } else {
+    const next = await okText('next', { key });
+    assert.match(next, /stage Deliver/);
+    assert.doesNotMatch(next, /Not planned yet|Start a planning session/);
+    assert.equal(fs.readFileSync(path.join(vault, file), 'utf8'), before);
+    for (const k of ['Now', 'Next']) {
+      const value = 'Start a planning session: my words for ' + k;
+      await okText('note_act', { action: 'key', args: { file, key: k, value } });
+      assert.ok((await okText('next', { key })).includes(value));
+    }
+  }
+});

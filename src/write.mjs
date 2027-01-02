@@ -5,7 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { config, today } from './config.mjs';
 import { canMove } from './workflow-config.mjs';
-import { reviewFacts, reviewFolder, ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo, headerField } from './vault.mjs';
+import { planningNext, planningNow, reviewFacts, reviewFolder, ROUND_RE, roundFile, scanVault, SKIP_QUEUE, NO_WRITE, INBOX, KIND_LINE, tasksOf, taskRepo, headerField } from './vault.mjs';
 import { pluginOfNote, runningNow } from './plugins.mjs';
 import { PR_URL } from './stagegit.mjs';
 import { TASK, fenced, subLines, checkPriority, setPriority, setDoneDate, setWeek, setDue, checkWeek, checkDue, setWords, checkWords, setKey, setOwner, checkKey, ownerOf } from './markers.mjs';
@@ -639,6 +639,16 @@ const actions = {
     if (!rel || folder !== rel) throw new Error('This folder is not a feature folder.');
     const dir = path.join(config.vault, rel);
     if (typeof clean !== 'boolean' || !Array.isArray(comments)) throw new Error('Invalid review form.');
+    const reviews = path.join(dir, 'reviews');
+    const latest = () => fs.existsSync(reviews) ? Math.max(0, ...fs.readdirSync(reviews).map(name => Number(name.match(ROUND_RE)?.[1] || 0))) : 0;
+    const n = latest() + 1;
+    const conflict = () => {
+      const last = latest();
+      return Object.assign(new Conflict(`Another round was saved. Latest round ${last} for ${feature.key}. Reload and try again.`),
+        { roundKey: feature.key, nextRound: last + 1 });
+    };
+    if (expect != null && Number(expect) !== n) throw conflict();
+    if (!feature.folder && expect == null) throw new Error('Specify the expected round number.');
     if (clean) {
       if (comments.length || prs.length || !Number.isSafeInteger(expect)) throw new Error('Confirm a manual review with no comments and the expected round number.');
       if (feature.rounds.some(r => r.done !== r.total)) throw new Error('Resolve open comments first.');
@@ -648,15 +658,15 @@ const actions = {
     const lines = comments.map((c) => oneLine(c).replace(/^(?:[-*]|\d+[.)])\s+(?:\[.\]\s+)?/, '').replace(/#(ai|me)\b/g, '$1')).filter(Boolean);
     if (!clean && !lines.length) throw new Error('Write at least one comment.');
     if (lines.length > 50) throw new Error('A round holds at most 50 comments. Split it in two rounds.');
-    const reviews = path.join(dir, 'reviews');
-    const last = fs.existsSync(reviews) ? Math.max(0, ...fs.readdirSync(reviews).map((n) => Number(n.match(ROUND_RE)?.[1] || 0))) : 0;
-    const n = last + 1;
-    if (expect != null && Number(expect) !== n) throw new Conflict('Another round was saved since this page loaded. Reload and try again.');
-    if (!feature.folder && expect == null) throw new Error('Specify the expected round number.');
-    if (!feature.folder) fs.mkdirSync(dir);
-    if (!fs.existsSync(reviews)) fs.mkdirSync(reviews);
     const body = [`# Review round ${n} — ${oneLine(title) || path.basename(dir)}`, '', `**Round:** ${n}`, `**Date:** ${today()}`, ...(clean ? ['**Review:** No findings'] : []), ...(prs.length ? [`**PR:** ${prs.join(' ')}`] : []), '', '## Comments', '', ...lines.map((l) => `- [ ] ${l}`), ''];
-    fs.writeFileSync(path.join(config.vault, roundFile(rel, n)), body.join('\n'), { flag: 'wx' });
+    try {
+      if (!feature.folder) fs.mkdirSync(dir);
+      if (!fs.existsSync(reviews)) fs.mkdirSync(reviews);
+      fs.writeFileSync(path.join(config.vault, roundFile(rel, n)), body.join('\n'), { flag: 'wx' });
+    } catch (e) {
+      if (e.code === 'EEXIST' && reviewFolder(feature) && latest() >= n) throw conflict();
+      throw e;
+    }
   },
 
   decision({ file, text, why }) {
@@ -793,8 +803,8 @@ actions.newFeature = ({ repo, title, problem, goal, slug: requested }) => {
     `**Problem:** ${oneLine(problem) || 'Not written yet.'}`, '',
     `**Goal:** ${oneLine(goal) || 'Not written yet.'}`, '',
     '**Kind:** feature', '',
-    `**Now:** Created ${today()}. Not planned yet.`, '',
-    '**Next:** Start a planning session: agree on the problem and the approach, then write the spec and the tickets.', '',
+    `**Now:** ${planningNow(today())}`, '',
+    '**Next:** ' + planningNext, '',
     '## Decisions', '', '## Open questions', '', '## Tasks', '',
   ].join('\n'), { flag: 'wx' });
   return { key: `${folder}/${slug}`, file: `Plans/${folder}/${slug}.md`, repo: folder, slug };

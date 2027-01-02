@@ -225,3 +225,7 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2027-01-02 Keep outstanding code comments across rounds and distinguish clean reviews from incomplete notes — why: another round cannot resolve an earlier finding by omission.
 - 2027-01-02 Share transliteration and allow a separate safe identifier — why: Russian titles must survive collisions unchanged.
 - 2027-01-02 Show optional and CI static checks as sourced candidates and screen contribution guides for delivery steps — why: discovery alone gives no authority to run commands or infer a release procedure.
+- 2027-01-02 Keep the selected directory separate from the Git root and report scoped checks only as candidates — why: one package cannot define the queue command for every other package.
+- 2027-01-02 Include usable base choices and review recovery in MCP refusals — why: a panel reload or a task listing cannot resolve those conflicts.
+- 2027-01-02 Hide exact planning placeholders after planning in the read model — why: task progress can outlive the template and author edits must survive.
+- 2027-01-02 Reject interpreters under managed projects during profile loading — why: startup warming can otherwise execute a checkout file independently of trust checks.

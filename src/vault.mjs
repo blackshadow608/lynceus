@@ -508,7 +508,9 @@ function roundsOf(f) {
     }).sort((a, b) => b.n - a.n);
 }
 
-// The mark of a loose plan note that is a feature: a `**Stage:**` line (old notes) or `**Kind:** feature`.
+export const planningNext = 'Start a planning session: agree on the problem and the approach, then write the spec and the tickets.';
+export const planningNow = date => `Created ${date}. Not planned yet.`;
+// The mark on a loose feature in addition to the older Stage line.
 export const KIND_LINE = /^\*\*Kind:\*\*\s*feature\b/im;
 export const isFeatureNote = (md) => /^\*\*Stage:\*\*/m.test(md) || KIND_LINE.test(md);
 

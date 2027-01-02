@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { config, workflow, ROOT } from './config.mjs';
+import { config, workflow, ROOT, resolveExecutable } from './config.mjs';
 
 const OWN = path.join('docs', 'agents', 'delivery.toml');
 const TIMEOUT = 15_000;
@@ -45,19 +45,21 @@ function pythonVersion(file) {
   return versions.get(key);
 }
 const pythonTooOld = async (file) => { const v = await pythonVersion(file); return !!v && isOld(v); };
-const PICK_TTL = 60_000;
-let picked = null; // { at, file }: the Python picked from the PATH, looked at again after PICK_TTL
+// Warming unrelated profiles can run before readiness. Never probe an
+// interpreter supplied by a managed checkout, even through an absolute link.
+const NO_PYTHON = 'Choose a Python interpreter outside the projects folder.';
 export async function pythonFile() {
-  if (config.profile.python) return config.profile.python;
-  if (!picked || Date.now() - picked.at > PICK_TTL) {
-    let file = 'python3';
-    for (const name of PYTHON_CANDIDATES) {
-      const v = await pythonVersion(name);
-      if (v && !isOld(v)) { file = name; break; }
-    }
-    picked = { at: Date.now(), file };
+  let projects = config.projectsDir;
+  try { projects = fs.realpathSync.native(projects); } catch { /* no projects yet */ }
+  const pinned = config.profile.python;
+  for (const name of pinned ? [pinned] : PYTHON_CANDIDATES) {
+    const candidate = resolveExecutable(name, projects, { allowLocal: false });
+    if (!candidate || path.resolve(candidate.file).startsWith(path.resolve(config.projectsDir) + path.sep)) continue;
+    if (pinned || name === 'python3') return candidate.file;
+    const version = await pythonVersion(candidate.file);
+    if (version && !isOld(version)) return candidate.file;
   }
-  return picked.file;
+  return null;
 }
 
 const mtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
@@ -130,6 +132,7 @@ function read(dir) {
     if (cmd.error) return resolve({ source: null, warnings: [], config: null, error: cmd.error });
     (async () => {
       const file = cmd.file || await pythonFile();
+      if (!file) return resolve({ source: null, warnings: [], config: null, error: NO_PYTHON });
       if (!cmd.file && await pythonTooOld(file)) return resolve({ source: null, warnings: [PYTHON_OLD], config: null, error: null });
       execFile(file, cmd.args, { env: cmd.env, timeout: TIMEOUT, encoding: 'utf8', maxBuffer: 4e6 },
         (e, out, err) => resolve(e ? failed({ ...e, stderr: err }, file) : parse(String(out))));
@@ -180,6 +183,7 @@ export async function profileForGuide(dir) {
 // read-only, no cache. `{ ok, text }`, `text` = the proposed TOML, or JSON with `json`, or the reason it failed.
 export async function detectText(dir, { json = false } = {}) {
   const file = await pythonFile();
+  if (!file) return { ok: false, text: NO_PYTHON };
   if (await pythonTooOld(file)) return { ok: false, text: `the profile detector ${PYTHON_OLD}` };
   const args = ['-B', path.join(ROOT, 'profile-loader', 'detect.py'), ...(json ? ['--json'] : []), path.resolve(dir)];
   return new Promise((resolve) => execFile(file, args, { timeout: TIMEOUT * 4, encoding: 'utf8', maxBuffer: 8e6 },

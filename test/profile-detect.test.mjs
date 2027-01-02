@@ -16,8 +16,9 @@ Object.assign(process.env, {
 delete process.env.LYNCEUS_PROFILE_CMD;
 delete process.env.INIT_CWD;
 const { detectForGuide, profileNow, pythonFile, isOld } = await import('../src/profile.mjs');
-const version = spawnSync(await pythonFile(), ['-c', 'import sys; print(sys.version_info[0], sys.version_info[1])'], { encoding: 'utf8' });
-const skip = version.status !== 0 || isOld(version.stdout.trim().split(' ').map(Number)) ? 'requires Python 3.11+' : false;
+const interpreter = await pythonFile();
+const version = interpreter && spawnSync(interpreter, ['-c', 'import sys; print(sys.version_info[0], sys.version_info[1])'], { encoding: 'utf8' });
+const skip = !version || version.status !== 0 || isOld(version.stdout.trim().split(' ').map(Number)) ? 'requires Python 3.11+' : false;
 
 const dir = path.join(tmp, 'projects/shop');
 const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf8' });
@@ -74,4 +75,26 @@ test('profile:agree compares effective values and fails under --min', { skip }, 
   assert.equal(run('profile-agree.mjs', 'a.toml').status, 2);
   assert.equal(run('profile-agree.mjs', '--min', '2', 'a.toml', 'c.toml').status, 2);
   assert.match(run('profile-agree.mjs', 'a.toml', 'bad.toml').stderr, /unknown key 'git\.bogus'/);
+});
+
+test('scoped CLI and guide show package evidence while explicit repo checks stay effective', { skip }, async () => {
+  const sub = path.join(dir, 'shared/pkg');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, 'pyproject.toml'), '[tool.ruff]\n');
+  fs.mkdirSync(path.join(dir, 'docs/agents'), { recursive: true });
+  const own = path.join(dir, 'docs/agents/delivery.toml');
+  const policy = '[checks]\nrun = ["make check"]\n';
+  fs.writeFileSync(own, policy);
+  git('add', 'shared', 'docs');
+  const cli = run('profile-detect.mjs', '--json', sub);
+  assert.equal(cli.status, 0, cli.stderr);
+  const detected = JSON.parse(cli.stdout);
+  assert.deepEqual(await detectForGuide(sub), { ...detected, error: null });
+  assert.match(detected.notes.join('\n'), /shared\/pkg\/pyproject.toml:1, cwd=shared\/pkg/);
+  assert.equal(detected.keys['checks.run'], undefined);
+  const { profileForGuide, checksOf } = await import('../src/profile.mjs');
+  const profile = await profileForGuide(sub);
+  assert.equal(profile.origins['checks.run'], 'repo');
+  assert.deepEqual(checksOf(dir, 'shop', profile).run, ['make check']);
+  assert.equal(fs.readFileSync(own, 'utf8'), policy);
 });

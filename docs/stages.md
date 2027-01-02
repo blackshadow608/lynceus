@@ -100,3 +100,5 @@ The Board's **Failed checks** filter includes open features with unresolved chec
 ## Feature creation and review
 
 The last code round needs fixed or dropped findings, an explicit **Review:** No findings header, or a completed legacy review template with an empty Comments section. A bare heading is incomplete. Earlier unresolved code findings block completion even when the latest round is clean. Ticket rounds never stand in for code review. The board refuses a manual clean round until work is done and all comments are resolved. It grants no PR approval or merge rights.
+
+After planning or review, the board and MCP hide the exact generated planning placeholders. They use the actual stage and open items. Reading never edits the home note. A changed Now or Next remains visible independently of the other line.

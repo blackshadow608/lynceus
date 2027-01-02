@@ -29,7 +29,7 @@ export class Refusal extends Error {}
 
 // A page button's error is the refusal of the tool that runs it: nothing was done, and the agent reads why.
 export async function asButton(fn) {
-  try { return await fn(); } catch (e) { throw e instanceof Refusal ? e : new Refusal(e.message); }
+  try { return await fn(); } catch (e) { throw e instanceof Refusal ? e : new Refusal(e.baseChoice || e.message); }
 }
 
 // Every answer is under this many characters (the client cuts a tool answer at 25,000 tokens).
@@ -390,6 +390,10 @@ function write(body, reread = 'Read the line again with "tasks" (the full raw li
     return actOnNote(body);
   } catch (e) {
     const msg = e.message.replace(/\s*Reload and try again\./g, '').replace(/(?:the|this) page loaded/g, 'you read it');
+    if (e instanceof Conflict && e.roundKey) {
+      throw new Refusal(msg + ' Read next ' + JSON.stringify({ key: e.roundKey }) +
+        ' and inspect the saved review before adding another. Next number: ' + JSON.stringify({ expect: e.nextRound }) + '.');
+    }
     throw new Refusal(e instanceof Conflict ? `${msg} ${reread}, then call again.` : msg);
   }
 }

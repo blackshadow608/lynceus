@@ -208,7 +208,23 @@ async function checkedBase(repo, slug, base, autoBase) {
     }
     base = autoBase;
   } else if (base === undefined) {
-    if (!p.same && p.from !== 'profile') throw new Error('Choose the branch to start from. Reload the panel.');
+    if (!p.same && p.from !== 'profile') {
+      const choices = [];
+      for (const name of new Set([p.base, p.defaultBranch].filter(Boolean))) {
+        const ref = name === p.base || !name.includes('/') ? 'refs/heads/' + name
+          : 'refs/remotes/' + name.replace(/^remotes\//, '');
+        const result = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', ref + '^{commit}'], main,
+          { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
+        if (result.ok) choices.push(JSON.stringify({ base: name }));
+      }
+      const reason = p.why || 'The checkout and default branch point to different commits.';
+      const hint = choices.length ? 'Ask which base to use, then retry with ' + choices.join(' or ') + '.'
+        : 'No usable branch found. Restore a local branch first.';
+      const error = new Error('Choose the branch to start from. Reload the panel. ' + reason);
+      error.baseChoice = reason + ' Checkout: ' + (p.base || 'detached') + ', default: ' +
+        (p.defaultBranch || 'unknown') + '. ' + hint;
+      throw error;
+    }
     base = p.base;
   }
   if (!base || (base !== p.base && base !== p.defaultBranch)) {

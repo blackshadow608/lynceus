@@ -542,7 +542,7 @@ test('worktree_make and feature_new require the same base choice as the page', a
   const make = { key: 'branches/existing', step: 'worktree_make' };
   const create = { repo, title: 'New feature' };
   for (const [tool, args] of [['do', make], ['feature_new', create]]) {
-    assert.match(await refused(tool, args), /Choose the branch to start from\. Reload the panel\./);
+    assert.match(await refused(tool, args), /different commits.*"base":"other".*"base":"main"/);
     assert.match(await refused(tool, { ...args, base: 'HEAD' }), /not offered/);
   }
   assert.equal(fs.existsSync(path.join(vault, 'Plans/branches/new-feature.md')), false);
@@ -551,4 +551,20 @@ test('worktree_make and feature_new require the same base choice as the page', a
   assert.equal(git(path.join(projects, 'branches-existing'), 'rev-parse', 'HEAD'), git(dir, 'rev-parse', 'main'));
   assert.equal(git(path.join(projects, 'branches-new-feature'), 'rev-parse', 'HEAD'), git(dir, 'rev-parse', 'other'));
   assert.equal(git(dir, 'branch', '--show-current'), 'other');
+});
+
+test('feature_new explains a dangling default without selecting a base', async () => {
+  const repo = 'dangling', dir = path.join(projects, repo);
+  fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const args = { repo, title: 'Review' };
+  const msg = await refused('feature_new', args);
+  assert.match(msg, /could not find the default branch commit/);
+  assert.match(msg, /origin\/main/);
+  assert.match(msg, /"base":"main"/);
+  assert.doesNotMatch(msg, /"base":"origin\/main"|Reload the panel/);
+  assert.equal(fs.existsSync(path.join(vault, 'Plans/dangling/review.md')), false);
+  assert.match(await ok('feature_new', { ...args, base: 'main' }), /dangling\/review/);
 });

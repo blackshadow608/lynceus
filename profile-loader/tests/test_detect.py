@@ -294,8 +294,13 @@ def test_nothing_detectable_is_valid_toml_with_no_value(tmp_path, monkeypatch):
 def test_same_input_same_bytes_and_no_write(tmp_path):
     repo = make_repo(tmp_path / "shop", {"AGENTS.md": PYTHON_RULES, "docs/agents/skills/open-pr/SKILL.md": PR_SKILL})
     before = sorted((str(p), p.stat().st_mtime_ns) for p in repo.rglob("*"))
-    assert to_toml(detect(repo)) == to_toml(detect(repo / "docs"))
-    assert to_json(detect(repo)) == to_json(detect(repo))
+    for start in (repo, repo / "docs"):
+        assert to_toml(detect(start)) == to_toml(detect(start))
+        assert to_json(detect(start)) == to_json(detect(start))
+    # The selection changes check evidence only.
+    def policies(d):
+        return {k: v for k, v in detect(d).keys.items() if not k.startswith("checks.")}
+    assert policies(repo) == policies(repo / "docs")
     assert sorted((str(p), p.stat().st_mtime_ns) for p in repo.rglob("*")) == before
 
 
@@ -368,3 +373,67 @@ def test_documented_ruff_candidate_and_generic_contributing(tmp_path):
     assert "AGENTS.md:2" in notes and ".github/workflows/test.yml:1" in notes
     assert "candidate" in notes and "touch marker" not in notes
     assert not (repo / "marker").exists()
+
+
+def test_scope_and_ci_context(tmp_path):
+    root = make_repo(tmp_path / "mono", {
+        "AGENTS.md": "Before committing, run `make lint`.\n- `uv run --project scripts pytest scripts/tests/`\n",
+        "scripts/tests/test_x.py": "",
+        "pyproject.toml": "[tool.ruff]\n",
+        "py/pyproject.toml": '[tool.ruff]\nextend = "../pyproject.toml"\n',
+        "py/AGENTS.md": "You must run `ruff check src`.\n",
+        "py/tests/test_ok.py": "",
+        "go/go.mod": "module example\n",
+        ".github/workflows/test.yml": """jobs:
+  verify:
+    if: github.event_name == 'push'
+    steps:
+      - run: make check
+      - run: go vet ./...
+        working-directory: ./go
+        if: runner.os == 'Linux'
+        env:
+          GOARCH: "386"
+      - name: shared consumer
+        working-directory: go
+        run: ruff check ../py
+      - run: ruff check . && touch marker
+""",
+    })
+    all_checks = to_json(detect(root))
+    assert "go vet ./..." in all_checks and "GOARCH=386" in all_checks and "runner.os" in all_checks
+    py = detect(root / "py")
+    text = to_json(py)
+    assert "go vet" not in text and "scripts/tests" not in text and "touch marker" not in text
+    assert "make check" in text and "ruff check ../py" in text and "github.event_name" in text
+    assert "py/AGENTS.md" in text and "py/pyproject.toml" in text and "pytest tests" in text
+    assert "ruff check src" in text and "cwd=py" in text
+    assert "checks.run" not in py.keys
+    assert "go vet" in to_json(detect(root / "go"))
+    assert not (root / "marker").exists()
+
+
+def test_job_defaults_and_package_rules(tmp_path):
+    root = make_repo(tmp_path / "mono", {
+        "client/package.json": '{"scripts":{"lint":"eslint ."}}',
+        "client/src/index.js": "",
+        "go/go.mod": "",
+        ".github/workflows/check.yml": """jobs:
+  checks:
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - run: npm run lint
+      - run: go vet ./...
+        working-directory: go
+      - run: make check
+        working-directory: ../outside
+""",
+    })
+    choice = detect(root / "client/src")
+    notes = "\n".join(choice.notes)
+    assert "client/package.json" in notes and "check.yml:7, cwd=client" in notes
+    assert "go vet" not in notes and "outside" not in notes
+    assert "checks.run" not in choice.keys
+    assert "npm run lint" not in to_json(detect(root / "go"))

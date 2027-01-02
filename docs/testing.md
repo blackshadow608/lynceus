@@ -85,3 +85,5 @@ The planning test in `test/mcp-do.test.mjs` validates each generated brief times
 ## Feature creation and review
 
 Exercise a loose feature through test/mcp.test.mjs and test/notes.test.mjs. Check a stale save, a linked directory, blank input, explicit confirmation twice and a reopened finding. Test transliteration through test/board.test.mjs and candidate detection through profile-loader/tests/test_detect.py.
+
+In the preflight suite the checkout-local parser case awaits profile warming as well as the readiness request. Check that the interpreter fixture log remains empty. Each test stops its servers before the shared fixture is removed. Run the package-scope cases with `python3 -m pytest profile-loader/tests/test_detect.py` and `node --test test/profile-detect.test.mjs`.
