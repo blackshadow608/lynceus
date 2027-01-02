@@ -19,7 +19,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_scope import ci_runs, package_evidence, related  # noqa: E402
+from check_scope import ci_path_scope, ci_runs, ci_trigger, package_evidence, related  # noqa: E402
 from delivery_config import CONFIG_RELPATH, DEFAULT_MONITOR_SUCCESS, _squash  # noqa: E402
 
 SECTIONS = ("git", "worktree", "checks", "review", "deliver", "monitor", "done")
@@ -425,13 +425,26 @@ def package_scripts(repo: Repo, prefix: str = "") -> tuple[str, dict[str, str], 
     return manager, scripts, where
 
 
-def detect_checks(repo: Repo, out: Proposal) -> None:
+def setup_preview(start):
+    """Use only the check pass of the detector, without proposing any profile changes."""
+    repo, out = Repo(start), Proposal()
+    result = {"scope": repo.scope, "head": repo.git("rev-parse", "--verify", "--quiet", "HEAD"),
+              "remote": bool(repo.git("remote")), "manifests": [], "rules": [], "checks": []}
+    detect_checks(repo, out, result)
+    return result
+
+
+def detect_checks(repo: Repo, out: Proposal, preview=None) -> None:
     scoped = repo.scope != "."
     found = []
     if scoped:
         out.notes.append(f"Check scope: {repo.scope} relative to the Git root. Git and delivery policies remain repository-wide. "
                          "Candidates do not replace configured checks.")
+    if scoped or preview is not None:
+        before = len(out.notes)
         package_evidence(repo, out)
+        if preview is not None:
+            preview["layout"] = out.notes[before:]
     # A local rule supplements the policies at its ancestors. Neither a
     # package script nor a scoped command is a repository-wide queue check.
     scope = PurePosixPath(repo.scope)
@@ -442,6 +455,12 @@ def detect_checks(repo: Repo, out: Proposal) -> None:
         docs = rule_docs(repo) if not prefix else [
             prefix + f for f in ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md")
             if prefix + f in repo.tracked]
+        if preview is not None:
+            for name in ("pyproject.toml", "go.mod", "package.json", "pnpm-lock.yaml", "package-lock.json",
+                         "yarn.lock", "uv.lock", "Cargo.toml", "Makefile"):
+                if prefix + name in repo.tracked:
+                    preview["manifests"].append(prefix + name)
+            preview["rules"].extend(docs)
         for order, rel in enumerate(docs):
             for c in commands_in(repo, rel):
                 kind = classify(c["cmd"], scripts)
@@ -454,6 +473,16 @@ def detect_checks(repo: Repo, out: Proposal) -> None:
                 if kind:
                     found.append({**kind, "cmd": cmd, "file": prefix + "package.json", "line": where[name],
                                   "raw": f'"{name}"', "local": False, "required": True, "order": 1000, "cwd": cwd})
+    if preview is not None:
+        for c in found:
+            # A script name or a requirement elsewhere in the section is not a mandate.
+            line = repo.lines(c["file"])[c["line"] - 1]
+            doc = not c["file"].endswith("package.json")
+            rule = doc and states_requirement(line)
+            when = re.search(r"\b(?:before|after|on) (?:each )?(?:committing|commit|push|review|merge|release|delivery|PR)\b",
+                             line, re.I) if doc else None
+            preview["checks"].append(dict(command=c["cmd"], cwd=c["cwd"], source=f'{c["file"]}:{c["line"]}',
+                                          kind=c["kind"], rule=rule, trigger=when[0] if when else None))
     # One command per tool: the one said to be for a local run, then one started by the project's runner, then the
     # shortest (an example with paths is longer), then the most binding document.
     rank = lambda c: (not c["local"], not c["runner"], len(c["cmd"].split()), c["order"], c["line"])  # noqa: E731
@@ -481,13 +510,23 @@ def detect_checks(repo: Repo, out: Proposal) -> None:
             continue
         if not rel.isprintable():
             continue
-        for number, cmd, cwd, context in ci_runs(repo.lines(rel)):
-            if not related(repo.scope, cwd, cmd):
+        lines = repo.lines(rel)
+        trigger = ci_trigger(lines)
+        targeted = ci_path_scope(trigger, repo.scope)
+        if targeted is False:
+            continue
+        for number, cmd, cwd, context in ci_runs(lines):
+            if not targeted and not related(repo.scope, cwd, cmd):
                 continue
             local_scripts = package_scripts(repo, cwd + "/")[1] if cwd != "." else scripts
             kind = classify(cmd, local_scripts)
+            if kind and preview is not None:
+                preview["checks"].append(dict(command=cmd, cwd=cwd, source=f"{rel}:{number}",
+                                              kind="CI", trigger=trigger, context=context))
             if kind and (scoped or kind["kind"] == "static"):
                 detail = f", {context}" if context else ""
+                if targeted:
+                    detail += f", on {trigger}"
                 candidates.setdefault(cmd, []).append(f"CI {rel}:{number}, cwd={cwd}{detail}")
     for cmd, sources in candidates.items():
         out.notes.append(f"checks.run candidate (not proposed or run): {cmd} ({', '.join(sources)}). "
@@ -753,6 +792,7 @@ def to_json(p: Proposal) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Propose a repo profile from what the repository states. Writes nothing.")
+    parser.add_argument("--setup-preview", action="store_true", help="only check evidence for Repo profiles, as JSON")
     parser.add_argument("--json", action="store_true", help="print keys, sources, not_detected and notes as JSON")
     parser.add_argument("dir", nargs="?", default=".", help="any path inside the checkout")
     args = parser.parse_args(argv)
@@ -760,6 +800,9 @@ def main(argv: list[str] | None = None) -> int:
         print("detect: needs Python 3.11 or newer", file=sys.stderr)
         return 1
     try:
+        if args.setup_preview:
+            print(json.dumps(setup_preview(args.dir)))
+            return 0
         proposal = detect(args.dir)
     except DetectError as e:
         print(f"detect: {e}", file=sys.stderr)

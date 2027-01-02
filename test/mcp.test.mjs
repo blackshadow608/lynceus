@@ -145,12 +145,12 @@ test('notifications get 202 with no body; ping answers {}', async () => {
   assert.deepEqual(p.json.result, {});
 });
 
-const READ = ['features', 'feature', 'tickets', 'next', 'tasks', 'agents', 'rule', 'evidence'];
+const READ = ['features', 'feature', 'tickets', 'next', 'tasks', 'agents', 'rule', 'evidence', 'setup_preview'];
 const WRITES = ['task_add', 'task_set', 'task_move', 'ticket_status', 'decision_add', 'comment_drop', 'research_answer', 'note_act'];
 const ACTS = ['do', 'feature_new', 'job', 'guide_setup', 'guide_retrospective'];
 const SUPERVISE = ['wait', 'queue_op', 'agent_reply', 'agent_stop'];
 
-test('tools/list: eight read tools, eight note-write tools, five that act and four that supervise (wait reads only), each with a description and an input schema that names every field', async () => {
+test('tools/list: nine read tools, eight note-write tools, five that act and four that supervise (wait reads only), each with a description and an input schema that names every field', async () => {
   const { tools } = (await rpc('tools/list')).json.result;
   assert.deepEqual(tools.map((t) => t.name), [...READ, ...WRITES, ...ACTS, ...SUPERVISE]);
   for (const t of tools) {

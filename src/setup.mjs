@@ -264,7 +264,7 @@ function byHand({ port, vault, projectsDir }, missing = []) {
   const steps = [
     ['MCP registration for Claude Code', 'After board:check succeeds, check claude mcp get lynceus. If missing and authorized, run:', `claude mcp add --transport http -s user ${SERVER} ${url}`],
     ['Codex settings (optional)', 'Codex only (optional, experimental): add to ~/.codex/config.toml:', `[mcp_servers.${SERVER}]\nurl = "${url}"\ntool_timeout_sec = 300`],
-    ['Allow rules (optional)', `Optional: let the read tools and the note tools run with no question. Add to "permissions.allow" in ~/.claude/settings.json:`,
+    ['Allow rules (optional)', `Optional: let the listed read and note tools run with no question. Repository inspection (setup_preview) stays separate. Add to "permissions.allow" in ~/.claude/settings.json:`,
       `${ALLOW_TOOLS.map((t) => `"mcp__${SERVER}__${t}"`).join(',\n')}\nThe tools that act (${ACT_TOOLS.join(', ')}) and wait are left out on purpose: each of their calls asks you.`],
     ['Pointer in ~/.claude/CLAUDE.md', 'Optional reference only. Leave global instructions unchanged unless the user specifically asks. Suggested pointer for ~/.claude/CLAUDE.md or ~/.codex/AGENTS.md:', [
       '## Tasks, plans, handoffs',

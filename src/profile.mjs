@@ -185,11 +185,11 @@ export async function profileForGuide(dir) {
 
 // What the repository itself states about its profile (`profile-loader/detect.py`, docs/profiles.md "The detector"):
 // read-only, no cache. `{ ok, text }`, `text` = the proposed TOML, or JSON with `json`, or the reason it failed.
-export async function detectText(dir, { json = false } = {}) {
+export async function detectText(dir, { json = false, preview = false } = {}) {
   const file = await pythonFile();
   if (!file) return { ok: false, text: pythonError() };
   if (await pythonTooOld(file)) return { ok: false, text: `the profile detector ${PYTHON_OLD}` };
-  const args = ['-B', path.join(ROOT, 'profile-loader', 'detect.py'), ...(json ? ['--json'] : []), path.resolve(dir)];
+  const args = ['-B', path.join(ROOT, 'profile-loader', 'detect.py'), ...(preview ? ['--setup-preview'] : json ? ['--json'] : []), path.resolve(dir)];
   return new Promise((resolve) => execFile(file, args, { timeout: TIMEOUT * 4, encoding: 'utf8', maxBuffer: 8e6 },
     (e, out, err) => resolve(e ? { ok: false, text: String(err).trim() || (e.code === 'ENOENT' ? `${file} not found` : e.message) } : { ok: true, text: out })));
 }

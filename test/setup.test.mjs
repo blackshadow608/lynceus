@@ -200,11 +200,11 @@ test('a scratch server on the written settings file shows setup state ok and the
   assert.equal(board.setup.state, 'ok');
   assert.ok(board.features.some((f) => f.key === 'example/hello-page'), board.features.map((f) => f.key).join(', '));
 
-  // The allow rules setup shows are every MCP tool of the server but the eight that act and `wait`.
+  // The allow rules setup shows are every MCP tool of the server except actions, wait and the on-demand inspection of repository files.
   const listed = (await request('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools.map((t) => t.name);
   const acts = ['do', 'feature_new', 'job', 'guide_setup', 'guide_retrospective', 'queue_op', 'agent_reply', 'agent_stop'];
   const out = setup(first.settings, ['--yes']).out;
   const shown = [...out.matchAll(/"mcp__lynceus__(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(shown.sort(), listed.filter((n) => ![...acts, 'wait'].includes(n)).sort());
+  assert.deepEqual(shown.sort(), listed.filter((n) => ![...acts, 'wait', 'setup_preview'].includes(n)).sort());
   assert.ok(out.includes(`(${acts.join(', ')}) and wait are left out`));
 });

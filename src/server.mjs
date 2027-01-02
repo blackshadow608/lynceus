@@ -31,7 +31,7 @@ import { checkWithAi } from './wording.mjs';
 import { pendingCalls } from './claude.mjs';
 import { pluginsView, pluginView, pluginFile, runPlugin, markSeen, startSchedule } from './plugins.mjs';
 import { managerView, previewCandidate, install, enable, disable, remove } from './plugin-manager.mjs';
-import { rulesView } from './rules.mjs';
+import { rulesView, setupPreview } from './rules.mjs';
 import { readPrComments } from './prcomments.mjs';
 import { serveMcp } from './mcp.mjs';
 import { featureSteps } from './steps.mjs';
@@ -80,6 +80,7 @@ const routes = {
 const posts = {
   '/api/act': async (body) => ({ ok: true, ...await actOnNote(body) }),
   '/api/open': openPath,
+  '/api/setup-preview': setupPreview,
   '/api/start': startSession,
   '/api/queue': queueOp,
   '/api/herdr': openInHerdr,

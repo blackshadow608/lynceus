@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from delivery_config import load, source_warnings  # noqa: E402
-from detect import DetectError, classify, detect, main, to_json, to_toml  # noqa: E402
+from detect import DetectError, classify, detect, main, setup_preview, to_json, to_toml  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -437,3 +437,35 @@ def test_job_defaults_and_package_rules(tmp_path):
     assert "go vet" not in notes and "outside" not in notes
     assert "checks.run" not in choice.keys
     assert "npm run lint" not in to_json(detect(root / "go"))
+
+
+def test_preview_preserves_explicit_consumer_and_excludes_sibling_only_trigger(tmp_path):
+    root = make_repo(tmp_path / "paths", {
+        "schema/pyproject.toml": "[tool.ruff]\n",
+        "client/go.mod": "module example\n",
+        ".github/workflows/consumer.yml": """on:
+  pull_request:
+    paths:
+      - 'schema/**'
+jobs:
+  verify:
+    steps:
+      - run: go test ./...
+        working-directory: client
+""",
+        ".github/workflows/other.yml": """on:
+  push:
+    paths: [client/**]
+jobs:
+  verify:
+    steps:
+      - run: make lint
+""",
+    })
+    preview = setup_preview(root / "schema")
+    assert [c["command"] for c in preview["checks"]] == ["go test ./..."]
+    assert preview["checks"][0]["cwd"] == "client"
+    assert "schema/**" in preview["checks"][0]["trigger"]
+    assert "make lint" not in to_json(detect(root / "schema"))
+    assert not any(c["command"] == "go test ./..." for c in setup_preview(root / "client")["checks"])
+    assert "checks.run" not in detect(root / "schema").keys

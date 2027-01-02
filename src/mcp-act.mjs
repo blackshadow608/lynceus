@@ -118,10 +118,11 @@ function checkUsage(step, provider) {
   }
 }
 
-export async function startGuide(guide, { repo, provider }) {
+export async function startGuide(guide, { repo, provider, scope }) {
   checkUsage(`guide_${guide}`, provider);
-  const started = await asButton(() => startSession({ kind: 'guide', guide, repo, provider }));
-  return `Started the ${guide} guide for ${repo}.\n- session: ${started.sessionId} (${provider})\n- folder: ${started.cwd}\nOpen it in Sessions.`;
+  const started = await asButton(() => startSession({ kind: 'guide', guide, repo, provider, scope }));
+  const selection = scope && scope !== '.' ? ` (check scope: ${scope})` : '';
+  return `Started the ${guide} guide for ${repo}${selection}.\n- session: ${started.sessionId} (${provider})\n- folder: ${started.cwd}\nOpen it in Sessions.`;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

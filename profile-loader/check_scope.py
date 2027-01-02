@@ -34,6 +34,43 @@ def related(scope, cwd, command):
     return overlaps(PurePosixPath(cwd))
 
 
+def ci_trigger(lines):
+    """Cite a simple Actions event block. Never infer that a job ran or is required."""
+    for i, line in enumerate(lines):
+        if not re.match(r"""^['"]?on['"]?:""", line):
+            continue
+        parts = [line.split(":", 1)[1].strip()]
+        for child in lines[i + 1:]:
+            text = child.strip()
+            if not text or text.startswith("#"):
+                continue
+            if child == child.lstrip():
+                break
+            if len(parts) >= 9 or not re.match(r"^(?:[\w-]+:|[-] )", text):
+                parts.append("…")
+                break
+            if text.startswith(("inputs:", "secrets:", "outputs:")):
+                break
+            parts.append(text)
+        summary = " ".join(parts).strip()
+        if summary and re.fullmatch(r"""[\w .,'":*/!?_\[\]{}…-]{1,240}""", summary):
+            return summary
+    return "unknown (inspect workflow)"
+
+
+def ci_path_scope(trigger, scope):
+    """Only a single positive directory filter is unambiguous. Leave other patterns for review."""
+    if scope == ".":
+        return None
+    match = re.fullmatch(r"""(?:pull_request|push): paths: (?:- |\[\s*)['"]?([\w./-]+)/\*\*['"]?\s*\]?""", trigger)
+    if not match:
+        return None
+    target, package = PurePosixPath(match[1]), PurePosixPath(scope)
+    if target.is_absolute() or ".." in target.parts:
+        return None
+    return package.is_relative_to(target) or target.is_relative_to(package)
+
+
 def ci_runs(lines):
     """Simple block-style Actions steps. Retain job and step metadata in either order."""
     # Keep references to the enclosing mappings until their last line. Do not
@@ -94,7 +131,7 @@ def ci_runs(lines):
 
 def package_evidence(repo, out):
     """Report configuration and test layout, without assuming a runnable environment."""
-    prefix = repo.scope + "/"
+    prefix = "" if repo.scope == "." else repo.scope + "/"
     config = prefix + "pyproject.toml"
     if config not in repo.tracked:
         return

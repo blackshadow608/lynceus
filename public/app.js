@@ -1530,6 +1530,11 @@ function openGuide({ repo, guide }) {
   current.start = { ...form, provider: '' };
   showDrawer(form.item, '', `<div class="form" style="grid-template-columns:minmax(0,1fr)">
     <div style="overflow-wrap:anywhere"><div class="label">Folder for ${esc(repo)}</div><code>${esc(form.cwd)}</code></div>
+    ${guide === 'setup' ? `<div><label class="label" for="guide-scope">Package directory (optional, relative to root)</label>
+      <input id="guide-scope" type="text" placeholder="." autocomplete="off" maxlength="512">
+      <div class="bar" style="margin-block:8px"><button type="button" class="btn" id="guide-preview">Preview checks and gates</button>
+        <span class="meta">Read only. No agent or checks run.</span></div>
+      <div id="guide-report" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></div>` : ''}
     <div><label class="label" for="start-prompt">Prompt</label><textarea id="start-prompt" rows="10" readonly>${esc(form.prompt)}</textarea></div>
     <div><label class="label" for="start-provider">Provider for this session</label>
       <select id="start-provider" required autocomplete="off"><option value="">Choose a provider</option><option value="claude">Claude</option><option value="codex">Codex</option></select></div>
@@ -1540,10 +1545,62 @@ function openGuide({ repo, guide }) {
       <button type="button" class="btn" id="drawer-close2">Cancel</button></div>
   </div>`);
   const select = document.getElementById('start-provider');
-  select.onchange = () => {
+  const scope = document.getElementById('guide-scope');
+  const prompt = document.getElementById('start-prompt');
+  const refresh = () => {
     current.start.provider = select.value;
     document.getElementById('guide-warning').hidden = select.value !== 'claude';
-    for (const button of drawer.querySelectorAll('[data-go], [data-copy="1"]')) button.disabled = !select.value;
+    for (const button of drawer.querySelectorAll('[data-go], [data-copy="1"]')) button.disabled = !select.value || !prompt.value;
+    drawer.querySelector('[data-copy="prompt"]').disabled = !prompt.value;
+  };
+  select.onchange = refresh;
+  if (!scope) return;
+  const report = document.getElementById('guide-report');
+  const preview = document.getElementById('guide-preview');
+  let revision = 0;
+  scope.oninput = () => {
+    revision++;
+    preview.disabled = false;
+    current.start = { ...form };
+    const root = !scope.value || scope.value === '.';
+    prompt.value = root ? form.prompt : '';
+    report.textContent = root ? '' : 'Preview this directory before starting or copying.';
+    refresh();
+  };
+  preview.onclick = async () => {
+    const id = ++revision;
+    const valid = () => id === revision && scope.isConnected && !drawer.hidden;
+    preview.disabled = true;
+    report.textContent = 'Reading project files…';
+    prompt.value = '';
+    refresh();
+    try {
+      const result = await post('/api/setup-preview', { repo, scope: scope.value || '.' });
+      if (!valid()) return;
+      current.start = result.form;
+      prompt.value = result.form.prompt;
+      report.replaceChildren(...result.text.split('\n\n').map(section => {
+        const [title, ...lines] = section.split('\n');
+        const block = document.createElement('div');
+        block.className = 'card pad';
+        const heading = document.createElement('b');
+        heading.textContent = title;
+        block.append(heading);
+        for (const line of lines) {
+          const row = document.createElement('p');
+          row.textContent = line;
+          block.append(row);
+        }
+        return block;
+      }));
+    } catch (error) {
+      if (valid()) report.textContent = error.message;
+    } finally {
+      if (valid()) {
+        preview.disabled = false;
+        refresh();
+      }
+    }
   };
 }
 
@@ -2658,7 +2715,8 @@ async function goStart() {
   lockStart(btn, 'starting', true);
   btn.textContent = 'Starting… (a few seconds)';
   const guide = current.start.kind === 'guide';
-  if (guide) document.getElementById('start-provider').disabled = true;
+  const guideInputs = drawer.querySelectorAll('#start-provider, #guide-scope, #guide-preview');
+  if (guide) for (const input of guideInputs) input.disabled = true;
   else keepExtra(current.start.key, current.start.kind, current.start.provider, (document.getElementById('start-extra')?.value || '').trim());
   // `agent` is the chosen agent's own entry, for the form and the command preview only: the server reads the
   // provider's id, which travels in `provider`.
@@ -2667,7 +2725,7 @@ async function goStart() {
   let out;
   try { out = await post('/api/start', body); } catch (e) {
     toast(e.message, true);
-    if (guide && btn.isConnected) document.getElementById('start-provider').disabled = false;
+    if (guide && btn.isConnected) for (const input of guideInputs) input.disabled = false;
     lockStart(btn, 'starting', false);
     btn.textContent = '▶ Start in the background';
     return;

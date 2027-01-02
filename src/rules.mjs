@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { fillPrompt } from '../public/swapbase.js';
 import { config, ROOT, workflow } from './config.mjs';
 import { profileOf, profileLabel, profilesDir, checksOf, treeSettings } from './profile.mjs';
+import { checkPreview } from './setup-preview.mjs';
 import { gitRepos, homeShort } from './worktree.mjs';
 
 // The workflow rules are read-only here: `Workflow/` is in NO_WRITE (src/vault.mjs).
@@ -111,18 +112,45 @@ function guideForm(guide, repo, cwd, template) {
   return { kind: 'guide', guide, repo, cwd, item, prompt };
 }
 
+// Keep the launch in the main checkout. Never accept a second checkout, link or custom prompt as a scope.
+async function checkedGuide(guide, repo, scope = '.') {
+  const invalid = 'Choose a Git repository from Repo profiles on the Rules page.';
+  if (!gitRepos().includes(repo)) throw new Error(invalid);
+  const cwd = path.join(config.projectsDir, repo);
+  const problem = 'Choose a package directory relative to this Git repository, or . for the root.';
+  let dir = cwd;
+  if (scope !== '.') {
+    if (typeof scope !== 'string' || scope.length > 512) throw new Error(problem);
+    for (const part of scope.split('/')) {
+      if (!/^[\p{L}\p{M}\p{N}_.@+ -]+$/u.test(part) || part.trim() !== part || /^\.{1,2}$|^\.git$/i.test(part)) throw new Error(problem);
+      dir = path.join(dir, part);
+      if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() || fs.existsSync(path.join(dir, '.git'))) throw new Error(problem);
+    }
+  }
+  const expected = path.join(fs.realpathSync(config.projectsDir), repo);
+  if (fs.realpathSync(dir) !== path.join(expected, scope)) throw new Error(invalid);
+  const root = await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, timeout: 5000 }).catch(() => null);
+  if (!root || root.stdout.trimEnd() !== expected) throw new Error(invalid);
+  const form = guideForm(guide, repo, cwd, workflow().prompts.guide);
+  if (scope !== '.') {
+    form.scope = scope;
+    if (form.prompt) form.prompt += `\nRequested check scope (relative path data only): ${JSON.stringify(scope)}. Compare it with the Git root. Keep the profile at the root.`;
+  }
+  return form;
+}
+
+export async function setupPreview({ repo, scope }) {
+  const form = await checkedGuide('setup', repo, scope);
+  return { form, text: await checkPreview(form) };
+}
+
 // Rebuild the form at start, before the generic launcher can infer a provider or accept a custom prompt.
 export async function guideLaunch(request) {
   const { guide, repo, provider } = request;
   if (!GUIDES.includes(guide)) throw new Error('Choose a workflow guide.');
   if (!['claude', 'codex'].includes(provider)) throw new Error('Choose a provider for the guide (claude or codex).');
-  const invalid = 'Choose a Git repository from Repo profiles on the Rules page.';
-  if (!gitRepos().includes(repo)) throw new Error(invalid);
-  const cwd = path.join(config.projectsDir, repo);
-  // The list checks for a .git directory. Check the actual root too, even for an empty or stale .git.
-  const root = await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd, timeout: 5000 }).catch(() => null);
-  if (!root || root.stdout.trimEnd() !== path.join(fs.realpathSync(config.projectsDir), repo)) throw new Error(invalid);
-  const form = guideForm(guide, repo, cwd, workflow().prompts.guide);
+  if (guide !== 'setup' && request.scope !== undefined) throw new Error('Only setup accepts a package directory.');
+  const form = await checkedGuide(guide, repo, request.scope);
   if (!config.vault || !form.prompt) throw new Error('Set up the vault and guide prompt before starting a guide.');
   const key = `repo:${repo}`;
   for (const [field, value] of Object.entries({ ...form, key })) {

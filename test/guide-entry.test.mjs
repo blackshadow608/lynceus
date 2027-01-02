@@ -18,6 +18,46 @@ before(async () => {
     fs.mkdirSync(at(dir), { recursive: true });
   fs.writeFileSync(at('vault/Workflow/README.md'), '# Workflow\n');
   for (const repo of ['web', 'api', 'meter']) execFileSync('git', ['init', '-q', at('projects/' + repo)]);
+  for (const repo of ['web', 'api']) {
+    const dir = at('projects/' + repo);
+    const files = {
+      'AGENTS.md': 'Before committing, run `make lint`.\n',
+      'pyproject.toml': '[tool.ruff]\n',
+      'shared/dagnode/pyproject.toml': '[tool.ruff]\nextend = "../../pyproject.toml"\n',
+      'shared/dagnode/tests/test_api.py': '',
+      'shared/dagnode/AGENTS.md': 'You must run `ruff check src`.\n',
+      'go-sdk/go.mod': 'module example\n',
+      '.github/workflows/test.yml': `on:
+  push:
+    branches: [main]
+jobs:
+  verify:
+    steps:
+      - run: go vet ./...
+        working-directory: go-sdk
+        env:
+          GOARCH: "386"
+      - run: pytest ../shared/dagnode/tests
+        working-directory: go-sdk
+        if: runner.os == 'Linux'
+      - run: make check && touch marker
+`,
+    };
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), text);
+    }
+    execFileSync('git', ['add', '.'], { cwd: dir });
+  }
+  execFileSync('git', ['init', '-q', at('projects/node')]);
+  fs.writeFileSync(at('projects/node/package.json'), JSON.stringify({ scripts: { lint: 'eslint .', test: 'node --test', other: 'touch marker' } }));
+  execFileSync('git', ['add', '.'], { cwd: at('projects/node') });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture'], { cwd: at('projects/node') });
+  fs.writeFileSync(at('none.json'), JSON.stringify({ workflows: { meter: { stages: [
+    { id: 'build', label: 'Build', done: 'allTicketsDone' },
+    { id: 'ship', label: 'Ship', done: 'delivered' },
+    { id: 'done', label: 'Done', done: 'closed', final: true },
+  ] } } }));
   port = await new Promise((resolve, reject) => {
     const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => {
       const p = s.address().port;
@@ -31,7 +71,7 @@ before(async () => {
     LYNCEUS_SESSIONS: at('sessions'), LYNCEUS_USAGE_DIR: at('usage'), CODEX_HOME: at('codex'),
     LYNCEUS_CODEX_SESSIONS: at('codex/sessions'), LYNCEUS_CODEX_ARCHIVED_SESSIONS: at('codex/archived_sessions'),
     LYNCEUS_PLUGINS: at('plugins'), LYNCEUS_PLUGIN_STAGING: at('staging'), LYNCEUS_PLUGIN_MANAGED: at('managed'),
-    LYNCEUS_PROFILE_CMD: path.resolve('test/stub-profile.mjs'), LYNCEUS_PROFILES: at('profiles'),
+    WORKTREE_BRANCH_PREFIX: 'fx', LYNCEUS_PROFILE_CMD: '', LYNCEUS_PROFILES: at('profiles'),
     LYNCEUS_CLAUDE: path.resolve('test/stub-claude.mjs'), STUB_STATE: at('state.json'),
     LYNCEUS_CODEX: path.resolve('test/stub-codex.mjs'), STUB_CODEX_MODE: 'input',
   } });
@@ -127,10 +167,79 @@ test('host, origin, provider, Git root and stale form checks precede dispatch', 
   assert.deepEqual(fs.readdirSync(at('codex/sessions')), []);
 });
 
+const preview = (repo, scope) => post('/api/setup-preview', { repo, scope }, { origin });
+const inspect = async (repo, scope) => (await rpc('tools/call', { name: 'setup_preview', arguments: { repo, scope } })).body.result;
+
+test('setup preview shares scoped evidence between Rules and MCP without launching or writing', async () => {
+  const scope = 'shared/dagnode';
+  const page = await preview('web', scope);
+  assert.equal(page.status, 200);
+  const { text, form } = page.body;
+  assert.equal(form.scope, scope);
+  assert.equal(form.cwd, at('projects/web'));
+  assert.match(form.prompt, /shared\/dagnode/);
+  assert.equal((await inspect('web', scope)).content[0].text, text);
+  for (const expected of ['make lint', 'Before committing', 'ruff check src', 'shared/dagnode/AGENTS.md:1', 'extends pyproject.toml',
+    'pytest tests', 'cwd=shared/dagnode', 'pytest ../shared/dagnode/tests', 'cwd=go-sdk', 'runner.os', 'push', 'branches: [main]'])
+    assert.ok(text.includes(expected), expected + '\n' + text);
+  assert.doesNotMatch(text, /go vet|touch marker|GOARCH/);
+  assert.match((await preview('web')).body.text, /go vet .*GOARCH=386/);
+  const node = (await inspect('node')).content[0].text;
+  assert.match(node, /npm run lint.*package.json:1/);
+  assert.match(node, /npm test.*package.json:1/);
+  assert.ok(node.includes(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: at('projects/node'), encoding: 'utf8' }).trim()));
+  const empty = (await preview('meter')).body.text;
+  assert.match(empty, /No commit.*worktree/);
+  assert.match(empty, /No check detected/);
+  assert.match(empty, /no reviewed stage/);
+  assert.doesNotMatch(empty, /Monitored ok/);
+  assert.doesNotMatch(empty, /npm|pytest|ruff check/);
+  fs.mkdirSync(at('projects/node/docs/agents'), { recursive: true });
+  const profile = at('projects/node/docs/agents/delivery.toml');
+  const content = '[checks]\nrun = []\n';
+  fs.writeFileSync(profile, content);
+  fs.writeFileSync(at('profiles/node.toml'), '[checks]\nrun = ["npm run lint"]\n');
+  fs.writeFileSync(at('projects/node/AGENTS.md'), 'You must run `npm run lint` before committing.\n');
+  execFileSync('git', ['add', '.'], { cwd: at('projects/node') });
+  const conflict = (await preview('node')).body.text;
+  assert.match(conflict, /docs\/agents\/delivery.toml/);
+  assert.match(conflict, /repo.*checks.run=\[\]/);
+  assert.match(conflict, /Conflict.*npm run lint.*AGENTS.md:1/);
+  fs.writeFileSync(at('projects/node/package.json'), JSON.stringify({ scripts: { test: 'node --test', pretest: 'touch marker' } }));
+  assert.doesNotMatch((await preview('node')).body.text, /npm test|touch marker/);
+  assert.equal(fs.readFileSync(profile, 'utf8'), content);
+  fs.writeFileSync(profile, 'broken[');
+  const broken = (await preview('node')).body.text;
+  assert.match(broken, /Profile unresolved/);
+  assert.doesNotMatch(broken, /checks.run=/);
+  for (const repo of ['node', 'web']) assert.ok(!fs.existsSync(at('projects/' + repo + '/marker')));
+  assert.deepEqual(runs(), []);
+});
+
+test('preview and guide dispatch reject escapes, stale scope and nested repositories', async () => {
+  const repo = 'web';
+  fs.symlinkSync(at('projects/api'), at('projects/web/link'));
+  execFileSync('git', ['init', '-q', at('projects/web/nested')]);
+  assert.equal((await post('/api/setup-preview', { repo })).status, 403);
+  for (const scope of ['../api', 'shared/../shared', '/tmp', '.git', 'link', 'nested', 'missing', 'bad\nname', null, 3]) {
+    assert.equal((await preview(repo, scope)).status, 400, String(scope));
+    assert.ok((await inspect(repo, scope)).isError);
+    assert.ok((await call('setup', { repo, scope, provider: 'codex' })).isError);
+  }
+  assert.ok((await call('retrospective', { repo, scope: 'shared', provider: 'claude' })).isError);
+  const { form } = (await preview(repo, 'shared')).body;
+  assert.equal((await start({ ...form, scope: 'shared/dagnode', provider: 'codex' })).status, 400);
+  fs.renameSync(at('projects/web/shared'), at('projects/web/moved'));
+  assert.equal((await start({ ...form, provider: 'codex' })).status, 400);
+  fs.renameSync(at('projects/web/moved'), at('projects/web/shared'));
+  assert.deepEqual(runs(), []);
+});
+
 test('page and MCP launch the displayed guide with the selected adapter and a repo-scoped run', async () => {
   for (const repo of ['web', 'api']) {
     const forms = (await profiles()).find((r) => r.repo === repo).guides;
-    for (const form of forms) {
+    for (let form of forms) {
+      if (form.guide === 'setup') form = (await preview(repo, 'shared/dagnode')).body.form;
       const provider = (repo === 'web') === (form.guide === 'setup') ? 'codex' : 'claude';
       const page = repo === 'web';
       let id;
@@ -139,9 +248,10 @@ test('page and MCP launch the displayed guide with the selected adapter and a re
         assert.equal(response.status, 200, response.body.error);
         id = response.body.sessionId;
       } else {
-        const answer = await call(form.guide, { repo, provider });
+        const answer = await call(form.guide, { repo, provider, scope: form.scope });
         const text = answer.content[0].text;
         assert.ok(!answer.isError, text);
+        if (form.scope) assert.ok(text.includes(form.scope));
         assert.ok(text.includes('(' + provider + ')') && text.includes(form.cwd));
         id = text.match(/session: (\S+)/)[1];
       }

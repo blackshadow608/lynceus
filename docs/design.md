@@ -79,3 +79,7 @@ Opening usage from another drawer starts a new focus cycle. A delayed save from 
 ## Feature creation and review
 
 New feature previews a separate identifier beneath the display name. Board and server share public/feature-id.js. Choose another identifier on collision. Review → Record my review lets the reviewer save findings or explicitly confirm a review without findings. The latter requires completed work, no outstanding comments and an empty text box.
+
+## Setup guide
+
+Keep scope and read-only preview in the existing drawer, before the launch controls. A directory edit clears stale evidence and the package prompt. Preserve the explicit provider choice and return focus to the opener on Escape.
