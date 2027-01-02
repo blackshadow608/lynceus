@@ -845,7 +845,7 @@ function featureView(f) {
   // everything rarer (estimate, Obsidian, worktree, set stage, close) groups behind "⋯ More" so it never wraps
   // into an orphaned "Close feature" on a narrow screen.
   const reviewStop = f.reviewBlock || f.manualPr || f.externalPr || f.prBlock;
-  const ownerWork = f.needsMeItems.some(i => i.ownerTask && i.required) || f.tickets.some(t => t.state === 'needs-me');
+  const ownerWork = f.needsMeItems?.some(i => i.ownerTask && i.required) || f.tickets?.some(t => t.state === 'needs-me');
   const suggested = f.closed ? '' : ownerWork && !offered(f, 'build')
     ? '<button type="button" class="btn small primary" data-tab="work">Open work ›</button>'
     : reviewStop
