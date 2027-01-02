@@ -4,13 +4,14 @@ Use this guide with Claude or Codex. The profile detector settles what the repos
 
 ## Before the first question
 
-1. Verify the supplied folder with Git (`git rev-parse --is-inside-work-tree`, `--show-toplevel` and `--git-common-dir`). Accept linked worktrees even when `.git` is a file. For a non-Git folder, report `git=false` and `source=none`, say “I can’t configure this folder because it has no Git working tree” and stop. Otherwise report `git=true` and whether `git remote` lists a remote (`remote=true` or `remote=false`). Never inspect private logs. Keep remote URLs, secrets, private paths and note text out of the conversation. [Onboarding failures](research/setup-sources.md#failure-cases-at-onboarding)
+1. Keep the original folder as the requested scope. Verify the supplied folder with Git (`git rev-parse --is-inside-work-tree`, `--show-toplevel` and `--git-common-dir`). Accept linked worktrees even when `.git` is a file. For a non-Git folder, report `git=false` and `source=none`, say “I can’t configure this folder because it has no Git working tree” and stop. Otherwise report `git=true` and whether `git remote` lists a remote (`remote=true` or `remote=false`). Never inspect private logs. Keep remote URLs, secrets, private paths and note text out of the conversation. [Onboarding failures](research/setup-sources.md#failure-cases-at-onboarding)
 2. Check for `docs/agents/delivery.toml` in the repository. From Lynceus, use [`await profileForGuide(dir)`](../profiles.md#reading-a-profile-for-setup) in `src/profile.mjs` with the checkout root. Explain any warnings. Read each effective value and the source of each key via `origins` and `files`. With a profile, resolve repository → local → default. A primary path alone cannot prove ownership. If origins are missing for a loaded profile, withhold edits. Today’s settings cannot prove historical behavior.
    - **Repository file present.** Refuse a local override only for explicitly owned keys (`origins[key] === "repo"`), including empty lists. Local keys can fill gaps. For example, a shared `git.base` leaves an omitted `checks.run` available locally. Check local stages independently.
    - **No repository file.** Identify the selected `profiles/<repo>.toml` (`source=local`) or the application defaults when neither file exists (`source=defaults`). Use the main checkout’s name for `<repo>`. Before **each** proposed key, show the current value with its source, then the proposed change.
    - **Incomplete information.** A pending read, invalid profile or missing Python support can look like defaults. Explain what is unresolved and withhold proposals until the source and values are verified. Never fall through from a broken repository file to a local one. If setup is incomplete, explicitly refuse to invent missing installation, setup or check commands. Name the missing instructions and continue where the evidence permits. [Profile selection and conflicts](research/setup-sources.md#what-a-lynceus-installation-actually-reads)
 3. Limit profile edits to `profiles/<repo>.toml` in Lynceus (`profile.dir`). Never write workflow configuration into the managed repository.
 4. **Run the detector** from the Lynceus folder: `npm run -s profile:detect -- <checkout root>`. It is read-only and prints a proposed TOML: each value with a `# source:` or `# detected:` line, and a `# not detected:` line for each key it leaves open. [Its rules](../profiles.md#the-detector). Its output is the starting proposal. Never replace a detector value by your own reading of the repository without telling the user both values and why. If the detector fails, say so, read the repository’s instructions yourself and cite file and line for each value.
+5. **Compare the selected package with the root.** If the installed detector supports [package checks](../profiles.md#checks-in-one-package), repeat detection for each package in scope. Run `npm run -s profile:detect -- <package directory>` from Lynceus. Compare the notes with the root result. On older versions inspect the package files read-only and label the result as a manual inference. A package candidate never sets repository-wide `checks.run`. Git, the effective profile and delivery policy stay at the root.
 
 **In v0.12.0, skip the custom stage examples below and proceed from topic 9 directly to “Review the diff and ask for consent”.** This release supports local TOML edits only. Never write stage settings on this version.
 
@@ -42,7 +43,7 @@ Skipping adds no proposal. **Before proposing a first profile**, show how even s
 
 **For the next change, would one task with a clear finish line be enough, or should we save a plan and split the work into tickets?**
 
-A task records a completion condition and result with little overhead. A feature keeps decisions, a spec or approach, tickets and review across sessions. Say so when the project requires prior agreement or a written design.
+A task records a completion condition and result with little overhead. A feature keeps decisions, a spec or approach, tickets and review across sessions. Say so when the project requires prior agreement or a written design. For a new Git project without a clear stack or entry point, ask what the first change should do instead of guessing the tools.
 
 **If skipped**, existing planning rules stand. Planning is advisory only. Propose no profile key and write nothing. [Size of the plan and What persists](research/setup-sources.md#planning-and-agent-choices)
 
@@ -62,7 +63,7 @@ A manual selection applies to one launch. The queue reads the ticket’s provide
 
 A local `git.base` works offline but can lag upstream. A remote base triggers a fetch attempt. A failed fetch can leave a stale ref, and a missing ref blocks creation. The base also affects the review diff. A fixed `git.branch_prefix` gives consistent `<prefix>-<slug>` names. The value `initials` needs an override or Git identity. An empty prefix leaves just the slug, risking collisions.
 
-**If skipped**, keep the current rules. Without a profile Lynceus uses the main checkout’s current branch and installation `branchPrefix`. A new profile defaults to `origin/main` and `initials`. That default stops worktree creation in a repository without `origin/main`, so a first profile always carries the detected `git.base`. [Base and Branch name](research/setup-sources.md#branches-worktrees-and-checks)
+**If skipped**, keep the current rules. Without a profile Lynceus uses the main checkout’s current branch and installation `branchPrefix`. A new profile defaults to `origin/main` and `initials`. That default stops worktree creation in a repository without `origin/main`, so include the detected `git.base` in a first profile. If there is no commit yet, explain why a worktree cannot start. Defer the profile until a base exists. Never create an initial commit as part of setup. [Base and Branch name](research/setup-sources.md#branches-worktrees-and-checks)
 
 ## 4. Worktree location, links and setup
 
@@ -73,6 +74,25 @@ The detector’s note names what the defaults link and run here. For `worktree.s
 Custom `worktree.parent` and `worktree.name` must avoid existing destinations. Explicit `worktree.link` and `worktree.setup` lists select shared files and ordered commands. Links share edits with the main checkout. An empty list disables that list’s automatic choices. The special `.claude/work` link is separate.
 
 **If skipped**, keep the current layout and setup. Without a profile the sibling `{repo}-{slug}` uses the installation’s `worktreeSetup` lookup. A profile defaults to the sibling layout, selected ignored files and applicable direnv or uv setup. Failed setup leaves the worktree in place. [Worktree location and Shared files and setup](research/setup-sources.md#branches-worktrees-and-checks) · [Failed setup](research/setup-sources.md#failure-cases-at-onboarding)
+
+## Choose checks and gates
+
+Use the next change to make one short recommendation across topics 5–8. This is not a new interview or a new configuration file.
+
+**Identify the stack and the rules.** Check the target and its ancestors up to the Git root for manifests, lockfiles, runtime pins, workspace definitions and test layout. Match them to applicable `AGENTS.md`, `CONTRIBUTING`, task runners, CI and release instructions. Cite the file and line. A lockfile suggests a runner, not a required check. A CI job is not proof of branch protection. Preserve explicit settings, including empty lists. Show any conflict with documented policy instead of silently choosing a side.
+
+**For a new Git project with no checks**, suggest a small first test of its intended entry point and the behavior it should prove. Leave unverified commands unset. Do not invent a CI workflow or a release path.
+
+**Separate checks from gates.** For each applicable step, state the trigger, command and working directory or manual action, source, who enforces it and what counts as success. Mark each as active, required outside Lynceus, proposed or unknown. Fold this into the existing answers. Do not turn recommendations into approval. If no check covers a risk, name the gap and propose the smallest test that would expose it.
+
+| When | How to choose | What to verify |
+| --- | --- | --- |
+| After each item | Prefer fast, repeatable checks for the affected code. Keep unmeasured suites and service-dependent jobs out of new queue proposals. | Check the actual worktree directory, runner and prerequisites. A failed queue check stops the queue. |
+| Review | Pick a regression test for the changed behavior. Include affected consumers for shared contracts. | State the tested scope and revision. Require the latest code review with no unresolved findings. Name any separate PR approval. |
+| Before delivery | Identify required CI jobs, their path filters, target and reviewer rules. Distinguish PR, local and verified release evidence. | Match results to the required revision. Pending, failed or stale evidence does not pass. A green build is not permission to merge or publish. |
+| After delivery | Use the repository’s smoke check, first successful run or required receipt. | Name the revision and success signal. If CI runs only on a push to main, show it here as pending until it passes. |
+
+**Example:** For a Python DAG package, local Ruff settings and a test directory suggest `ruff check .` and `pytest tests` from that package. Keep them as candidates until verified. A sibling’s `go vet ./...` belongs in the Go directory, not the Python queue. If a changed schema explicitly triggers a cross-package job, include that job for review. Keep its CI conditions. Never run discovered commands during discovery.
 
 ## 5. Checks after each item
 
@@ -156,7 +176,7 @@ Here is a synthetic workflow for `app` with an existing five-stage sequence. Onl
 
 ## Review the diff and ask for consent
 
-1. **Collect the answers**, skips and table rows from all nine topics. Recheck the effective profile. Exclude each repository-owned key and explain why. Recheck both files and per-key origins before applying. Summarize the proposed keys, exact values and reasons. If there are no changes, explain why and finish without creating a file.
+1. **Collect the answers**, skips and table rows from all nine topics. Summarize the checks and gates for the next change. Label any manual or CI-only steps that the proposed settings cannot enforce. Recheck the effective profile. Exclude each repository-owned key and explain why. Recheck both files and per-key origins before applying. Summarize the proposed keys, exact values and reasons. If there are no changes, explain why and finish without creating a file.
 2. **Show the exact final diff** for any proposed `profiles/<repo>.toml` edits against current bytes. Show the effective configuration and the source of each key beside the diff. Use a unified diff with `/dev/null` as the old file for a new profile. Include only the proposed edits and necessary table headers. Omit unrelated context and refuse any edit that cannot be shown without revealing private data. List any changes caused by activating profile defaults, including effects on skipped choices. Never serialize the loader’s expanded defaults back to TOML.
 
    Above each value write where it comes from: the detector’s `# source:` line unchanged when it has one (the loader then warns when that text moves), else its `# detected:` line, else `# decided: <YYYY-MM-DD> by the user in setup`. A list keeps one such line above each entry.

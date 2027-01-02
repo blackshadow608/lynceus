@@ -229,3 +229,4 @@ A manual Codex choice applies to the matching revision in the form and MCP. Othe
 - 2027-01-02 Include usable base choices and review recovery in MCP refusals — why: a panel reload or a task listing cannot resolve those conflicts.
 - 2027-01-02 Hide exact planning placeholders after planning in the read model — why: task progress can outlive the template and author edits must survive.
 - 2027-01-02 Reject interpreters under managed projects during profile loading — why: startup warming can otherwise execute a checkout file independently of trust checks.
+- 2027-01-02 Match setup checks to the selected package and show review, delivery and monitoring evidence separately — why: a package tool is not a repository-wide queue rule, and a passing test cannot grant release approval.
